@@ -10,15 +10,19 @@ use smithay::{
         keyboard::{FilterResult, Keysym, ModifiersState, keysyms},
         pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
-    utils::{Logical, Point, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
 };
 
-use crate::state::Desktop;
+use crate::{
+    state::Desktop,
+    workspaces::{MonitorDirection, WorkspaceTarget},
+};
 
 const FIRST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_1;
 const LAST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_12;
 const LEGACY_SCROLL_STEP_PIXELS: f64 = 15.0;
 const V120_UNITS_PER_STEP: f64 = 120.0;
+const LAST_PIXEL_OFFSET: f64 = 1.0;
 
 #[derive(Clone, Copy)]
 pub enum CompositorModifier {
@@ -41,6 +45,9 @@ enum CompositorAction {
     CloseFocusedWindow,
     Quit,
     SwitchVirtualTerminal(i32),
+    SwitchWorkspace(WorkspaceTarget),
+    MoveWindowToWorkspace(WorkspaceTarget),
+    MoveWindowToMonitor(MonitorDirection),
 }
 
 fn virtual_terminal_for_keysym(keysym: Keysym) -> Option<i32> {
@@ -50,8 +57,30 @@ fn virtual_terminal_for_keysym(keysym: Keysym) -> Option<i32> {
         .then(|| (raw_keysym - FIRST_VT_KEYSYM + 1) as i32)
 }
 
-fn compositor_action_for_keysym(keysym: Keysym) -> Option<CompositorAction> {
+fn workspace_target_for_keysym(keysym: Keysym) -> Option<WorkspaceTarget> {
     match keysym {
+        Keysym::Page_Up => Some(WorkspaceTarget::Previous),
+        Keysym::Page_Down => Some(WorkspaceTarget::Next),
+        Keysym::Home => Some(WorkspaceTarget::First),
+        Keysym::End => Some(WorkspaceTarget::Last),
+        _ => None,
+    }
+}
+
+fn compositor_action_for_keysym(keysym: Keysym, shift_is_held: bool) -> Option<CompositorAction> {
+    if let Some(target) = workspace_target_for_keysym(keysym) {
+        return Some(match shift_is_held {
+            true => CompositorAction::MoveWindowToWorkspace(target),
+            false => CompositorAction::SwitchWorkspace(target),
+        });
+    }
+    match keysym {
+        Keysym::Left if shift_is_held => Some(CompositorAction::MoveWindowToMonitor(
+            MonitorDirection::Left,
+        )),
+        Keysym::Right if shift_is_held => Some(CompositorAction::MoveWindowToMonitor(
+            MonitorDirection::Right,
+        )),
         Keysym::Return => Some(CompositorAction::SpawnTerminal),
         Keysym::n => Some(CompositorAction::FocusNextWindow),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
@@ -97,7 +126,7 @@ impl Desktop {
                 if !compositor_modifier.is_held(modifiers) {
                     return FilterResult::Forward;
                 }
-                compositor_action_for_keysym(keysym)
+                compositor_action_for_keysym(keysym, modifiers.shift)
                     .map_or(FilterResult::Forward, FilterResult::Intercept)
             },
         );
@@ -115,6 +144,13 @@ impl Desktop {
             CompositorAction::Quit => self.loop_signal.stop(),
             CompositorAction::SwitchVirtualTerminal(virtual_terminal) => {
                 self.switch_virtual_terminal(virtual_terminal)
+            }
+            CompositorAction::SwitchWorkspace(target) => self.switch_workspace(target),
+            CompositorAction::MoveWindowToWorkspace(target) => {
+                self.move_focused_window_to_workspace(target)
+            }
+            CompositorAction::MoveWindowToMonitor(direction) => {
+                self.move_focused_window_to_monitor(direction)
             }
         }
     }
@@ -135,7 +171,7 @@ impl Desktop {
         event: Backend::PointerMotionEvent,
     ) {
         let pointer = self.seat.get_pointer().unwrap();
-        let location = self.clamp_to_output(pointer.current_location() + event.delta());
+        let location = self.keep_pointer_on_a_monitor(pointer.current_location() + event.delta());
         let under = self.surface_under(location);
 
         let motion_event = MotionEvent {
@@ -158,10 +194,10 @@ impl Desktop {
         &mut self,
         event: Backend::PointerMotionAbsoluteEvent,
     ) {
-        let Some(output_size) = self.output_size() else {
+        let Some(all_monitors) = self.bounds_of_all_monitors() else {
             return;
         };
-        let location = event.position_transformed(output_size);
+        let location = event.position_transformed(all_monitors.size);
         let pointer = self.seat.get_pointer().unwrap();
 
         let motion_event = MotionEvent {
@@ -216,16 +252,33 @@ impl Desktop {
         pointer.frame(self);
     }
 
-    fn clamp_to_output(&self, location: Point<f64, Logical>) -> Point<f64, Logical> {
-        let Some(output_size) = self.output_size() else {
+    fn keep_pointer_on_a_monitor(&self, location: Point<f64, Logical>) -> Point<f64, Logical> {
+        if self.space.output_under(location).next().is_some() {
+            return location;
+        }
+        let current_monitor = &self.monitors[self.monitor_index_under_pointer()];
+        let Some(geometry) = self.space.output_geometry(&current_monitor.output) else {
             return location;
         };
-        let output_size = output_size.to_f64();
+        let geometry = geometry.to_f64();
         (
-            location.x.clamp(0.0, output_size.w),
-            location.y.clamp(0.0, output_size.h),
+            location.x.clamp(
+                geometry.loc.x,
+                geometry.loc.x + geometry.size.w - LAST_PIXEL_OFFSET,
+            ),
+            location.y.clamp(
+                geometry.loc.y,
+                geometry.loc.y + geometry.size.h - LAST_PIXEL_OFFSET,
+            ),
         )
             .into()
+    }
+
+    fn bounds_of_all_monitors(&self) -> Option<Rectangle<i32, Logical>> {
+        self.monitors
+            .iter()
+            .filter_map(|monitor| self.space.output_geometry(&monitor.output))
+            .reduce(|bounds, geometry| bounds.merge(geometry))
     }
 }
 

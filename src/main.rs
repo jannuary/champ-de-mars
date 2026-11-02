@@ -8,6 +8,7 @@ mod session;
 mod state;
 mod wallpaper;
 mod windows;
+mod workspaces;
 
 use std::error::Error;
 
@@ -16,10 +17,12 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{input::CompositorModifier, state::Desktop};
 
-const USAGE: &str = "usage: champ-de-mars [--window | --session] [-- command [arguments...]]";
+const USAGE: &str =
+    "usage: champ-de-mars [--window [--monitors count] | --session] [-- command [arguments...]]";
+const SINGLE_MONITOR: usize = 1;
 
 enum BackendKind {
-    Window,
+    Window { monitor_count: usize },
     Session,
 }
 
@@ -40,10 +43,21 @@ fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String>
     };
 
     let backend_kind = match flags {
-        [] if runs_inside_another_desktop() => BackendKind::Window,
+        [] if runs_inside_another_desktop() => BackendKind::Window {
+            monitor_count: SINGLE_MONITOR,
+        },
         [] => BackendKind::Session,
-        [flag] if flag == "--window" => BackendKind::Window,
+        [flag] if flag == "--window" => BackendKind::Window {
+            monitor_count: SINGLE_MONITOR,
+        },
         [flag] if flag == "--session" => BackendKind::Session,
+        [window_flag, monitors_flag, count]
+            if window_flag == "--window" && monitors_flag == "--monitors" =>
+        {
+            BackendKind::Window {
+                monitor_count: parse_monitor_count(count)?,
+            }
+        }
         _ => return Err(USAGE.to_string()),
     };
 
@@ -51,6 +65,14 @@ fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String>
         backend_kind,
         startup_command,
     })
+}
+
+fn parse_monitor_count(count: &str) -> Result<usize, String> {
+    count
+        .parse()
+        .ok()
+        .filter(|monitor_count| *monitor_count >= SINGLE_MONITOR)
+        .ok_or_else(|| USAGE.to_string())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -63,7 +85,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let launch_options = parse_launch_options(std::env::args().skip(1).collect())?;
 
     let compositor_modifier = match launch_options.backend_kind {
-        BackendKind::Window => CompositorModifier::Alt,
+        BackendKind::Window { .. } => CompositorModifier::Alt,
         BackendKind::Session => CompositorModifier::Super,
     };
 
@@ -72,7 +94,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut desktop = Desktop::new(display, &event_loop, compositor_modifier)?;
 
     let mut after_dispatch = match launch_options.backend_kind {
-        BackendKind::Window => nested::start(&event_loop, &mut desktop)?,
+        BackendKind::Window { monitor_count } => {
+            nested::start(&event_loop, &mut desktop, monitor_count)?
+        }
         BackendKind::Session => session::start(&event_loop, &mut desktop)?,
     };
 

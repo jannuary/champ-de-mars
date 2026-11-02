@@ -14,14 +14,17 @@ use smithay::{
 
 use crate::state::Desktop;
 
-const WINDOW_ORIGIN: (i32, i32) = (0, 0);
+pub struct WindowAwaitingFirstBuffer {
+    pub window: Window,
+    pub monitor_index: usize,
+}
 
-fn set_maximized_pending_state(
+pub fn set_maximized_pending_state(
     toplevel: &ToplevelSurface,
-    output_size: Option<Size<i32, Logical>>,
+    monitor_size: Option<Size<i32, Logical>>,
 ) {
     toplevel.with_pending_state(|pending_state| {
-        pending_state.size = output_size;
+        pending_state.size = monitor_size;
         pending_state.states.set(xdg_toplevel::State::Maximized);
     });
 }
@@ -36,46 +39,67 @@ fn initial_configure_was_sent(surface: &WlSurface) -> bool {
 }
 
 impl Desktop {
-    pub fn output_size(&self) -> Option<Size<i32, Logical>> {
-        let output = self.space.outputs().next()?;
-        Some(self.space.output_geometry(output)?.size)
+    pub fn monitor_size(&self, monitor_index: usize) -> Option<Size<i32, Logical>> {
+        let monitor = self.monitors.get(monitor_index)?;
+        Some(self.space.output_geometry(&monitor.output)?.size)
+    }
+
+    pub fn placed_windows(&self) -> impl Iterator<Item = &Window> {
+        self.monitors
+            .iter()
+            .flat_map(|monitor| monitor.all_windows())
     }
 
     pub fn add_window(&mut self, toplevel: ToplevelSurface) {
-        set_maximized_pending_state(&toplevel, self.output_size());
+        let monitor_index = self.monitor_index_under_pointer();
+        set_maximized_pending_state(&toplevel, self.monitor_size(monitor_index));
         self.windows_awaiting_first_buffer
-            .push(Window::new_wayland_window(toplevel));
+            .push(WindowAwaitingFirstBuffer {
+                window: Window::new_wayland_window(toplevel),
+                monitor_index,
+            });
     }
 
     pub fn remove_window(&mut self, toplevel: &ToplevelSurface) {
         self.windows_awaiting_first_buffer
-            .retain(|window| window.toplevel() != Some(toplevel));
+            .retain(|awaiting| awaiting.window.toplevel() != Some(toplevel));
 
         let closed_window = self
-            .space
-            .elements()
+            .placed_windows()
             .find(|window| window.toplevel() == Some(toplevel))
             .cloned();
         let Some(closed_window) = closed_window else {
             return;
         };
         self.space.unmap_elem(&closed_window);
+        for monitor in &mut self.monitors {
+            monitor.forget_window(&closed_window);
+        }
         self.redraw_requested = true;
 
+        if self.focused_window.as_ref() != Some(&closed_window) {
+            return;
+        }
         let topmost_window = self.space.elements().last().cloned();
         self.focus_window(topmost_window.as_ref());
     }
 
-    pub fn reconfigure_windows_for_output_size(&self) {
-        let output_size = self.output_size();
-        let mapped_windows = self.space.elements();
-        let unmapped_windows = self.windows_awaiting_first_buffer.iter();
-        for toplevel in mapped_windows
-            .chain(unmapped_windows)
-            .filter_map(Window::toplevel)
-        {
-            set_maximized_pending_state(toplevel, output_size);
-            toplevel.send_pending_configure();
+    pub fn reconfigure_windows_for_monitor_sizes(&self) {
+        for (monitor_index, monitor) in self.monitors.iter().enumerate() {
+            let monitor_size = self.monitor_size(monitor_index);
+            let awaiting_windows = self
+                .windows_awaiting_first_buffer
+                .iter()
+                .filter(|awaiting| awaiting.monitor_index == monitor_index)
+                .map(|awaiting| &awaiting.window);
+            for toplevel in monitor
+                .all_windows()
+                .chain(awaiting_windows)
+                .filter_map(Window::toplevel)
+            {
+                set_maximized_pending_state(toplevel, monitor_size);
+                toplevel.send_pending_configure();
+            }
         }
     }
 
@@ -83,8 +107,9 @@ impl Desktop {
         let awaiting_index = self
             .windows_awaiting_first_buffer
             .iter()
-            .position(|window| {
-                window
+            .position(|awaiting| {
+                awaiting
+                    .window
                     .toplevel()
                     .is_some_and(|toplevel| toplevel.wl_surface() == surface)
             });
@@ -94,22 +119,23 @@ impl Desktop {
 
         if !initial_configure_was_sent(surface) {
             self.windows_awaiting_first_buffer[awaiting_index]
+                .window
                 .toplevel()
                 .unwrap()
                 .send_configure();
             return;
         }
 
-        let window = &self.windows_awaiting_first_buffer[awaiting_index];
+        let window = &self.windows_awaiting_first_buffer[awaiting_index].window;
         window.on_commit();
         let has_buffer = !window.bbox().is_empty();
         if !has_buffer {
             return;
         }
 
-        let window = self.windows_awaiting_first_buffer.remove(awaiting_index);
-        self.space.map_element(window.clone(), WINDOW_ORIGIN, true);
-        self.focus_window(Some(&window));
+        let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
+        self.place_window_on_monitor(awaiting.window.clone(), awaiting.monitor_index);
+        self.focus_window(Some(&awaiting.window));
     }
 
     pub fn focus_window(&mut self, window: Option<&Window>) {
@@ -119,9 +145,11 @@ impl Desktop {
             .and_then(Window::toplevel)
             .map(|toplevel| toplevel.wl_surface().clone());
         keyboard.set_focus(self, focused_surface, serial);
+        self.focused_window = window.cloned();
 
         if let Some(window) = window {
             self.space.raise_element(window, true);
+            self.move_window_to_top_of_its_workspace(window);
         }
         for toplevel in self.space.elements().filter_map(Window::toplevel) {
             toplevel.send_pending_configure();
@@ -129,13 +157,30 @@ impl Desktop {
         self.refresh_pointer_focus();
     }
 
+    fn move_window_to_top_of_its_workspace(&mut self, window: &Window) {
+        for workspace in self
+            .monitors
+            .iter_mut()
+            .flat_map(|monitor| &mut monitor.workspaces)
+        {
+            let windows = &mut workspace.windows_bottom_to_top;
+            if let Some(position) = windows.iter().position(|held| held == window) {
+                let raised_window = windows.remove(position);
+                windows.push(raised_window);
+            }
+        }
+    }
+
     pub fn focus_next_window(&mut self) {
-        let bottom_window = self.space.elements().next().cloned();
+        let monitor = &self.monitors[self.monitor_index_under_pointer()];
+        let bottom_window = monitor.active_workspace().windows_bottom_to_top.first();
+        let bottom_window = bottom_window.cloned();
         self.focus_window(bottom_window.as_ref());
     }
 
     pub fn close_focused_window(&self) {
-        if let Some(toplevel) = self.space.elements().last().and_then(Window::toplevel) {
+        let focused_toplevel = self.focused_window.as_ref().and_then(Window::toplevel);
+        if let Some(toplevel) = focused_toplevel {
             toplevel.send_close();
         }
     }

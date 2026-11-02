@@ -26,7 +26,7 @@ use smithay::{
 
 use crate::{
     input::CompositorModifier, keymap::SystemKeymap, render::new_fallback_cursor_buffer,
-    wallpaper::Wallpaper,
+    wallpaper::Wallpaper, windows::WindowAwaitingFirstBuffer, workspaces::Monitor,
 };
 
 const SEAT_NAME: &str = "seat0";
@@ -44,7 +44,9 @@ pub struct Desktop {
     pub display_handle: DisplayHandle,
     pub loop_signal: LoopSignal,
     pub space: Space<Window>,
-    pub windows_awaiting_first_buffer: Vec<Window>,
+    pub monitors: Vec<Monitor>,
+    pub focused_window: Option<Window>,
+    pub windows_awaiting_first_buffer: Vec<WindowAwaitingFirstBuffer>,
     pub popups: PopupManager,
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -88,6 +90,8 @@ impl Desktop {
             socket_name,
             loop_signal: event_loop.get_signal(),
             space: Space::default(),
+            monitors: Vec::new(),
+            focused_window: None,
             windows_awaiting_first_buffer: Vec::new(),
             popups: PopupManager::default(),
             compositor_state: CompositorState::new::<Desktop>(&display_handle),

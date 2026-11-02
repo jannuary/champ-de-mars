@@ -78,8 +78,7 @@ impl CompositorHandler for Desktop {
 
 impl Desktop {
     fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {
-        self.space
-            .elements()
+        self.placed_windows()
             .find(|window| {
                 window
                     .toplevel()
@@ -108,16 +107,17 @@ impl Desktop {
         let Some(window) = self.window_for_surface(&root_surface) else {
             return;
         };
-        let Some(output_size) = self.output_size() else {
+        let Some(monitor_index) = self.monitor_index_holding(&window) else {
+            return;
+        };
+        let Some(monitor_size) = self.monitor_size(monitor_index) else {
             return;
         };
 
-        let window_location = self.space.element_location(&window).unwrap_or_default();
         let popup_offset = get_popup_toplevel_coords(&popup_kind);
-        let output_location_relative_to_popup_parent =
-            Point::default() - window_location - popup_offset;
+        let output_location_relative_to_popup_parent = Point::default() - popup_offset;
         let output_relative_to_popup_parent =
-            Rectangle::new(output_location_relative_to_popup_parent, output_size);
+            Rectangle::new(output_location_relative_to_popup_parent, monitor_size);
 
         popup.with_pending_state(|pending_state| {
             pending_state.geometry = pending_state

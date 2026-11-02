@@ -24,7 +24,7 @@ const DARK_PICTURE_KEY: &str = "picture-uri-dark";
 const FILE_URI_PREFIX: &str = "file://";
 const GVARIANT_STRING_QUOTES: [char; 2] = ['\'', '"'];
 const BUFFER_SCALE: i32 = 1;
-const OUTPUT_SCALE: f64 = 1.0;
+const OUTPUT_ORIGIN: (f64, f64) = (0.0, 0.0);
 const FULLY_OPAQUE: f32 = 1.0;
 
 pub struct Wallpaper {
@@ -42,18 +42,15 @@ impl Wallpaper {
     pub fn render_element(
         &self,
         renderer: &mut GlesRenderer,
-        output_geometry: Rectangle<i32, Logical>,
+        output_size: Size<i32, Logical>,
     ) -> Result<MemoryRenderBufferRenderElement<GlesRenderer>, GlesError> {
         MemoryRenderBufferRenderElement::from_buffer(
             renderer,
-            output_geometry.loc.to_f64().to_physical(OUTPUT_SCALE),
+            OUTPUT_ORIGIN,
             &self.buffer,
             Some(FULLY_OPAQUE),
-            Some(centered_crop_filling_output(
-                self.size,
-                output_geometry.size,
-            )),
-            Some(output_geometry.size),
+            Some(centered_crop_filling_output(self.size, output_size)),
+            Some(output_size),
             Kind::Unspecified,
         )
     }

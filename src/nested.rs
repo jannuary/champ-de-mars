@@ -7,63 +7,54 @@ use smithay::{
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::calloop::EventLoop,
-    utils::{Rectangle, Transform},
+    utils::{Physical, Rectangle, Size, Transform},
 };
 
 use crate::{
-    render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
+    render::{advertise_dmabuf_support, render_monitors_side_by_side, send_frame_callbacks},
     state::{AfterDispatch, Desktop},
 };
 
 const NESTED_REFRESH_MILLIHERTZ: i32 = 60_000;
 const OUTPUT_ORIGIN: (i32, i32) = (0, 0);
 const FULL_REDRAW_BUFFER_AGE: usize = 0;
+const OUTPUT_SCALE: f64 = 1.0;
+const WINDOW_TRANSFORM: Transform = Transform::Flipped180;
 
 pub fn start(
     event_loop: &EventLoop<'static, Desktop>,
     desktop: &mut Desktop,
+    monitor_count: usize,
 ) -> Result<AfterDispatch, Box<dyn Error>> {
     let (mut winit_backend, winit_events) = winit::init::<GlesRenderer>()?;
     winit_backend.window().set_cursor_visible(false);
     advertise_dmabuf_support(desktop, winit_backend.renderer());
 
-    let output_mode = Mode {
-        size: winit_backend.window_size(),
-        refresh: NESTED_REFRESH_MILLIHERTZ,
-    };
-    let output = Output::new(
-        "window".to_string(),
-        PhysicalProperties {
-            size: (0, 0).into(),
-            subpixel: Subpixel::Unknown,
-            make: "champ-de-mars".to_string(),
-            model: "nested".to_string(),
-        },
-    );
-    output.create_global::<Desktop>(&desktop.display_handle);
-    output.change_current_state(
-        Some(output_mode),
-        Some(Transform::Flipped180),
-        None,
-        Some(OUTPUT_ORIGIN.into()),
-    );
-    output.set_preferred(output_mode);
-    desktop.space.map_output(&output, OUTPUT_ORIGIN);
+    for monitor_number in 1..=monitor_count {
+        let output = Output::new(
+            format!("window-{monitor_number}"),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "champ-de-mars".to_string(),
+                model: "nested".to_string(),
+            },
+        );
+        output.create_global::<Desktop>(&desktop.display_handle);
+        desktop.add_monitor(&output, OUTPUT_ORIGIN);
+    }
+    let window_size = winit_backend.window_size();
+    split_window_between_monitors(desktop, window_size);
 
-    let mut damage_tracker = OutputDamageTracker::from_output(&output);
+    let mut damage_tracker = damage_tracker_for_window(window_size);
 
     event_loop
         .handle()
         .insert_source(winit_events, move |event, _, desktop| match event {
             WinitEvent::Resized { size, .. } => {
-                let resized_mode = Mode {
-                    size,
-                    refresh: NESTED_REFRESH_MILLIHERTZ,
-                };
-                output.change_current_state(Some(resized_mode), None, None, None);
-                output.set_preferred(resized_mode);
-                desktop.space.map_output(&output, OUTPUT_ORIGIN);
-                desktop.reconfigure_windows_for_output_size();
+                split_window_between_monitors(desktop, size);
+                damage_tracker = damage_tracker_for_window(size);
+                desktop.reconfigure_windows_for_monitor_sizes();
             }
             WinitEvent::Input(input_event) => desktop.process_input_event(input_event),
             WinitEvent::CloseRequested => desktop.loop_signal.stop(),
@@ -74,9 +65,8 @@ pub fn start(
                     .bind()
                     .map_err(Box::<dyn Error>::from)
                     .and_then(|(renderer, mut framebuffer)| {
-                        render_desktop(
+                        render_monitors_side_by_side(
                             desktop,
-                            &output,
                             renderer,
                             &mut framebuffer,
                             FULL_REDRAW_BUFFER_AGE,
@@ -91,10 +81,46 @@ pub fn start(
                 if let Err(submit_error) = winit_backend.submit(Some(&[window_rectangle])) {
                     tracing::warn!("failed to present frame: {submit_error}");
                 }
-                send_frame_callbacks(desktop, &output);
+                let outputs: Vec<Output> = desktop
+                    .monitors
+                    .iter()
+                    .map(|monitor| monitor.output.clone())
+                    .collect();
+                for output in &outputs {
+                    send_frame_callbacks(desktop, output);
+                }
                 winit_backend.window().request_redraw();
             }
         })?;
 
     Ok(Box::new(|_desktop| {}))
+}
+
+fn damage_tracker_for_window(window_size: Size<i32, Physical>) -> OutputDamageTracker {
+    OutputDamageTracker::new(window_size, OUTPUT_SCALE, WINDOW_TRANSFORM)
+}
+
+fn split_window_between_monitors(desktop: &mut Desktop, window_size: Size<i32, Physical>) {
+    let monitor_width = window_size.w / desktop.monitors.len() as i32;
+    let outputs: Vec<Output> = desktop
+        .monitors
+        .iter()
+        .map(|monitor| monitor.output.clone())
+        .collect();
+
+    for (monitor_position, output) in outputs.iter().enumerate() {
+        let mode = Mode {
+            size: (monitor_width, window_size.h).into(),
+            refresh: NESTED_REFRESH_MILLIHERTZ,
+        };
+        let location = (monitor_position as i32 * monitor_width, OUTPUT_ORIGIN.1);
+        output.change_current_state(
+            Some(mode),
+            Some(WINDOW_TRANSFORM),
+            None,
+            Some(location.into()),
+        );
+        output.set_preferred(mode);
+        desktop.space.map_output(output, location);
+    }
 }

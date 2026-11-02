@@ -1,6 +1,6 @@
 # Champ de Mars
 
-A simple Wayland compositor built on [Smithay](https://github.com/Smithay/smithay). Every window is maximized.
+A simple Wayland compositor built on [Smithay](https://github.com/Smithay/smithay). Every window is maximized, and every monitor has its own workspaces.
 
 ## Run it
 
@@ -12,7 +12,7 @@ In a window, inside your current desktop:
 target/release/champ-de-mars --window -- gnome-calculator
 ```
 
-Anything after `--` is started once the compositor is ready.
+Anything after `--` is started once the compositor is ready. Add `--monitors 2` after `--window` to split the window into two monitors side by side.
 
 As a session, from the login screen:
 
@@ -33,12 +33,21 @@ Starting it with `--session` from a text console fails if that console's virtual
 | Key | Action |
 | --- | --- |
 | Mod+Return | Open a terminal (`$TERMINAL`, or Ptyxis) |
-| Mod+N | Bring the next window to the top |
-| Mod+Q | Close the top window |
+| Mod+N | Bring the next window on the monitor under the pointer to the top |
+| Mod+Q | Close the focused window |
+| Mod+Page Up, Mod+Page Down | Switch workspace on the monitor under the pointer |
+| Mod+Home, Mod+End | Switch to the first or last workspace on the monitor under the pointer |
+| Mod+Shift+Page Up, Mod+Shift+Page Down | Move the focused window one workspace over and follow it |
+| Mod+Shift+Home, Mod+Shift+End | Move the focused window to the first or last workspace and follow it |
+| Mod+Shift+Left, Mod+Shift+Right | Move the focused window to the next monitor |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 
 The keyboard layout comes from `/etc/X11/xorg.conf.d/00-keyboard.conf`, the file `localectl` writes. `XKB_DEFAULT_LAYOUT` and the other `XKB_DEFAULT_*` variables override it.
+
+## Workspaces
+
+Workspaces work like GNOME's dynamic ones, except each monitor has its own list. There's always an empty workspace at the end, and an empty workspace is removed once you leave it. New windows open on the monitor under the pointer.
 
 ## GNOME integration
 
@@ -48,7 +57,8 @@ The wallpaper is your GNOME one, zoomed to fill the display. It's read once at s
 
 ## Limitations
 
-- A session uses one display: the first connected one on the primary GPU. Displays plugged in later are ignored.
+- A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
+- Switching workspace is instant, with no slide animation or overview.
 - There is no XWayland, so X11-only apps don't run.
 - Output scale is always 1.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
@@ -56,7 +66,16 @@ The wallpaper is your GNOME one, zoomed to fill the display. It's read once at s
 
 ## Test
 
-`tests/session_e2e.py` boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
+`tests/nested_e2e.py` is the quick one, at about 25 seconds. It runs `--window --monitors 2` inside a private headless GNOME Shell, so it leaves your desktop alone, and uses real apps to go through workspaces on both monitors. It needs Pillow, `gnome-calculator` and `gnome-text-editor`.
+
+```sh
+cargo build --release
+python3 tests/nested_e2e.py
+```
+
+Screenshots and logs end up in `target/nested-e2e`.
+
+`tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
 
 ```sh
 cargo build --release

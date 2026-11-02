@@ -11,6 +11,7 @@ use smithay::{
                 memory::MemoryRenderBufferRenderElement,
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+                utils::{Relocate, RelocateRenderElement},
             },
             gles::{GlesError, GlesRenderer, GlesTarget},
         },
@@ -71,8 +72,26 @@ pub fn advertise_dmabuf_support(desktop: &mut Desktop, renderer: &GlesRenderer) 
         .create_global_with_default_feedback::<Desktop>(&desktop.display_handle, &default_feedback);
 }
 
-fn cursor_elements(desktop: &mut Desktop, renderer: &mut GlesRenderer) -> Vec<CursorElement> {
+fn pointer_is_on_output(desktop: &Desktop, output: &Output) -> bool {
     let pointer_location = desktop.seat.get_pointer().unwrap().current_location();
+    desktop.space.output_under(pointer_location).next() == Some(output)
+}
+
+fn cursor_elements(
+    desktop: &mut Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Vec<CursorElement> {
+    if !pointer_is_on_output(desktop, output) {
+        return Vec::new();
+    }
+    let output_origin = desktop
+        .space
+        .output_geometry(output)
+        .map(|geometry| geometry.loc)
+        .unwrap_or_default();
+    let pointer_location =
+        desktop.seat.get_pointer().unwrap().current_location() - output_origin.to_f64();
 
     let CursorImageStatus::Surface(cursor_surface) = &desktop.cursor_status else {
         return fallback_cursor_elements(desktop, pointer_location);
@@ -139,8 +158,26 @@ fn wallpaper_element(
         return Ok(None);
     };
     wallpaper
-        .render_element(renderer, output_geometry)
+        .render_element(renderer, output_geometry.size)
         .map(Some)
+}
+
+fn desktop_elements(
+    desktop: &mut Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Result<Vec<DesktopElement>, DamageError<GlesError>> {
+    let cursor_elements = cursor_elements(desktop, output, renderer);
+    let window_elements = space_render_elements(renderer, [&desktop.space], output, FULLY_OPAQUE)?;
+    let wallpaper_element =
+        wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
+
+    Ok(cursor_elements
+        .into_iter()
+        .map(DesktopElement::from)
+        .chain(window_elements.into_iter().map(DesktopElement::from))
+        .chain(wallpaper_element.map(DesktopElement::from))
+        .collect())
 }
 
 pub fn render_desktop<'tracker>(
@@ -151,17 +188,40 @@ pub fn render_desktop<'tracker>(
     buffer_age: usize,
     damage_tracker: &'tracker mut OutputDamageTracker,
 ) -> Result<RenderOutputResult<'tracker>, DamageError<GlesError>> {
-    let cursor_elements = cursor_elements(desktop, renderer);
-    let window_elements = space_render_elements(renderer, [&desktop.space], output, FULLY_OPAQUE)?;
-    let wallpaper_element =
-        wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
+    let elements_front_to_back = desktop_elements(desktop, output, renderer)?;
+    damage_tracker.render_output(
+        renderer,
+        framebuffer,
+        buffer_age,
+        &elements_front_to_back,
+        BACKGROUND_COLOR,
+    )
+}
 
-    let elements_front_to_back: Vec<DesktopElement> = cursor_elements
-        .into_iter()
-        .map(DesktopElement::from)
-        .chain(window_elements.into_iter().map(DesktopElement::from))
-        .chain(wallpaper_element.map(DesktopElement::from))
+pub fn render_monitors_side_by_side<'tracker>(
+    desktop: &mut Desktop,
+    renderer: &mut GlesRenderer,
+    framebuffer: &mut GlesTarget<'_>,
+    buffer_age: usize,
+    damage_tracker: &'tracker mut OutputDamageTracker,
+) -> Result<RenderOutputResult<'tracker>, DamageError<GlesError>> {
+    let outputs: Vec<Output> = desktop
+        .monitors
+        .iter()
+        .map(|monitor| monitor.output.clone())
         .collect();
+
+    let mut elements_front_to_back = Vec::new();
+    for output in &outputs {
+        let Some(output_geometry) = desktop.space.output_geometry(output) else {
+            continue;
+        };
+        let output_origin = output_geometry.loc.to_physical(OUTPUT_SCALE as i32);
+        let monitor_elements = desktop_elements(desktop, output, renderer)?;
+        elements_front_to_back.extend(monitor_elements.into_iter().map(|element| {
+            RelocateRenderElement::from_element(element, output_origin, Relocate::Relative)
+        }));
+    }
     damage_tracker.render_output(
         renderer,
         framebuffer,
@@ -173,10 +233,18 @@ pub fn render_desktop<'tracker>(
 
 pub fn send_frame_callbacks(desktop: &Desktop, output: &Output) {
     let elapsed = desktop.start_time.elapsed();
-    for window in desktop.space.elements() {
+    let visible_windows = desktop
+        .monitors
+        .iter()
+        .filter(|monitor| monitor.output == *output)
+        .flat_map(|monitor| &monitor.active_workspace().windows_bottom_to_top);
+    for window in visible_windows {
         window.send_frame(output, elapsed, Some(NO_FRAME_CALLBACK_THROTTLE), |_, _| {
             Some(output.clone())
         });
+    }
+    if !pointer_is_on_output(desktop, output) {
+        return;
     }
     if let CursorImageStatus::Surface(cursor_surface) = &desktop.cursor_status {
         send_frames_surface_tree(

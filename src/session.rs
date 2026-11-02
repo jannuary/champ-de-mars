@@ -8,7 +8,7 @@ use smithay::{
         },
         drm::{DrmDevice, DrmDeviceFd, DrmEvent, GbmBufferedSurface},
         egl::{EGLContext, EGLDisplay},
-        input::InputEvent,
+        input::{InputEvent, KeyState, KeyboardKeyEvent},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{Bind, damage::OutputDamageTracker, gles::GlesRenderer},
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
@@ -37,6 +37,8 @@ const OUTPUT_ORIGIN: (i32, i32) = (0, 0);
 const MILLIHERTZ_PER_HERTZ: f64 = 1000.0;
 const FALLBACK_REFRESH_MILLIHERTZ: f64 = 60_000.0;
 const NO_USER_DATA: () = ();
+const ONLY_KEY_PRESSED_ON_SEAT: u32 = 1;
+const NO_KEY_PRESSED_ON_SEAT: u32 = 0;
 
 type ScanoutSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>;
 
@@ -148,6 +150,9 @@ pub fn start(
     loop_handle.insert_source(
         LibinputInputBackend::new(libinput_context),
         |input_event: InputEvent<LibinputInputBackend>, _, desktop| {
+            if is_key_change_of_one_device_only(&input_event) {
+                return;
+            }
             desktop.process_input_event(input_event)
         },
     )?;
@@ -240,6 +245,19 @@ fn find_connected_displays(
         return Err("no connected display found".into());
     }
     Ok(displays)
+}
+
+// A keyboard can appear as several devices, and each reports its own presses and
+// releases of the same key. Only the first press and last release across the seat
+// are real, otherwise one device's release ends a key the user is still holding.
+fn is_key_change_of_one_device_only(input_event: &InputEvent<LibinputInputBackend>) -> bool {
+    let InputEvent::Keyboard { event } = input_event else {
+        return false;
+    };
+    match event.state() {
+        KeyState::Pressed => event.count() != ONLY_KEY_PRESSED_ON_SEAT,
+        KeyState::Released => event.count() != NO_KEY_PRESSED_ON_SEAT,
+    }
 }
 
 fn create_output(

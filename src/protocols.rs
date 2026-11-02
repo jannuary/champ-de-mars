@@ -1,0 +1,288 @@
+use smithay::{
+    backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output, delegate_seat,
+    delegate_shm, delegate_xdg_shell,
+    desktop::{
+        PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
+        find_popup_root_surface, get_popup_toplevel_coords,
+    },
+    input::{
+        Seat, SeatHandler, SeatState,
+        pointer::{CursorImageStatus, Focus},
+    },
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::{
+            Client, Resource,
+            protocol::{
+                wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
+            },
+        },
+    },
+    utils::{Point, Rectangle, Serial},
+    wayland::{
+        buffer::BufferHandler,
+        compositor::{
+            CompositorClientState, CompositorHandler, CompositorState, get_parent,
+            is_sync_subsurface,
+        },
+        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        output::OutputHandler,
+        selection::{
+            SelectionHandler,
+            data_device::{
+                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+                set_data_device_focus,
+            },
+        },
+        shell::xdg::{
+            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+        },
+        shm::{ShmHandler, ShmState},
+    },
+};
+
+use crate::state::{ClientState, Desktop};
+
+impl CompositorHandler for Desktop {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor_state
+    }
+
+    fn client_compositor_state<'client>(
+        &self,
+        client: &'client Client,
+    ) -> &'client CompositorClientState {
+        &client.get_data::<ClientState>().unwrap().compositor_state
+    }
+
+    fn commit(&mut self, surface: &WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+        self.redraw_requested = true;
+        self.popups.commit(surface);
+        self.send_initial_popup_configure(surface);
+        self.handle_toplevel_commit(surface);
+
+        if is_sync_subsurface(surface) {
+            return;
+        }
+        let mut root_surface = surface.clone();
+        while let Some(parent) = get_parent(&root_surface) {
+            root_surface = parent;
+        }
+        if let Some(window) = self.window_for_surface(&root_surface) {
+            window.on_commit();
+        }
+    }
+}
+
+impl Desktop {
+    fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {
+        self.space
+            .elements()
+            .find(|window| {
+                window
+                    .toplevel()
+                    .is_some_and(|toplevel| toplevel.wl_surface() == surface)
+            })
+            .cloned()
+    }
+
+    fn send_initial_popup_configure(&self, surface: &WlSurface) {
+        let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) else {
+            return;
+        };
+        if popup.is_initial_configure_sent() {
+            return;
+        }
+        if let Err(configure_error) = popup.send_configure() {
+            tracing::warn!("failed to configure popup: {configure_error}");
+        }
+    }
+
+    fn keep_popup_inside_output(&self, popup: &PopupSurface) {
+        let popup_kind = PopupKind::Xdg(popup.clone());
+        let Ok(root_surface) = find_popup_root_surface(&popup_kind) else {
+            return;
+        };
+        let Some(window) = self.window_for_surface(&root_surface) else {
+            return;
+        };
+        let Some(output_size) = self.output_size() else {
+            return;
+        };
+
+        let window_location = self.space.element_location(&window).unwrap_or_default();
+        let popup_offset = get_popup_toplevel_coords(&popup_kind);
+        let output_location_relative_to_popup_parent =
+            Point::default() - window_location - popup_offset;
+        let output_relative_to_popup_parent =
+            Rectangle::new(output_location_relative_to_popup_parent, output_size);
+
+        popup.with_pending_state(|pending_state| {
+            pending_state.geometry = pending_state
+                .positioner
+                .get_unconstrained_geometry(output_relative_to_popup_parent);
+        });
+    }
+}
+
+impl BufferHandler for Desktop {
+    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+}
+
+impl ShmHandler for Desktop {
+    fn shm_state(&self) -> &ShmState {
+        &self.shm_state
+    }
+}
+
+impl DmabufHandler for Desktop {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        _dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        let _ = notifier.successful::<Desktop>();
+    }
+}
+
+impl XdgShellHandler for Desktop {
+    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
+        &mut self.xdg_shell_state
+    }
+
+    fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        self.add_window(surface);
+    }
+
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.remove_window(&surface);
+    }
+
+    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        self.keep_popup_inside_output(&surface);
+        if let Err(track_error) = self.popups.track_popup(PopupKind::Xdg(surface)) {
+            tracing::warn!("failed to track popup: {track_error}");
+        }
+    }
+
+    fn popup_destroyed(&mut self, _surface: PopupSurface) {
+        self.redraw_requested = true;
+    }
+
+    fn reposition_request(
+        &mut self,
+        surface: PopupSurface,
+        positioner: PositionerState,
+        token: u32,
+    ) {
+        surface.with_pending_state(|pending_state| {
+            pending_state.positioner = positioner;
+        });
+        self.keep_popup_inside_output(&surface);
+        surface.send_repositioned(token);
+    }
+
+    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
+        let Some(seat) = Seat::<Desktop>::from_resource(&seat) else {
+            return;
+        };
+        let popup_kind = PopupKind::Xdg(surface);
+        let Ok(root_surface) = find_popup_root_surface(&popup_kind) else {
+            return;
+        };
+        let Ok(mut popup_grab) = self
+            .popups
+            .grab_popup(root_surface, popup_kind, &seat, serial)
+        else {
+            return;
+        };
+
+        let keyboard = seat.get_keyboard().unwrap();
+        let pointer = seat.get_pointer().unwrap();
+        let grab_serial = popup_grab.previous_serial().unwrap_or(serial);
+        let keyboard_grabbed_by_other =
+            keyboard.is_grabbed() && !keyboard.has_grab(serial) && !keyboard.has_grab(grab_serial);
+        let pointer_grabbed_by_other =
+            pointer.is_grabbed() && !pointer.has_grab(serial) && !pointer.has_grab(grab_serial);
+        if keyboard_grabbed_by_other || pointer_grabbed_by_other {
+            let _ = popup_grab.ungrab(PopupUngrabStrategy::All);
+            return;
+        }
+
+        keyboard.set_focus(self, popup_grab.current_grab(), serial);
+        keyboard.set_grab(self, PopupKeyboardGrab::new(&popup_grab), serial);
+        pointer.set_grab(
+            self,
+            PopupPointerGrab::new(&popup_grab),
+            serial,
+            Focus::Keep,
+        );
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        surface.send_configure();
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        surface.send_configure();
+    }
+
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+        surface.with_pending_state(|pending_state| {
+            pending_state.states.unset(xdg_toplevel::State::Fullscreen);
+        });
+        surface.send_configure();
+    }
+}
+
+impl SeatHandler for Desktop {
+    type KeyboardFocus = WlSurface;
+    type PointerFocus = WlSurface;
+    type TouchFocus = WlSurface;
+
+    fn seat_state(&mut self) -> &mut SeatState<Self> {
+        &mut self.seat_state
+    }
+
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        let focused_client =
+            focused.and_then(|surface| self.display_handle.get_client(surface.id()).ok());
+        set_data_device_focus(&self.display_handle, seat, focused_client);
+    }
+
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        self.cursor_status = image;
+        self.redraw_requested = true;
+    }
+}
+
+impl SelectionHandler for Desktop {
+    type SelectionUserData = ();
+}
+
+impl DataDeviceHandler for Desktop {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device_state
+    }
+}
+
+impl ClientDndGrabHandler for Desktop {}
+
+impl ServerDndGrabHandler for Desktop {}
+
+impl OutputHandler for Desktop {}
+
+delegate_compositor!(Desktop);
+delegate_shm!(Desktop);
+delegate_dmabuf!(Desktop);
+delegate_xdg_shell!(Desktop);
+delegate_seat!(Desktop);
+delegate_data_device!(Desktop);
+delegate_output!(Desktop);

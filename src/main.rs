@@ -1,0 +1,90 @@
+mod input;
+mod keymap;
+mod nested;
+mod protocols;
+mod render;
+mod session;
+mod state;
+mod windows;
+
+use std::error::Error;
+
+use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
+use tracing_subscriber::EnvFilter;
+
+use crate::{input::CompositorModifier, state::Desktop};
+
+const USAGE: &str = "usage: champ-de-mars [--window | --session] [-- command [arguments...]]";
+
+enum BackendKind {
+    Window,
+    Session,
+}
+
+struct LaunchOptions {
+    backend_kind: BackendKind,
+    startup_command: Vec<String>,
+}
+
+fn runs_inside_another_desktop() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some()
+}
+
+fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String> {
+    let separator_index = arguments.iter().position(|argument| argument == "--");
+    let (flags, startup_command) = match separator_index {
+        Some(index) => (&arguments[..index], arguments[index + 1..].to_vec()),
+        None => (&arguments[..], Vec::new()),
+    };
+
+    let backend_kind = match flags {
+        [] if runs_inside_another_desktop() => BackendKind::Window,
+        [] => BackendKind::Session,
+        [flag] if flag == "--window" => BackendKind::Window,
+        [flag] if flag == "--session" => BackendKind::Session,
+        _ => return Err(USAGE.to_string()),
+    };
+
+    Ok(LaunchOptions {
+        backend_kind,
+        startup_command,
+    })
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let launch_options = parse_launch_options(std::env::args().skip(1).collect())?;
+
+    let compositor_modifier = match launch_options.backend_kind {
+        BackendKind::Window => CompositorModifier::Alt,
+        BackendKind::Session => CompositorModifier::Super,
+    };
+
+    let mut event_loop: EventLoop<'static, Desktop> = EventLoop::try_new()?;
+    let display: Display<Desktop> = Display::new()?;
+    let mut desktop = Desktop::new(display, &event_loop, compositor_modifier)?;
+
+    let mut after_dispatch = match launch_options.backend_kind {
+        BackendKind::Window => nested::start(&event_loop, &mut desktop)?,
+        BackendKind::Session => session::start(&event_loop, &mut desktop)?,
+    };
+
+    tracing::info!("listening on WAYLAND_DISPLAY={:?}", desktop.socket_name);
+    desktop.spawn_command(&launch_options.startup_command);
+
+    event_loop.run(None, &mut desktop, |desktop| {
+        after_dispatch(desktop);
+        desktop.space.refresh();
+        desktop.popups.cleanup();
+        if let Err(flush_error) = desktop.display_handle.flush_clients() {
+            tracing::warn!("failed to flush clients: {flush_error}");
+        }
+    })?;
+
+    Ok(())
+}

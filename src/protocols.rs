@@ -1,3 +1,5 @@
+use std::os::fd::OwnedFd;
+
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output, delegate_seat,
@@ -25,8 +27,9 @@ use smithay::{
         },
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
+        seat::WaylandFocus,
         selection::{
-            SelectionHandler,
+            SelectionHandler, SelectionSource, SelectionTarget,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
@@ -40,7 +43,8 @@ use smithay::{
 };
 
 use crate::{
-    state::{ClientState, Desktop},
+    focus::KeyboardFocusTarget,
+    state::{Desktop, client_compositor_state},
     tiling::{TilingMode, set_tiling_mode},
 };
 
@@ -53,7 +57,7 @@ impl CompositorHandler for Desktop {
         &self,
         client: &'client Client,
     ) -> &'client CompositorClientState {
-        &client.get_data::<ClientState>().unwrap().compositor_state
+        client_compositor_state(client)
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -79,10 +83,11 @@ impl CompositorHandler for Desktop {
 impl Desktop {
     fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {
         self.placed_windows()
+            .chain(&self.unmanaged_windows)
             .find(|window| {
                 window
-                    .toplevel()
-                    .is_some_and(|toplevel| toplevel.wl_surface() == surface)
+                    .wl_surface()
+                    .is_some_and(|window_surface| *window_surface == *surface)
             })
             .cloned()
     }
@@ -230,9 +235,9 @@ impl XdgShellHandler for Desktop {
         let Ok(root_surface) = find_popup_root_surface(&popup_kind) else {
             return;
         };
-        let Ok(mut popup_grab) = self
-            .popups
-            .grab_popup(root_surface, popup_kind, &seat, serial)
+        let Ok(mut popup_grab) =
+            self.popups
+                .grab_popup(root_surface.into(), popup_kind, &seat, serial)
         else {
             return;
         };
@@ -283,7 +288,7 @@ impl XdgShellHandler for Desktop {
 }
 
 impl SeatHandler for Desktop {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = KeyboardFocusTarget;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -291,9 +296,10 @@ impl SeatHandler for Desktop {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        let focused_client =
-            focused.and_then(|surface| self.display_handle.get_client(surface.id()).ok());
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&KeyboardFocusTarget>) {
+        let focused_client = focused
+            .and_then(WaylandFocus::wl_surface)
+            .and_then(|surface| self.display_handle.get_client(surface.id()).ok());
         set_data_device_focus(&self.display_handle, seat, focused_client);
     }
 
@@ -305,6 +311,39 @@ impl SeatHandler for Desktop {
 
 impl SelectionHandler for Desktop {
     type SelectionUserData = ();
+
+    fn new_selection(
+        &mut self,
+        target: SelectionTarget,
+        source: Option<SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        let Some(xwm) = self.xwm.as_mut() else {
+            return;
+        };
+        let mime_types = source.map(|source| source.mime_types());
+        if let Err(selection_error) = xwm.new_selection(target, mime_types) {
+            tracing::warn!("failed to offer the clipboard to X11 apps: {selection_error}");
+        }
+    }
+
+    fn send_selection(
+        &mut self,
+        target: SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &(),
+    ) {
+        let Some(xwm) = self.xwm.as_mut() else {
+            return;
+        };
+        if let Err(selection_error) =
+            xwm.send_selection(target, mime_type, fd, self.loop_handle.clone())
+        {
+            tracing::warn!("failed to pass an X11 app's clipboard on: {selection_error}");
+        }
+    }
 }
 
 impl DataDeviceHandler for Desktop {

@@ -6,11 +6,12 @@ use smithay::{
             AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
             GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
             GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
-            MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+            MotionEvent, PointerGrab, PointerHandle, PointerInnerHandle, RelativeMotionEvent,
         },
     },
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Point, Serial},
+    utils::{Logical, Point, SERIAL_COUNTER, Serial},
+    wayland::seat::WaylandFocus,
     wayland::shell::xdg::ToplevelSurface,
 };
 
@@ -174,19 +175,36 @@ impl Desktop {
         if !pointer.has_grab(serial) {
             return;
         }
+        if let Some(window) = self.window_for_toplevel(toplevel) {
+            self.begin_window_move(&window, &pointer, serial);
+        }
+    }
+
+    pub fn start_x11_window_move(&mut self, window: &Window) {
+        let pointer = self.seat.get_pointer().unwrap();
+        self.begin_window_move(window, &pointer, SERIAL_COUNTER.next_serial());
+    }
+
+    fn begin_window_move(
+        &mut self,
+        window: &Window,
+        pointer: &PointerHandle<Desktop>,
+        serial: Serial,
+    ) {
         let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let Some(window_surface) = window.wl_surface() else {
             return;
         };
         let grabbed_this_client = start_data
             .focus
             .as_ref()
-            .is_some_and(|(surface, _)| surface.id().same_client_as(&toplevel.wl_surface().id()));
+            .is_some_and(|(surface, _)| surface.id().same_client_as(&window_surface.id()));
         if !grabbed_this_client {
             return;
         }
-        let Some(window) = self.window_for_toplevel(toplevel) else {
-            return;
-        };
+        let window = window.clone();
         let Some(window_start_location) = self.space.element_location(&window) else {
             return;
         };

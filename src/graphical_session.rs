@@ -12,10 +12,14 @@ fn run_session_command(program: &str, arguments: &[&str]) {
     }
 }
 
-pub fn start(socket_name: &OsStr) {
+pub fn start(socket_name: &OsStr, x_display: Option<u32>) {
     let wayland_display = format!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     let current_desktop = format!("XDG_CURRENT_DESKTOP={CLIENT_CURRENT_DESKTOP}");
     let session_type = format!("XDG_SESSION_TYPE={CLIENT_SESSION_TYPE}");
+    let x11_display = format!(
+        "DISPLAY={}",
+        x_display.map_or_else(String::new, |number| format!(":{number}"))
+    );
     run_session_command(
         "dbus-update-activation-environment",
         &[
@@ -23,6 +27,7 @@ pub fn start(socket_name: &OsStr) {
             &wayland_display,
             &current_desktop,
             &session_type,
+            &x11_display,
         ],
     );
     run_session_command("systemctl", &["--user", "start", SESSION_TARGET]);
@@ -32,6 +37,6 @@ pub fn stop() {
     run_session_command("systemctl", &["--user", "stop", SESSION_TARGET]);
     run_session_command(
         "systemctl",
-        &["--user", "unset-environment", "WAYLAND_DISPLAY"],
+        &["--user", "unset-environment", "WAYLAND_DISPLAY", "DISPLAY"],
     );
 }

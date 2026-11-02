@@ -232,8 +232,8 @@ impl Desktop {
             .windows_bottom_to_top
             .last();
         let window_to_focus = top_shown_window
-            .or_else(|| self.space.elements().last())
-            .cloned();
+            .cloned()
+            .or_else(|| self.topmost_placed_window());
         self.focus_window(window_to_focus.as_ref());
     }
 

@@ -6,7 +6,8 @@ use smithay::{
     input::{Seat, SeatState, pointer::CursorImageStatus},
     reexports::{
         calloop::{
-            EventLoop, Interest, LoopSignal, Mode as CalloopMode, PostAction, generic::Generic,
+            EventLoop, Interest, LoopHandle, LoopSignal, Mode as CalloopMode, PostAction,
+            generic::Generic,
         },
         wayland_server::{
             Display, DisplayHandle,
@@ -21,12 +22,15 @@ use smithay::{
         shell::xdg::XdgShellState,
         shm::ShmState,
         socket::ListeningSocketSource,
+        xwayland_shell::XWaylandShellState,
     },
+    xwayland::{X11Wm, XWaylandClientData},
 };
 
 use crate::{
-    input::CompositorModifier, keymap::SystemKeymap, render::new_fallback_cursor_buffer,
-    wallpaper::Wallpaper, windows::WindowAwaitingFirstBuffer, workspaces::Monitor,
+    graphical_session, input::CompositorModifier, keymap::SystemKeymap,
+    render::new_fallback_cursor_buffer, wallpaper::Wallpaper, windows::WindowAwaitingFirstBuffer,
+    workspaces::Monitor,
 };
 
 const SEAT_NAME: &str = "seat0";
@@ -38,13 +42,20 @@ pub const CLIENT_SESSION_TYPE: &str = "wayland";
 
 pub type AfterDispatch = Box<dyn FnMut(&mut Desktop)>;
 
+pub struct PendingStartup {
+    pub command: Vec<String>,
+    pub starts_graphical_session: bool,
+}
+
 pub struct Desktop {
     pub start_time: Instant,
     pub socket_name: OsString,
     pub display_handle: DisplayHandle,
     pub loop_signal: LoopSignal,
+    pub loop_handle: LoopHandle<'static, Desktop>,
     pub space: Space<Window>,
     pub monitors: Vec<Monitor>,
+    pub unmanaged_windows: Vec<Window>,
     pub focused_window: Option<Window>,
     pub window_dropped_by_grab: Option<Window>,
     pub swallowed_pointer_button: Option<u32>,
@@ -53,6 +64,10 @@ pub struct Desktop {
     pub popups: PopupManager,
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
+    pub xwayland_shell_state: XWaylandShellState,
+    pub xwm: Option<X11Wm>,
+    pub x_display: Option<u32>,
+    pub pending_startup: Option<PendingStartup>,
     pub shm_state: ShmState,
     pub dmabuf_state: DmabufState,
     pub seat_state: SeatState<Desktop>,
@@ -92,8 +107,10 @@ impl Desktop {
             start_time: Instant::now(),
             socket_name,
             loop_signal: event_loop.get_signal(),
+            loop_handle: event_loop.handle(),
             space: Space::default(),
             monitors: Vec::new(),
+            unmanaged_windows: Vec::new(),
             focused_window: None,
             window_dropped_by_grab: None,
             swallowed_pointer_button: None,
@@ -102,6 +119,10 @@ impl Desktop {
             popups: PopupManager::default(),
             compositor_state: CompositorState::new::<Desktop>(&display_handle),
             xdg_shell_state: XdgShellState::new::<Desktop>(&display_handle),
+            xwayland_shell_state: XWaylandShellState::new::<Desktop>(&display_handle),
+            xwm: None,
+            x_display: None,
+            pending_startup: None,
             shm_state: ShmState::new::<Desktop>(&display_handle, Vec::new()),
             dmabuf_state: DmabufState::new(),
             seat_state,
@@ -115,6 +136,16 @@ impl Desktop {
             redraw_requested: true,
             display_handle,
         })
+    }
+
+    pub fn finish_startup(&mut self) {
+        let Some(startup) = self.pending_startup.take() else {
+            return;
+        };
+        if startup.starts_graphical_session {
+            graphical_session::start(&self.socket_name, self.x_display);
+        }
+        self.spawn_command(&startup.command);
     }
 
     pub fn spawn_command(&self, command: &[String]) {
@@ -135,13 +166,17 @@ impl Desktop {
     }
 
     fn spawn_client(&self, program: &str, arguments: &[String]) {
-        let spawn_result = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(arguments)
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .env("XDG_CURRENT_DESKTOP", CLIENT_CURRENT_DESKTOP)
-            .env("XDG_SESSION_TYPE", CLIENT_SESSION_TYPE)
-            .env_remove("DISPLAY")
-            .spawn();
+            .env("XDG_SESSION_TYPE", CLIENT_SESSION_TYPE);
+        match self.x_display {
+            Some(display_number) => command.env("DISPLAY", format!(":{display_number}")),
+            None => command.env_remove("DISPLAY"),
+        };
+        let spawn_result = command.spawn();
 
         match spawn_result {
             Ok(mut child) => {
@@ -184,6 +219,15 @@ fn listen_for_clients(
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+}
+
+pub fn client_compositor_state(
+    client: &smithay::reexports::wayland_server::Client,
+) -> &CompositorClientState {
+    if let Some(xwayland) = client.get_data::<XWaylandClientData>() {
+        return &xwayland.compositor_state;
+    }
+    &client.get_data::<ClientState>().unwrap().compositor_state
 }
 
 impl ClientData for ClientState {

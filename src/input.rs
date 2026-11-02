@@ -286,7 +286,8 @@ impl Desktop {
         let window_under_pointer = self
             .space
             .element_under(pointer_location)
-            .map(|(window, _)| window.clone());
+            .map(|(window, _)| window.clone())
+            .filter(|window| self.monitor_index_holding(window).is_some());
         if window_under_pointer.is_some() {
             self.focus_window(window_under_pointer.as_ref());
         }

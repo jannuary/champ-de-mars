@@ -191,6 +191,9 @@ pub fn remember_preferred_size(window: &Window) {
 }
 
 fn client_minimum_size(window: &Window) -> Size<i32, Logical> {
+    if let Some(surface) = window.x11_surface() {
+        return surface.min_size().unwrap_or_default();
+    }
     window.toplevel().map_or_else(Size::default, |toplevel| {
         with_states(toplevel.wl_surface(), |states| {
             states
@@ -347,6 +350,28 @@ fn regions_for_workspace(
     Some(regions)
 }
 
+fn apply_region_to_window(window: &Window, mode: TilingMode, region: Rectangle<i32, Logical>) {
+    if let Some(toplevel) = window.toplevel() {
+        apply_region_to_toplevel(toplevel, mode, region);
+    }
+    let Some(surface) = window.x11_surface() else {
+        return;
+    };
+    let is_maximized = mode == TilingMode::Maximized;
+    if surface.is_maximized() != is_maximized {
+        let _ = surface.set_maximized(is_maximized);
+    }
+    let is_fullscreen = mode == TilingMode::Fullscreen;
+    if surface.is_fullscreen() != is_fullscreen {
+        let _ = surface.set_fullscreen(is_fullscreen);
+    }
+    if surface.geometry() != region
+        && let Err(configure_error) = surface.configure(region)
+    {
+        tracing::warn!("failed to place an X11 window: {configure_error}");
+    }
+}
+
 fn apply_region_to_toplevel(
     toplevel: &ToplevelSurface,
     mode: TilingMode,
@@ -425,9 +450,7 @@ impl Desktop {
                 self.show_as_miniature(&window, area);
                 continue;
             }
-            if let Some(toplevel) = window.toplevel() {
-                apply_region_to_toplevel(toplevel, tiling_mode(&window), region);
-            }
+            apply_region_to_window(&window, tiling_mode(&window), region);
             self.space.map_element(window, region.loc, false);
         }
 
@@ -442,10 +465,8 @@ impl Desktop {
             preferred_size.w.min(area.size.w),
             preferred_size.h.min(area.size.h),
         ));
-        if let Some(toplevel) = window.toplevel() {
-            let natural_region = Rectangle::new(area.loc, natural_size);
-            apply_region_to_toplevel(toplevel, TilingMode::Mosaic, natural_region);
-        }
+        let natural_region = Rectangle::new(area.loc, natural_size);
+        apply_region_to_window(window, TilingMode::Mosaic, natural_region);
         self.space.unmap_elem(window);
     }
 

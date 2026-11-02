@@ -28,6 +28,13 @@ LEFT_MONITOR = (0, 0, MONITOR_WIDTH, HOST_HEIGHT)
 RIGHT_MONITOR = (MONITOR_WIDTH, 0, HOST_WIDTH, HOST_HEIGHT)
 LEFT_MONITOR_CENTER = (MONITOR_WIDTH // 2, HOST_HEIGHT // 2)
 RIGHT_MONITOR_CENTER = (MONITOR_WIDTH + MONITOR_WIDTH // 2, HOST_HEIGHT // 2)
+RIGHT_MONITOR_LEFT_HALF = (MONITOR_WIDTH, 0, MONITOR_WIDTH + MONITOR_WIDTH // 2, HOST_HEIGHT)
+RIGHT_MONITOR_RIGHT_HALF = (MONITOR_WIDTH + MONITOR_WIDTH // 2, 0, HOST_WIDTH, HOST_HEIGHT)
+EMPTY_HEADER_BAR_SPOT_OF_TILED_CALCULATOR = (MONITOR_WIDTH + 120, 30)
+RIGHT_EDGE_OF_RIGHT_MONITOR = (HOST_WIDTH - 4, HOST_HEIGHT // 2)
+EMPTY_HEADER_BAR_SPOT_OF_MOSAIC_CALCULATOR = (1340, 115)
+CENTER_OF_MOSAIC_EDITOR = (1016, 400)
+DRAG_STEP_COUNT = 8
 
 WALLPAPER_COLOR_TOLERANCE = 1
 WALLPAPER_MINIMUM_RATIO = 0.97
@@ -42,6 +49,11 @@ KEY_EVENT_GAP_SECONDS = 0.05
 POINTER_MOTIONS_UNTIL_HOST_APPLIES_BOTH_AXES = 2
 
 KEY_RETURN = 28
+KEY_LEFT_CTRL = 29
+KEY_LEFT = 105
+KEY_UP = 103
+KEY_DOWN = 108
+CLUTTER_PRIMARY_BUTTON = 1
 KEY_LEFT_SHIFT = 42
 KEY_LEFT_ALT = 56
 KEY_Q = 16
@@ -117,6 +129,22 @@ def move_pointer(position: tuple[int, int]) -> None:
         time.sleep(KEY_EVENT_GAP_SECONDS)
 
 
+def send_pointer_button(state: str) -> None:
+    shell_eval(f"e2ePointer.notify_button(e2eClutter.CURRENT_TIME, {CLUTTER_PRIMARY_BUTTON}, e2eClutter.ButtonState.{state})")
+    time.sleep(KEY_EVENT_GAP_SECONDS)
+
+
+def drag_pointer(start: tuple[int, int], end: tuple[int, int]) -> None:
+    move_pointer(start)
+    send_pointer_button("PRESSED")
+    for step in range(1, DRAG_STEP_COUNT + 1):
+        x = start[0] + (end[0] - start[0]) * step // DRAG_STEP_COUNT
+        y = start[1] + (end[1] - start[1]) * step // DRAG_STEP_COUNT
+        shell_eval(f"e2ePointer.notify_absolute_motion(e2eClutter.CURRENT_TIME, {x}, {y})")
+        time.sleep(KEY_EVENT_GAP_SECONDS)
+    send_pointer_button("RELEASED")
+
+
 def capture_screen(work_directory: Path) -> Image.Image:
     screenshot_path = work_directory / "screen.png"
     call_shell(
@@ -145,7 +173,11 @@ def shows_wallpaper(screen: Image.Image, monitor: tuple[int, int, int, int]) -> 
 
 
 def shows_window(screen: Image.Image, monitor: tuple[int, int, int, int]) -> bool:
-    return wallpaper_ratio(screen, monitor) <= WINDOW_MAXIMUM_WALLPAPER_RATIO
+    return wallpaper_ratio(screen, monitor) < WALLPAPER_MINIMUM_RATIO
+
+
+def is_filled_by_window(screen: Image.Image, area: tuple[int, int, int, int]) -> bool:
+    return wallpaper_ratio(screen, area) <= WINDOW_MAXIMUM_WALLPAPER_RATIO
 
 
 def difference_ratio(first: Image.Image, second: Image.Image) -> float:
@@ -305,20 +337,99 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     )
 
     press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_RIGHT)
-    scenario.wait_for_settled(
-        "the calculator moves to the right monitor on top of the editor",
+    side_by_side = scenario.wait_for_settled(
+        "the calculator joins the editor in the right monitor's mosaic",
         lambda screen: shows_wallpaper(screen, LEFT_MONITOR)
         and shows_window(screen, RIGHT_MONITOR)
         and not monitor_matches(editor, screen, RIGHT_MONITOR),
     )
 
-    press_keys(KEY_LEFT_ALT, KEY_Q)
+    press_keys(KEY_LEFT_ALT, KEY_UP)
     scenario.wait_for_settled(
-        "closing the focused calculator reveals the editor",
-        lambda screen: shows_wallpaper(screen, LEFT_MONITOR) and monitor_matches(editor, screen, RIGHT_MONITOR),
+        "maximizing fills the right monitor from a workspace of its own",
+        lambda screen: is_filled_by_window(screen, RIGHT_MONITOR) and shows_wallpaper(screen, LEFT_MONITOR),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_DOWN)
+    scenario.wait_for_settled(
+        "restoring returns the window to the mosaic",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+
+    press_keys(KEY_LEFT_CTRL, KEY_LEFT_ALT, KEY_LEFT)
+    swapped = scenario.wait_for_settled(
+        "the swap shortcut trades the places of the two windows",
+        lambda screen: not monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_CTRL, KEY_LEFT_ALT, KEY_RIGHT)
+    scenario.wait_for_settled(
+        "swapping back restores the layout",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR)
+        and not monitor_matches(swapped, screen, RIGHT_MONITOR),
+    )
+
+    press_keys(KEY_LEFT_ALT, KEY_LEFT)
+    scenario.wait_for_settled(
+        "the tile shortcut fills the left half of the monitor",
+        lambda screen: is_filled_by_window(screen, RIGHT_MONITOR_LEFT_HALF),
+    )
+
+    drag_pointer(EMPTY_HEADER_BAR_SPOT_OF_TILED_CALCULATOR, RIGHT_EDGE_OF_RIGHT_MONITOR)
+    scenario.wait_for_settled(
+        "dragging a window to the screen edge tiles it to that half",
+        lambda screen: is_filled_by_window(screen, RIGHT_MONITOR_RIGHT_HALF),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_RIGHT)
+    scenario.wait_for_settled(
+        "the tile shortcut sends the window back to the mosaic",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+
+    drag_pointer(EMPTY_HEADER_BAR_SPOT_OF_MOSAIC_CALCULATOR, CENTER_OF_MOSAIC_EDITOR)
+    scenario.wait_for_settled(
+        "dragging a window onto another swaps the two",
+        lambda screen: monitor_matches(swapped, screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_CTRL, KEY_LEFT_ALT, KEY_RIGHT)
+    scenario.wait_for_settled(
+        "the swap shortcut puts them back",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR),
     )
 
     move_pointer(RIGHT_MONITOR_CENTER)
+    press_keys(KEY_LEFT_ALT, KEY_RETURN)
+    overflowed = scenario.wait_for_settled(
+        "a window that cannot fit overflows to a new workspace",
+        lambda screen: shows_window(screen, RIGHT_MONITOR) and not monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_PAGE_UP)
+    scenario.wait_for_settled(
+        "the full workspace is unchanged behind it",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR)
+        and not monitor_matches(overflowed, screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_PAGE_DOWN)
+    scenario.wait_for_settled(
+        "the overflowed window waits on the next workspace",
+        lambda screen: monitor_matches(overflowed, screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_Q)
+    scenario.wait_for_settled(
+        "closing the overflowed window empties its workspace",
+        lambda screen: shows_wallpaper(screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_PAGE_UP)
+    scenario.wait_for_settled(
+        "going back shows the mosaic again",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+    move_pointer(LEFT_MONITOR_CENTER)
+
+    press_keys(KEY_LEFT_ALT, KEY_Q)
+    scenario.wait_for_settled(
+        "closing the focused calculator gives the editor its size back",
+        lambda screen: shows_wallpaper(screen, LEFT_MONITOR) and monitor_matches(editor, screen, RIGHT_MONITOR),
+    )
+
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled(
         "both monitors show the wallpaper once every window is closed",
@@ -351,6 +462,12 @@ enable-animations=false
 
 [org/gnome/shell]
 welcome-dialog-last-shown-version='{NEVER_SHOW_WELCOME_DIALOG_VERSION}'
+
+[org/gnome/desktop/wm/keybindings]
+switch-to-workspace-left=@as []
+switch-to-workspace-right=@as []
+switch-to-workspace-up=@as []
+switch-to-workspace-down=@as []
 """)
 
         isolated_environment = {

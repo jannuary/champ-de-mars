@@ -54,6 +54,14 @@ struct WindowTiling {
     moved_out_to_be_alone: bool,
     last_used: u64,
     miniature_region: Option<Rectangle<i32, Logical>>,
+    is_carried: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct EdgeSplits {
+    column_fraction: f64,
+    left_top_fraction: f64,
+    right_top_fraction: f64,
 }
 
 static LAST_USE: AtomicU64 = AtomicU64::new(0);
@@ -75,6 +83,48 @@ impl Placement {
 }
 
 const DROP_ZONE_QUARTER_FRACTION: f64 = 1.0 / 3.0;
+const EVEN_SPLIT_FRACTION: f64 = 0.5;
+const SMALLEST_SPLIT_FRACTION: f64 = 0.15;
+const LARGEST_SPLIT_FRACTION: f64 = 1.0 - SMALLEST_SPLIT_FRACTION;
+
+impl Default for EdgeSplits {
+    fn default() -> Self {
+        Self {
+            column_fraction: EVEN_SPLIT_FRACTION,
+            left_top_fraction: EVEN_SPLIT_FRACTION,
+            right_top_fraction: EVEN_SPLIT_FRACTION,
+        }
+    }
+}
+
+fn split_fraction_within_limits(fraction: f64) -> f64 {
+    fraction.clamp(SMALLEST_SPLIT_FRACTION, LARGEST_SPLIT_FRACTION)
+}
+
+impl EdgeSplits {
+    pub fn move_column_divider(&mut self, fraction_change: f64) {
+        self.column_fraction = split_fraction_within_limits(self.column_fraction + fraction_change);
+    }
+
+    pub fn move_quarter_divider(&mut self, side: Side, fraction_change: f64) {
+        let top_fraction = self.top_fraction_mut(side);
+        *top_fraction = split_fraction_within_limits(*top_fraction + fraction_change);
+    }
+
+    fn top_fraction(&self, side: Side) -> f64 {
+        match side {
+            Side::Left => self.left_top_fraction,
+            Side::Right => self.right_top_fraction,
+        }
+    }
+
+    fn top_fraction_mut(&mut self, side: Side) -> &mut f64 {
+        match side {
+            Side::Left => &mut self.left_top_fraction,
+            Side::Right => &mut self.right_top_fraction,
+        }
+    }
+}
 
 impl Half {
     fn other(self) -> Self {
@@ -163,6 +213,7 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             moved_out_to_be_alone: false,
             last_used: 0,
             miniature_region: None,
+            is_carried: false,
         })
     });
     read(&mut tiling.borrow_mut())
@@ -190,7 +241,42 @@ pub fn remember_preferred_size(window: &Window) {
     with_tiling(window, |tiling| tiling.preferred_size = natural_size);
 }
 
-fn client_minimum_size(window: &Window) -> Size<i32, Logical> {
+pub fn set_preferred_size(window: &Window, size: Size<i32, Logical>) {
+    with_tiling(window, |tiling| tiling.preferred_size = size);
+}
+
+pub fn start_carrying_window(window: &Window) {
+    with_tiling(window, |tiling| {
+        tiling.mode = TilingMode::Mosaic;
+        tiling.moved_out_to_be_alone = false;
+        tiling.is_carried = true;
+    });
+}
+
+pub fn stop_carrying_window(window: &Window) -> bool {
+    with_tiling(window, |tiling| std::mem::take(&mut tiling.is_carried))
+}
+
+fn is_carried(window: &Window) -> bool {
+    with_tiling(window, |tiling| tiling.is_carried)
+}
+
+pub fn client_maximum_size(window: &Window) -> Size<i32, Logical> {
+    if let Some(surface) = window.x11_surface() {
+        return surface.max_size().unwrap_or_default();
+    }
+    window.toplevel().map_or_else(Size::default, |toplevel| {
+        with_states(toplevel.wl_surface(), |states| {
+            states
+                .cached_state
+                .get::<SurfaceCachedState>()
+                .current()
+                .max_size
+        })
+    })
+}
+
+pub fn client_minimum_size(window: &Window) -> Size<i32, Logical> {
     if let Some(surface) = window.x11_surface() {
         return surface.min_size().unwrap_or_default();
     }
@@ -212,7 +298,7 @@ fn window_bounds(window: &Window) -> WindowBounds {
     }
 }
 
-fn inset_by_spacing(area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+pub fn inset_by_spacing(area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
     Rectangle::new(
         (area.loc.x + WINDOW_SPACING, area.loc.y + WINDOW_SPACING).into(),
         (
@@ -223,40 +309,50 @@ fn inset_by_spacing(area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
     )
 }
 
-fn left_half(area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+fn left_column_width(area: Rectangle<i32, Logical>, splits: EdgeSplits) -> i32 {
+    ((area.size.w - WINDOW_SPACING) as f64 * splits.column_fraction).round() as i32
+}
+
+fn left_column(area: Rectangle<i32, Logical>, splits: EdgeSplits) -> Rectangle<i32, Logical> {
     Rectangle::new(
         area.loc,
-        ((area.size.w - WINDOW_SPACING) / 2, area.size.h).into(),
+        (left_column_width(area, splits), area.size.h).into(),
     )
 }
 
-fn right_half(area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
-    let width = (area.size.w - WINDOW_SPACING) / 2;
+fn right_column(area: Rectangle<i32, Logical>, splits: EdgeSplits) -> Rectangle<i32, Logical> {
+    let width = area.size.w - WINDOW_SPACING - left_column_width(area, splits);
     Rectangle::new(
         (area.loc.x + area.size.w - width, area.loc.y).into(),
         (width, area.size.h).into(),
     )
 }
 
-fn side_half(area: Rectangle<i32, Logical>, side: Side) -> Rectangle<i32, Logical> {
+fn side_column(
+    area: Rectangle<i32, Logical>,
+    splits: EdgeSplits,
+    side: Side,
+) -> Rectangle<i32, Logical> {
     match side {
-        Side::Left => left_half(area),
-        Side::Right => right_half(area),
+        Side::Left => left_column(area, splits),
+        Side::Right => right_column(area, splits),
     }
 }
 
 fn quarters(
     area: Rectangle<i32, Logical>,
+    splits: EdgeSplits,
     side: Side,
     top_minimum_height: i32,
     bottom_minimum_height: i32,
 ) -> Option<(Rectangle<i32, Logical>, Rectangle<i32, Logical>)> {
-    let column = side_half(area, side);
+    let column = side_column(area, splits, side);
     let available_height = column.size.h - WINDOW_SPACING;
     if top_minimum_height + bottom_minimum_height > available_height {
         return None;
     }
-    let top_height = (available_height / 2)
+    let top_height = (available_height as f64 * splits.top_fraction(side)).round() as i32;
+    let top_height = top_height
         .max(top_minimum_height)
         .min(available_height - bottom_minimum_height);
     let bottom_height = available_height - top_height;
@@ -277,6 +373,7 @@ fn quarter_minimum_height(windows: &[Window], zone: TilingMode) -> i32 {
 
 fn quarter_region(
     area: Rectangle<i32, Logical>,
+    splits: EdgeSplits,
     windows: &[Window],
     side: Side,
     half: Half,
@@ -284,8 +381,8 @@ fn quarter_region(
     let top_minimum = quarter_minimum_height(windows, TilingMode::EdgeQuarter(side, Half::Top));
     let bottom_minimum =
         quarter_minimum_height(windows, TilingMode::EdgeQuarter(side, Half::Bottom));
-    let (top, bottom) = quarters(area, side, top_minimum, bottom_minimum)
-        .or_else(|| quarters(area, side, 0, 0))
+    let (top, bottom) = quarters(area, splits, side, top_minimum, bottom_minimum)
+        .or_else(|| quarters(area, splits, side, 0, 0))
         .unwrap();
     match half {
         Half::Top => top,
@@ -298,6 +395,7 @@ fn regions_for_workspace(
     monitor_geometry: Rectangle<i32, Logical>,
 ) -> Option<Vec<Placement>> {
     let area = inset_by_spacing(monitor_geometry);
+    let splits = workspace.splits;
     let side_is_taken = |side: Side| {
         workspace
             .mosaic_order
@@ -307,15 +405,19 @@ fn regions_for_workspace(
 
     let mut regions = Vec::with_capacity(workspace.mosaic_order.len());
     let mut mosaic_windows = Vec::new();
-    for window in &workspace.mosaic_order {
+    for window in workspace
+        .mosaic_order
+        .iter()
+        .filter(|window| !is_carried(window))
+    {
         match tiling_mode(window) {
             TilingMode::Mosaic => mosaic_windows.push(window.clone()),
             TilingMode::EdgeHalf(side) => {
-                regions.push(Placement::window(window, side_half(area, side)))
+                regions.push(Placement::window(window, side_column(area, splits, side)))
             }
             TilingMode::EdgeQuarter(side, half) => regions.push(Placement::window(
                 window,
-                quarter_region(area, &workspace.mosaic_order, side, half),
+                quarter_region(area, splits, &workspace.mosaic_order, side, half),
             )),
             TilingMode::Maximized | TilingMode::Fullscreen => {
                 regions.push(Placement::window(window, monitor_geometry))
@@ -325,8 +427,8 @@ fn regions_for_workspace(
 
     let mosaic_area = match (side_is_taken(Side::Left), side_is_taken(Side::Right)) {
         (true, true) if !mosaic_windows.is_empty() => return None,
-        (true, _) => right_half(area),
-        (_, true) => left_half(area),
+        (true, _) => right_column(area, splits),
+        (_, true) => left_column(area, splits),
         _ => area,
     };
     let candidates: Vec<_> = mosaic_windows
@@ -348,6 +450,31 @@ fn regions_for_workspace(
             }),
     );
     Some(regions)
+}
+
+pub fn workspace_fits(workspace: &Workspace, monitor_geometry: Rectangle<i32, Logical>) -> bool {
+    regions_for_workspace(workspace, monitor_geometry).is_some_and(|placements| {
+        placements.iter().all(|placement| {
+            let minimum = client_minimum_size(&placement.window);
+            placement.is_miniature
+                || (placement.region.size.w >= minimum.w && placement.region.size.h >= minimum.h)
+        })
+    })
+}
+
+fn forget_unused_splits(workspace: &mut Workspace) {
+    let modes: Vec<_> = workspace.mosaic_order.iter().map(tiling_mode).collect();
+    if !modes.iter().any(|mode| mode.side().is_some()) {
+        workspace.splits.column_fraction = EVEN_SPLIT_FRACTION;
+    }
+    for side in [Side::Left, Side::Right] {
+        let side_has_quarters = modes
+            .iter()
+            .any(|mode| matches!(mode, TilingMode::EdgeQuarter(quarter_side, _) if *quarter_side == side));
+        if !side_has_quarters {
+            *workspace.splits.top_fraction_mut(side) = EVEN_SPLIT_FRACTION;
+        }
+    }
 }
 
 fn apply_region_to_window(window: &Window, mode: TilingMode, region: Rectangle<i32, Logical>) {
@@ -423,6 +550,7 @@ impl Desktop {
         };
 
         self.widen_lone_quarters(monitor_index);
+        forget_unused_splits(self.monitors[monitor_index].active_workspace_mut());
         let regions = loop {
             let monitor = &self.monitors[monitor_index];
             if let Some(regions) =
@@ -494,12 +622,20 @@ impl Desktop {
 
     fn overflow_newest_window_to_next_workspace(&mut self, monitor_index: usize) {
         let monitor = &mut self.monitors[monitor_index];
-        let mosaic_order = &monitor.active_workspace().mosaic_order;
-        let newest_mosaic_window = mosaic_order
+        let laid_out_windows: Vec<&Window> = monitor
+            .active_workspace()
+            .mosaic_order
+            .iter()
+            .filter(|window| !is_carried(window))
+            .collect();
+        let newest_mosaic_window = laid_out_windows
             .iter()
             .rev()
             .find(|window| tiling_mode(window) == TilingMode::Mosaic);
-        let Some(newest_window) = newest_mosaic_window.or(mosaic_order.last()).cloned() else {
+        let Some(newest_window) = newest_mosaic_window
+            .or(laid_out_windows.last())
+            .map(|window| (*window).clone())
+        else {
             return;
         };
         let target_index = monitor.next_workspace_index_accepting_windows();
@@ -691,8 +827,10 @@ impl Desktop {
                 .map_or(0, |(window, _)| client_minimum_size(window).h)
         };
         let area = inset_by_spacing(monitor_geometry);
+        let splits = self.monitors[monitor_index].active_workspace().splits;
         quarters(
             area,
+            splits,
             side,
             minimum_height_in(Half::Top),
             minimum_height_in(Half::Bottom),
@@ -833,7 +971,7 @@ mod tests {
     #[test]
     fn quarters_split_the_half_with_spacing_between() {
         let area = Rectangle::new((8, 8).into(), (784, 784).into());
-        let (top, bottom) = quarters(area, Side::Right, 0, 0).unwrap();
+        let (top, bottom) = quarters(area, EdgeSplits::default(), Side::Right, 0, 0).unwrap();
         assert_eq!(top, Rectangle::new((404, 8).into(), (388, 388).into()));
         assert_eq!(bottom, Rectangle::new((404, 404).into(), (388, 388).into()));
     }
@@ -841,14 +979,14 @@ mod tests {
     #[test]
     fn quarters_make_room_for_a_tall_minimum() {
         let area = Rectangle::new((8, 8).into(), (784, 784).into());
-        let (top, bottom) = quarters(area, Side::Left, 500, 0).unwrap();
+        let (top, bottom) = quarters(area, EdgeSplits::default(), Side::Left, 500, 0).unwrap();
         assert_eq!(top.size.h, 500);
         assert_eq!(bottom.size.h, 776 - 500);
         assert_eq!(bottom.loc.y + bottom.size.h, 792);
 
-        let (top, _) = quarters(area, Side::Left, 0, 600).unwrap();
+        let (top, _) = quarters(area, EdgeSplits::default(), Side::Left, 0, 600).unwrap();
         assert_eq!(top.size.h, 776 - 600);
 
-        assert!(quarters(area, Side::Left, 400, 400).is_none());
+        assert!(quarters(area, EdgeSplits::default(), Side::Left, 400, 400).is_none());
     }
 }

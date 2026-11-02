@@ -12,10 +12,13 @@ use smithay::{
         Seat, SeatHandler, SeatState,
         pointer::{CursorImageStatus, Focus},
     },
-    reexports::wayland_server::{
-        Client, Resource,
-        protocol::{
-            wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::{
+            Client, Resource,
+            protocol::{
+                wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
+            },
         },
     },
     utils::{Point, Rectangle, Serial},
@@ -77,6 +80,7 @@ impl CompositorHandler for Desktop {
         }
         if let Some(window) = self.window_for_surface(&root_surface) {
             window.on_commit();
+            self.keep_resized_window_anchored(&window);
         }
     }
 }
@@ -268,6 +272,18 @@ impl XdgShellHandler for Desktop {
     fn move_request(&mut self, surface: ToplevelSurface, seat: WlSeat, serial: Serial) {
         if let Some(seat) = Seat::<Desktop>::from_resource(&seat) {
             self.start_window_move(&surface, &seat, serial);
+        }
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        seat: WlSeat,
+        serial: Serial,
+        edges: xdg_toplevel::ResizeEdge,
+    ) {
+        if let Some(seat) = Seat::<Desktop>::from_resource(&seat) {
+            self.start_window_resize(&surface, &seat, serial, edges.into());
         }
     }
 

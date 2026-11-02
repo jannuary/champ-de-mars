@@ -271,10 +271,13 @@ impl XwmHandler for Desktop {
     fn resize_request(
         &mut self,
         _xwm: XwmId,
-        _surface: X11Surface,
+        surface: X11Surface,
         _button: u32,
-        _resize_edge: ResizeEdge,
+        resize_edge: ResizeEdge,
     ) {
+        if let Some(window) = self.managed_x11_window(&surface) {
+            self.start_x11_window_resize(&window, resize_edge.into());
+        }
     }
 
     fn move_request(&mut self, _xwm: XwmId, surface: X11Surface, _button: u32) {

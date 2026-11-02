@@ -35,8 +35,14 @@ use smithay::{
 };
 
 use crate::{
-    cursor::CursorTheme, graphical_session, input::CompositorModifier, keymap::SystemKeymap,
-    render::new_fallback_cursor_buffer, wallpaper::Wallpaper, windows::WindowAwaitingFirstBuffer,
+    cursor::CursorTheme,
+    graphical_session,
+    input::CompositorModifier,
+    keymap::SystemKeymap,
+    render::new_fallback_cursor_buffer,
+    resize::WindowResize,
+    wallpaper::Wallpaper,
+    windows::WindowAwaitingFirstBuffer,
     workspaces::Monitor,
 };
 
@@ -64,7 +70,9 @@ pub struct Desktop {
     pub monitors: Vec<Monitor>,
     pub unmanaged_windows: Vec<Window>,
     pub focused_window: Option<Window>,
+    pub dragged_window: Option<Window>,
     pub window_dropped_by_grab: Option<Window>,
+    pub window_resize: Option<WindowResize>,
     pub swallowed_pointer_button: Option<u32>,
     pub workspace_scroll_amount: f64,
     pub windows_awaiting_first_buffer: Vec<WindowAwaitingFirstBuffer>,
@@ -123,7 +131,9 @@ impl Desktop {
             monitors: Vec::new(),
             unmanaged_windows: Vec::new(),
             focused_window: None,
+            dragged_window: None,
             window_dropped_by_grab: None,
+            window_resize: None,
             swallowed_pointer_button: None,
             workspace_scroll_amount: 0.0,
             windows_awaiting_first_buffer: Vec::new(),

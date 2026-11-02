@@ -6,11 +6,12 @@ use smithay::{
         },
         session::Session,
     },
+    desktop::Window,
     input::{
         keyboard::{FilterResult, Keysym, ModifiersState, keysyms},
         pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
 };
 
 use crate::{
@@ -26,6 +27,8 @@ const V120_UNITS_PER_STEP: f64 = 120.0;
 const LAST_PIXEL_OFFSET: f64 = 1.0;
 const TOUCHPAD_PIXELS_PER_WORKSPACE: f64 = 60.0;
 const SCROLL_AMOUNT_PER_WORKSPACE: f64 = 1.0;
+const EVDEV_LEFT_BUTTON: u32 = 0x110;
+const EVDEV_RIGHT_BUTTON: u32 = 0x111;
 
 #[derive(Clone, Copy)]
 pub enum CompositorModifier {
@@ -228,6 +231,7 @@ impl Desktop {
         };
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
+        self.apply_window_resize();
     }
 
     fn process_absolute_motion<Backend: InputBackend>(
@@ -247,6 +251,7 @@ impl Desktop {
         };
         pointer.motion(self, self.surface_under(location), &motion_event);
         pointer.frame(self);
+        self.apply_window_resize();
     }
 
     fn process_pointer_button<Backend: InputBackend>(
@@ -256,6 +261,7 @@ impl Desktop {
         let pointer = self.seat.get_pointer().unwrap();
         let button_state = event.state();
         let button = event.button_code();
+        let serial = SERIAL_COUNTER.next_serial();
 
         if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {
             self.swallowed_pointer_button = None;
@@ -268,28 +274,50 @@ impl Desktop {
                 return;
             }
             self.focus_window_under_pointer();
+            self.start_modifier_window_grab(button, serial);
         }
 
         let button_event = ButtonEvent {
-            serial: SERIAL_COUNTER.next_serial(),
+            serial,
             time: event.time_msec(),
             button,
             state: button_state,
         };
         pointer.button(self, &button_event);
         pointer.frame(self);
-        self.finish_dropped_window();
+        self.finish_released_grab();
+    }
+
+    fn placed_window_under_pointer(&self) -> Option<Window> {
+        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        self.space
+            .element_under(pointer_location)
+            .map(|(window, _)| window.clone())
+            .filter(|window| self.monitor_index_holding(window).is_some())
     }
 
     fn focus_window_under_pointer(&mut self) {
-        let pointer_location = self.seat.get_pointer().unwrap().current_location();
-        let window_under_pointer = self
-            .space
-            .element_under(pointer_location)
-            .map(|(window, _)| window.clone())
-            .filter(|window| self.monitor_index_holding(window).is_some());
+        let window_under_pointer = self.placed_window_under_pointer();
         if window_under_pointer.is_some() {
             self.focus_window(window_under_pointer.as_ref());
+        }
+    }
+
+    fn start_modifier_window_grab(&mut self, button: u32, serial: Serial) {
+        let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
+        if !self.compositor_modifier.is_held(&modifiers) {
+            return;
+        }
+        let Some(window) = self.placed_window_under_pointer() else {
+            return;
+        };
+        let location = self.seat.get_pointer().unwrap().current_location();
+        match button {
+            EVDEV_LEFT_BUTTON => self.start_modifier_window_move(&window, button, location, serial),
+            EVDEV_RIGHT_BUTTON => {
+                self.start_modifier_window_resize(&window, button, location, serial)
+            }
+            _ => {}
         }
     }
 
@@ -318,7 +346,7 @@ impl Desktop {
 
     fn process_pointer_axis<Backend: InputBackend>(&mut self, event: Backend::PointerAxisEvent) {
         let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
-        if self.compositor_modifier.is_held(&modifiers) {
+        if self.compositor_modifier.is_held(&modifiers) || self.dragged_window.is_some() {
             self.switch_workspace_by_scrolling::<Backend>(&event);
             return;
         }

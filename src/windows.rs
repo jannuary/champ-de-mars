@@ -66,6 +66,16 @@ impl Desktop {
     pub fn remove_placed_window(&mut self, closed_window: &Window) {
         let closed_window = closed_window.clone();
         self.space.unmap_elem(&closed_window);
+        if self.dragged_window.as_ref() == Some(&closed_window) {
+            self.dragged_window = None;
+        }
+        if self
+            .window_resize
+            .as_ref()
+            .is_some_and(|resize| resize.window == closed_window)
+        {
+            self.window_resize = None;
+        }
         let owning_monitor_index = self.monitor_index_holding(&closed_window);
         for monitor in &mut self.monitors {
             monitor.forget_window(&closed_window);

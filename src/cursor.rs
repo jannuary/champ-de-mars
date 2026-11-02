@@ -147,10 +147,13 @@ impl CursorTheme {
     }
 
     pub fn is_animated(&mut self, icon: CursorIcon) -> bool {
-        self.animation(icon).is_some_and(CursorAnimation::is_animated)
+        self.animation(icon)
+            .is_some_and(CursorAnimation::is_animated)
     }
 
     pub fn default_image(&self) -> Option<Image> {
-        self.images_for_icon(CursorIcon::Default)?.into_iter().next()
+        self.images_for_icon(CursorIcon::Default)?
+            .into_iter()
+            .next()
     }
 }

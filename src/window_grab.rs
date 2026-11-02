@@ -3,7 +3,7 @@ use smithay::{
     input::{
         Seat,
         pointer::{
-            AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+            AxisFrame, ButtonEvent, CursorIcon, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
             GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
             GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
             MotionEvent, PointerGrab, PointerHandle, PointerInnerHandle, RelativeMotionEvent,
@@ -17,18 +17,28 @@ use smithay::{
 
 use crate::{
     state::Desktop,
-    tiling::{Side, TilingMode, drop_zone_for_side, set_tiling_mode, tiling_mode},
+    tiling::{
+        Side, TilingMode, drop_zone_for_side, set_tiling_mode, stop_carrying_window, tiling_mode,
+    },
 };
 
 const SCREEN_EDGE_DROP_ZONE: f64 = 32.0;
 
-struct WindowMoveGrab {
-    start_data: GrabStartData<Desktop>,
-    window: Window,
-    window_start_location: Point<i32, Logical>,
+#[derive(Clone, Copy)]
+pub enum WindowGrabKind {
+    Move {
+        window_start_location: Point<i32, Logical>,
+    },
+    Resize,
 }
 
-impl PointerGrab<Desktop> for WindowMoveGrab {
+pub struct WindowGrab {
+    pub start_data: GrabStartData<Desktop>,
+    pub window: Window,
+    pub kind: WindowGrabKind,
+}
+
+impl PointerGrab<Desktop> for WindowGrab {
     fn motion(
         &mut self,
         desktop: &mut Desktop,
@@ -37,8 +47,17 @@ impl PointerGrab<Desktop> for WindowMoveGrab {
         event: &MotionEvent,
     ) {
         handle.motion(desktop, None, event);
+        let WindowGrabKind::Move {
+            window_start_location,
+        } = self.kind
+        else {
+            return;
+        };
+        if desktop.dragged_window.as_ref() != Some(&self.window) {
+            return;
+        }
         let pointer_offset = event.location - self.start_data.location;
-        let dragged_location = self.window_start_location.to_f64() + pointer_offset;
+        let dragged_location = window_start_location.to_f64() + pointer_offset;
         desktop
             .space
             .map_element(self.window.clone(), dragged_location.to_i32_round(), true);
@@ -158,7 +177,17 @@ impl PointerGrab<Desktop> for WindowMoveGrab {
     }
 
     fn unset(&mut self, desktop: &mut Desktop) {
-        desktop.window_dropped_by_grab = Some(self.window.clone());
+        desktop.grab_cursor_icon = None;
+        match self.kind {
+            WindowGrabKind::Move { .. } => {
+                desktop.window_dropped_by_grab = desktop.dragged_window.take();
+            }
+            WindowGrabKind::Resize => {
+                if let Some(resize) = desktop.window_resize.as_mut() {
+                    resize.button_is_released = true;
+                }
+            }
+        }
     }
 }
 
@@ -204,20 +233,49 @@ impl Desktop {
         if !grabbed_this_client {
             return;
         }
-        let window = window.clone();
-        let Some(window_start_location) = self.space.element_location(&window) else {
+        self.begin_window_drag(window, start_data, pointer, serial);
+    }
+
+    pub fn start_modifier_window_move(
+        &mut self,
+        window: &Window,
+        button: u32,
+        location: Point<f64, Logical>,
+        serial: Serial,
+    ) {
+        let start_data = GrabStartData {
+            focus: None,
+            button,
+            location,
+        };
+        let pointer = self.seat.get_pointer().unwrap();
+        self.begin_window_drag(window, start_data, &pointer, serial);
+    }
+
+    fn begin_window_drag(
+        &mut self,
+        window: &Window,
+        start_data: GrabStartData<Desktop>,
+        pointer: &PointerHandle<Desktop>,
+        serial: Serial,
+    ) {
+        let Some(window_start_location) = self.space.element_location(window) else {
             return;
         };
-
-        let grab = WindowMoveGrab {
+        self.dragged_window = Some(window.clone());
+        self.grab_cursor_icon = Some(CursorIcon::Grabbing);
+        let grab = WindowGrab {
             start_data,
-            window,
-            window_start_location,
+            window: window.clone(),
+            kind: WindowGrabKind::Move {
+                window_start_location,
+            },
         };
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
-    pub fn finish_dropped_window(&mut self) {
+    pub fn finish_released_grab(&mut self) {
+        self.finish_window_resize();
         if let Some(window) = self.window_dropped_by_grab.take() {
             self.drop_dragged_window(&window);
         }
@@ -229,8 +287,14 @@ impl Desktop {
         let Some(source_index) = self.monitor_index_holding(window) else {
             return;
         };
+        let was_carried = stop_carrying_window(window);
         if source_index != target_index {
             self.transfer_window_between_monitors(window, source_index, target_index);
+        } else if was_carried {
+            self.monitors[target_index]
+                .active_workspace_mut()
+                .remove_window(window);
+            self.place_window_on_monitor(window.clone(), target_index);
         }
         if tiling_mode(window).needs_whole_workspace() {
             self.return_window_to_mosaic(window);

@@ -6,7 +6,7 @@ use smithay::{
 
 use crate::{
     state::Desktop,
-    tiling::{TilingMode, set_tiling_mode, tiling_mode},
+    tiling::{EdgeSplits, TilingMode, set_tiling_mode, start_carrying_window, tiling_mode},
 };
 
 const FIRST_MONITOR_INDEX: usize = 0;
@@ -29,6 +29,7 @@ pub enum MonitorDirection {
 pub struct Workspace {
     pub windows_bottom_to_top: Vec<Window>,
     pub mosaic_order: Vec<Window>,
+    pub splits: EdgeSplits,
 }
 
 pub struct Monitor {
@@ -210,7 +211,23 @@ impl Desktop {
     pub fn switch_workspace(&mut self, target: WorkspaceTarget) {
         let monitor_index = self.monitor_index_under_pointer();
         let target_index = self.monitors[monitor_index].workspace_index_for(target);
+        self.carry_dragged_window(monitor_index, target_index);
         self.show_workspace(monitor_index, target_index);
+    }
+
+    fn carry_dragged_window(&mut self, monitor_index: usize, target_index: usize) {
+        let Some(window) = self.dragged_window.clone() else {
+            return;
+        };
+        let monitor = &mut self.monitors[monitor_index];
+        let is_leaving_active_workspace = target_index != monitor.active_workspace_index
+            && monitor.active_workspace().holds_window(&window);
+        if !is_leaving_active_workspace {
+            return;
+        }
+        monitor.active_workspace_mut().remove_window(&window);
+        monitor.workspaces[target_index].add_window(window.clone());
+        start_carrying_window(&window);
     }
 
     pub fn show_workspace(&mut self, monitor_index: usize, target_index: usize) {
@@ -238,6 +255,10 @@ impl Desktop {
     }
 
     pub fn move_focused_window_to_workspace(&mut self, target: WorkspaceTarget) {
+        if self.dragged_window.is_some() {
+            self.switch_workspace(target);
+            return;
+        }
         let Some(window) = self.focused_window.clone() else {
             return;
         };

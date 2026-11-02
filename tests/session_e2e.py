@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+import os
+import platform
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+COMPOSITOR_BINARY = REPOSITORY_ROOT / "target" / "release" / "champ-de-mars"
+ARTIFACTS_DIRECTORY = REPOSITORY_ROOT / "target" / "e2e"
+GUEST_USER = os.environ["USER"]
+KERNEL_RELEASE = platform.release()
+KERNEL_IMAGE = Path(f"/boot/vmlinuz-{KERNEL_RELEASE}")
+HOST_MODULES_DIRECTORY = Path(f"/lib/modules/{KERNEL_RELEASE}/kernel")
+INITRAMFS_MODULES = [
+    "fs/netfs/netfs.ko.xz",
+    "net/9p/9pnet.ko.xz",
+    "net/9p/9pnet_virtio.ko.xz",
+    "fs/9p/9p.ko.xz",
+    "fs/overlayfs/overlay.ko.xz",
+]
+INITRAMFS_PROGRAMS = ["bash", "mount", "switch_root", "mkdir", "cp", "kmod"]
+SERVICES_DISABLED_IN_GUEST = [
+    "gdm.service",
+    "getty@tty1.service",
+    "autovt@tty1.service",
+    "serial-getty@ttyS0.service",
+    "kmsconvt@tty1.service",
+    "NetworkManager.service",
+    "NetworkManager-wait-online.service",
+    "firewalld.service",
+    "abrtd.service",
+    "ModemManager.service",
+    "bluetooth.service",
+    "cups.service",
+    "libvirtd.service",
+    "sshd.service",
+]
+EXECUTABLE_WITHOUT_SETUID_MODE = 0o755
+COMPOSITOR_READY_LOG_LINE = "listening on WAYLAND_DISPLAY"
+GUEST_MEMORY_MEGABYTES = 4096
+GUEST_CPU_COUNT = 4
+
+BACKGROUND_PIXEL = bytes((20, 23, 28))
+BACKGROUND_COLOR_TOLERANCE = 1
+EMPTY_DESKTOP_MINIMUM_BACKGROUND_RATIO = 0.99
+MAXIMIZED_WINDOW_MAXIMUM_BACKGROUND_RATIO = 0.01
+SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO = 0.03
+SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO = 0.002
+TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO = 0.0001
+
+BOOT_TIMEOUT_SECONDS = 180
+STEP_TIMEOUT_SECONDS = 60
+POLL_INTERVAL_SECONDS = 1.0
+POPUP_ANIMATION_SECONDS = 2.0
+KEY_HOLD_MILLISECONDS = 150
+MONITOR_REPLY_SETTLE_SECONDS = 0.2
+POINTER_STEP_PIXELS = 60
+POINTER_STEP_MAXIMUM_COUNT = 30
+
+
+@dataclass
+class Screen:
+    width: int
+    height: int
+    pixels: bytes
+
+    @property
+    def pixel_count(self) -> int:
+        return self.width * self.height
+
+    def background_ratio(self) -> float:
+        background_pixel_count = sum(
+            1
+            for offset in range(0, len(self.pixels), 3)
+            if all(
+                abs(self.pixels[offset + channel] - BACKGROUND_PIXEL[channel]) <= BACKGROUND_COLOR_TOLERANCE
+                for channel in range(3)
+            )
+        )
+        return background_pixel_count / self.pixel_count
+
+    def difference_ratio(self, other: "Screen") -> float:
+        different_pixel_count = sum(
+            1
+            for offset in range(0, len(self.pixels), 3)
+            if self.pixels[offset : offset + 3] != other.pixels[offset : offset + 3]
+        )
+        return different_pixel_count / self.pixel_count
+
+
+def read_ppm(path: Path) -> Screen:
+    data = path.read_bytes()
+    magic, width, height, _maximum_value, pixels = data.split(maxsplit=4)
+    assert magic == b"P6"
+    return Screen(int(width), int(height), pixels)
+
+
+def copy_program_with_libraries(program_name: str, initramfs_root: Path) -> None:
+    program_path = Path(shutil.which(program_name) or "").resolve()
+    copied_program = initramfs_root / "usr/bin" / program_name
+    shutil.copy(program_path, copied_program)
+    copied_program.chmod(EXECUTABLE_WITHOUT_SETUID_MODE)
+    linked_libraries = subprocess.run(["ldd", program_path], capture_output=True, text=True, check=True).stdout
+    for line in linked_libraries.splitlines():
+        library_path = next((word for word in line.split() if word.startswith("/")), None)
+        if library_path is not None:
+            shutil.copy2(Path(library_path).resolve(), initramfs_root / "usr/lib64" / Path(library_path).name)
+
+
+def write_guest_files(guest_files_root: Path) -> None:
+    systemd_directory = guest_files_root / "etc/systemd/system"
+    systemd_directory.mkdir(parents=True)
+    for service_name in SERVICES_DISABLED_IN_GUEST:
+        (systemd_directory / service_name).symlink_to("/dev/null")
+
+    (guest_files_root / "etc/fstab").write_text("")
+    locked_accounts = f"root:!:1::::::\n{GUEST_USER}:!:1::::::\n"
+    (guest_files_root / "etc/shadow").write_text(locked_accounts)
+    (guest_files_root / "etc/gshadow").write_text("")
+
+    (systemd_directory / "champ-de-mars-under-test.service").write_text(f"""
+[Unit]
+After=systemd-user-sessions.service systemd-logind.service dbus.service plymouth-quit-wait.service plymouth-quit.service
+
+[Service]
+Type=idle
+User={GUEST_USER}
+PAMName=login
+TTYPath=/dev/tty1
+TTYVTDisallocate=no
+StandardInput=tty-fail
+StandardOutput=file:/dev/ttyS0
+StandardError=inherit
+UtmpIdentifier=tty1
+UtmpMode=user
+WorkingDirectory=/home/{GUEST_USER}
+Environment=XKB_DEFAULT_LAYOUT=us
+Environment=GTK_A11Y=none
+Environment=XDG_CONFIG_HOME=/tmp/guest-config
+Environment=XDG_DATA_HOME=/tmp/guest-data
+Environment=XDG_CACHE_HOME=/tmp/guest-cache
+Environment=GSETTINGS_BACKEND=memory
+Environment="TERMINAL=gnome-text-editor --standalone"
+ExecStart={COMPOSITOR_BINARY} --session -- gnome-calculator
+ExecStopPost=+/bin/sh -c 'echo COMPOSITOR_EXIT_STATUS=$$EXIT_STATUS > /dev/ttyS0'
+
+[Install]
+WantedBy=multi-user.target
+""")
+    wants_directory = systemd_directory / "multi-user.target.wants"
+    wants_directory.mkdir()
+    (wants_directory / "champ-de-mars-under-test.service").symlink_to(
+        "/etc/systemd/system/champ-de-mars-under-test.service"
+    )
+
+
+def build_initramfs(work_directory: Path) -> Path:
+    initramfs_root = work_directory / "initramfs"
+    for directory in ["usr/bin", "usr/lib64", "proc", "sys", "dev", "modules", "guest-files"]:
+        (initramfs_root / directory).mkdir(parents=True)
+    (initramfs_root / "bin").symlink_to("usr/bin")
+    (initramfs_root / "lib64").symlink_to("usr/lib64")
+    (initramfs_root / "usr/bin/insmod").symlink_to("kmod")
+
+    for program_name in INITRAMFS_PROGRAMS:
+        copy_program_with_libraries(program_name, initramfs_root)
+    for module_path in INITRAMFS_MODULES:
+        shutil.copy2(HOST_MODULES_DIRECTORY / module_path, initramfs_root / "modules")
+
+    write_guest_files(initramfs_root / "guest-files")
+
+    module_loads = "\n".join(f"insmod /modules/{Path(module).name}" for module in INITRAMFS_MODULES)
+    init_script = initramfs_root / "init"
+    init_script.write_text(f"""#!/bin/bash
+export PATH=/usr/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+{module_loads}
+mkdir -p /mnt/host /mnt/writable /newroot
+mount -t 9p -o trans=virtio,version=9p2000.L,ro,msize=1048576,cache=loose hostroot /mnt/host
+mount -t tmpfs tmpfs /mnt/writable
+mkdir -p /mnt/writable/upper /mnt/writable/work
+mount -t overlay overlay -o lowerdir=/mnt/host,upperdir=/mnt/writable/upper,workdir=/mnt/writable/work,index=off,xino=off,metacopy=off,redirect_dir=off /newroot
+cp -a /guest-files/. /newroot/
+exec switch_root /newroot /usr/lib/systemd/systemd
+""")
+    init_script.chmod(0o755)
+
+    initramfs_image = work_directory / "initramfs.cpio"
+    file_list = subprocess.run(
+        ["find", ".", "-print0"], cwd=initramfs_root, capture_output=True, check=True
+    ).stdout
+    with initramfs_image.open("wb") as image:
+        subprocess.run(
+            ["cpio", "--null", "-o", "-H", "newc", "--quiet", "--owner", "0:0"],
+            cwd=initramfs_root,
+            input=file_list,
+            stdout=image,
+            check=True,
+        )
+    return initramfs_image
+
+
+class VirtualMachine:
+    def __init__(self, work_directory: Path) -> None:
+        self.work_directory = work_directory
+        self.monitor_path = work_directory / "monitor.sock"
+        self.serial_log = ARTIFACTS_DIRECTORY / "serial.log"
+        self.screen_dump = work_directory / "screen.ppm"
+        self.process = subprocess.Popen(
+            [
+                "qemu-system-x86_64",
+                "-machine", "q35,accel=kvm",
+                "-cpu", "host",
+                "-m", str(GUEST_MEMORY_MEGABYTES),
+                "-smp", str(GUEST_CPU_COUNT),
+                "-nic", "none",
+                "-display", "none",
+                "-vga", "none",
+                "-device", "virtio-vga",
+                "-device", "virtio-keyboard-pci",
+                "-device", "virtio-mouse-pci",
+                "-serial", f"file:{self.serial_log}",
+                "-monitor", f"unix:{self.monitor_path},server=on,wait=off",
+                "-virtfs", "local,path=/,mount_tag=hostroot,security_model=none,readonly=on,multidevs=remap",
+                "-kernel", str(KERNEL_IMAGE),
+                "-initrd", str(build_initramfs(work_directory)),
+                "-append", "console=ttyS0 selinux=0 audit=0 systemd.unit=multi-user.target systemd.firstboot=off rw",
+            ],
+        )
+        self.wait_for_monitor()
+
+    def wait_for_monitor(self) -> None:
+        deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+        while not self.monitor_path.exists():
+            if time.monotonic() > deadline:
+                raise TimeoutError("the QEMU monitor socket never appeared")
+            time.sleep(POLL_INTERVAL_SECONDS)
+
+    def run_monitor_command(self, command: str) -> None:
+        with socket.socket(socket.AF_UNIX) as monitor:
+            monitor.connect(str(self.monitor_path))
+            monitor.sendall(f"{command}\n".encode())
+            time.sleep(MONITOR_REPLY_SETTLE_SECONDS)
+
+    def press_keys(self, key_combination: str) -> None:
+        self.run_monitor_command(f"sendkey {key_combination} {KEY_HOLD_MILLISECONDS}")
+
+    def move_pointer_diagonally(self) -> None:
+        self.run_monitor_command(f"mouse_move {POINTER_STEP_PIXELS} {POINTER_STEP_PIXELS}")
+
+    def click_pointer(self) -> None:
+        left_button_mask = 1
+        no_buttons_mask = 0
+        self.run_monitor_command(f"mouse_button {left_button_mask}")
+        self.run_monitor_command(f"mouse_button {no_buttons_mask}")
+
+    def capture_screen(self) -> Screen | None:
+        self.screen_dump.unlink(missing_ok=True)
+        self.run_monitor_command(f"screendump {self.screen_dump}")
+        if not self.screen_dump.exists() or self.screen_dump.stat().st_size == 0:
+            return None
+        return read_ppm(self.screen_dump)
+
+    def save_screenshot(self, name: str) -> None:
+        self.run_monitor_command(f"screendump {ARTIFACTS_DIRECTORY / name}.png -f png")
+
+    def serial_output(self) -> str:
+        return self.serial_log.read_text(errors="replace")
+
+    def stop(self) -> None:
+        self.process.terminate()
+        self.process.wait()
+
+
+def wait_for_screen(machine: VirtualMachine, description: str, condition, timeout: float = STEP_TIMEOUT_SECONDS) -> Screen:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        screen = machine.capture_screen()
+        if screen is not None and condition(screen):
+            print(f"ok: {description}", flush=True)
+            return screen
+        time.sleep(POLL_INTERVAL_SECONDS)
+    machine.save_screenshot("failure")
+    raise TimeoutError(f"timed out waiting until {description}; see {ARTIFACTS_DIRECTORY}")
+
+
+def window_is_maximized(screen: Screen) -> bool:
+    return screen.background_ratio() < MAXIMIZED_WINDOW_MAXIMUM_BACKGROUND_RATIO
+
+
+def desktop_is_empty(screen: Screen) -> bool:
+    return screen.background_ratio() > EMPTY_DESKTOP_MINIMUM_BACKGROUND_RATIO
+
+
+def wait_for_settled_screen(machine: VirtualMachine, description: str) -> Screen:
+    previous_screen: list[Screen] = []
+
+    def matches_previous(screen: Screen) -> bool:
+        is_settled = bool(previous_screen) and screen.difference_ratio(previous_screen[-1]) < SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO
+        previous_screen.append(screen)
+        return is_settled and window_is_maximized(screen)
+
+    return wait_for_screen(machine, description, matches_previous)
+
+
+def wait_for_compositor_to_start(machine: VirtualMachine) -> None:
+    deadline = time.monotonic() + BOOT_TIMEOUT_SECONDS
+    while COMPOSITOR_READY_LOG_LINE not in machine.serial_output():
+        if time.monotonic() > deadline:
+            raise TimeoutError("the compositor never started in the guest")
+        time.sleep(POLL_INTERVAL_SECONDS)
+    print("ok: the compositor started inside a real logind session", flush=True)
+
+
+def click_until_calculator_reacts(machine: VirtualMachine, calculator_screen: Screen) -> Screen:
+    for _ in range(POINTER_STEP_MAXIMUM_COUNT):
+        machine.move_pointer_diagonally()
+        machine.click_pointer()
+        time.sleep(POLL_INTERVAL_SECONDS)
+        screen = machine.capture_screen()
+        if screen is not None and screen.difference_ratio(calculator_screen) > SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO:
+            print("ok: pointer motion and clicks press a calculator button", flush=True)
+            return wait_for_settled_screen(machine, "the calculator reacted to the click")
+    machine.save_screenshot("failure")
+    raise TimeoutError("clicking across the calculator never changed it")
+
+
+def run_scenario(machine: VirtualMachine) -> None:
+    wait_for_compositor_to_start(machine)
+    calculator_screen = wait_for_screen(machine, "the startup calculator fills the whole display", window_is_maximized)
+    calculator_screen = wait_for_settled_screen(machine, "the calculator finished drawing")
+    machine.save_screenshot("1-calculator-maximized")
+
+    for key in ["7", "asterisk", "6", "ret"]:
+        machine.press_keys(key)
+    calculator_screen = wait_for_screen(
+        machine,
+        "typing 7*6 reaches the focused calculator",
+        lambda screen: screen.difference_ratio(calculator_screen) > TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO,
+    )
+    calculator_screen = wait_for_settled_screen(machine, "the calculator shows the result")
+    machine.save_screenshot("2-calculator-result")
+
+    calculator_screen = click_until_calculator_reacts(machine, calculator_screen)
+    machine.save_screenshot("3-calculator-clicked")
+
+    machine.press_keys("f10")
+    wait_for_screen(
+        machine,
+        "F10 opens the calculator's popup menu",
+        lambda screen: screen.difference_ratio(calculator_screen) > SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    time.sleep(POPUP_ANIMATION_SECONDS)
+    machine.save_screenshot("3b-popup-menu-open")
+    machine.press_keys("esc")
+    wait_for_screen(
+        machine,
+        "Escape closes the popup menu",
+        lambda screen: screen.difference_ratio(calculator_screen) < SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+
+    machine.press_keys("meta_l-ret")
+    editor_screen = wait_for_screen(
+        machine,
+        "Super+Return opens a second maximized window on top",
+        lambda screen: window_is_maximized(screen)
+        and screen.difference_ratio(calculator_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    editor_screen = wait_for_settled_screen(machine, "the text editor finished drawing")
+    machine.save_screenshot("4-editor-maximized")
+
+    machine.press_keys("ctrl-t")
+    wait_for_screen(
+        machine,
+        "Ctrl+T reaches the newly opened text editor",
+        lambda screen: screen.difference_ratio(editor_screen) > TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO,
+    )
+    machine.save_screenshot("5-editor-new-tab")
+
+    machine.press_keys("meta_l-n")
+    wait_for_screen(
+        machine,
+        "Super+N brings the calculator back to the top",
+        lambda screen: screen.difference_ratio(calculator_screen) < SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    machine.save_screenshot("6-back-to-calculator")
+
+    machine.press_keys("meta_l-q")
+    wait_for_screen(
+        machine,
+        "Super+Q closes the calculator and reveals the editor",
+        lambda screen: window_is_maximized(screen)
+        and screen.difference_ratio(calculator_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    machine.save_screenshot("7-calculator-closed")
+
+    machine.press_keys("meta_l-ret")
+    machine.press_keys("ctrl-alt-f2")
+    other_virtual_terminal_screen = wait_for_screen(
+        machine,
+        "Ctrl+Alt+F2 leaves the session for another virtual terminal",
+        lambda screen: screen.difference_ratio(editor_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    machine.save_screenshot("8-other-virtual-terminal")
+
+    machine.press_keys("ctrl-alt-f1")
+    wait_for_screen(
+        machine,
+        "Ctrl+Alt+F1 returns to a working session",
+        lambda screen: window_is_maximized(screen)
+        and screen.difference_ratio(other_virtual_terminal_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    wait_for_settled_screen(machine, "the restored session finished drawing")
+    machine.save_screenshot("9-session-restored")
+
+    machine.press_keys("meta_l-q")
+    time.sleep(POLL_INTERVAL_SECONDS)
+    machine.press_keys("meta_l-q")
+    wait_for_screen(machine, "closing every window leaves the empty background", desktop_is_empty)
+    machine.save_screenshot("10-empty-desktop")
+
+    machine.press_keys("meta_l-shift-e")
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while "COMPOSITOR_EXIT_STATUS=0" not in machine.serial_output():
+        if time.monotonic() > deadline:
+            raise TimeoutError("Super+Shift+E did not exit the compositor cleanly")
+        time.sleep(POLL_INTERVAL_SECONDS)
+    print("ok: Super+Shift+E exits the compositor with status 0", flush=True)
+
+
+def main() -> int:
+    if not COMPOSITOR_BINARY.exists():
+        print(f"build the compositor first: {COMPOSITOR_BINARY} is missing", file=sys.stderr)
+        return 1
+    shutil.rmtree(ARTIFACTS_DIRECTORY, ignore_errors=True)
+    ARTIFACTS_DIRECTORY.mkdir(parents=True)
+
+    with tempfile.TemporaryDirectory(prefix="champ-de-mars-e2e-") as work_directory:
+        machine = VirtualMachine(Path(work_directory))
+        try:
+            run_scenario(machine)
+        except TimeoutError as timeout_error:
+            print(f"FAILED: {timeout_error}", file=sys.stderr)
+            return 1
+        finally:
+            machine.stop()
+    print(f"screenshots and the guest log are in {ARTIFACTS_DIRECTORY}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

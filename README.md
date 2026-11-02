@@ -75,7 +75,7 @@ The wallpaper is your GNOME one, zoomed to fill the display. It's read once at s
 
 X11 apps run through Xwayland, which starts with the compositor, so `Xwayland` needs to be installed (on Fedora it's `xorg-x11-server-Xwayland`). Apps started by the compositor get `DISPLAY` set, and a session also passes it to apps that systemd and D-Bus start. Without Xwayland the compositor still runs Wayland apps and logs that X11 apps won't.
 
-X11 windows join the mosaic, tiling and workspaces like any other. Menus, tooltips and other popups stay where the app puts them. Copying from an X11 app and pasting into a Wayland app works.
+X11 windows join the mosaic, tiling and workspaces like any other. Menus, tooltips and other popups stay where the app puts them. Copy and paste work both ways between X11 and Wayland apps. That relies on a patched copy of Smithay in `vendor/`; [vendor/README.md](vendor/README.md) says why.
 
 ## Limitations
 
@@ -85,7 +85,6 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
 - A quarter that was maximized comes back to the mosaic, not to its quarter.
 - Windows can't be resized by hand or minimized.
-- Pasting into an X11 app what a Wayland app copied usually fails, because of a bug in Smithay 0.7 that is fixed upstream but not released yet.
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved with the keyboard.
 - Output scale is always 1.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.

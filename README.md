@@ -84,3 +84,7 @@ python3 tests/session_e2e.py
 ```
 
 Screenshots and the guest log end up in `target/e2e`.
+
+## License
+
+GNU General Public License v3.0 or later. See [LICENSE](LICENSE).

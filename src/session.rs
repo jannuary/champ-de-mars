@@ -42,18 +42,25 @@ type ScanoutSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>;
 
 struct SessionBackend {
     drm_device: DrmDevice,
-    scanout_surface: ScanoutSurface,
     renderer: GlesRenderer,
-    damage_tracker: OutputDamageTracker,
-    output: Output,
+    displays: Vec<SessionDisplay>,
     libinput_context: Libinput,
     loop_handle: LoopHandle<'static, Desktop>,
     session_is_active: bool,
+}
+
+struct SessionDisplay {
+    crtc: crtc::Handle,
+    scanout_surface: ScanoutSurface,
+    damage_tracker: OutputDamageTracker,
+    output: Output,
+    needs_redraw: bool,
     page_flip_is_pending: bool,
     idle_frame_callback_is_scheduled: bool,
 }
 
 struct ConnectedDisplay {
+    name: String,
     connector: connector::Info,
     crtc: crtc::Handle,
     mode: Mode,
@@ -86,29 +93,41 @@ pub fn start(
     let renderer = unsafe { GlesRenderer::new(egl_context)? };
     advertise_dmabuf_support(desktop, &renderer);
 
-    let connected_display = find_connected_display(&drm_device_fd)?;
-    let drm_surface = drm_device.create_surface(
-        connected_display.crtc,
-        connected_display.drm_mode,
-        &[connected_display.connector.handle()],
-    )?;
-    let allocator = GbmAllocator::new(
-        gbm_device,
-        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
-    );
-    let scanout_surface = GbmBufferedSurface::new(
-        drm_surface,
-        allocator,
-        &SCANOUT_COLOR_FORMATS,
-        renderer
-            .egl_context()
-            .dmabuf_render_formats()
-            .iter()
-            .copied(),
-    )?;
+    let mut displays = Vec::new();
+    let mut next_output_x = OUTPUT_ORIGIN.0;
+    for connected_display in find_connected_displays(&drm_device_fd)? {
+        let drm_surface = drm_device.create_surface(
+            connected_display.crtc,
+            connected_display.drm_mode,
+            &[connected_display.connector.handle()],
+        )?;
+        let allocator = GbmAllocator::new(
+            gbm_device.clone(),
+            GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+        );
+        let scanout_surface = GbmBufferedSurface::new(
+            drm_surface,
+            allocator,
+            &SCANOUT_COLOR_FORMATS,
+            renderer
+                .egl_context()
+                .dmabuf_render_formats()
+                .iter()
+                .copied(),
+        )?;
 
-    let output = create_output(desktop, &connected_display);
-    let damage_tracker = OutputDamageTracker::from_output(&output);
+        let output = create_output(desktop, &connected_display, next_output_x);
+        next_output_x += connected_display.mode.size.w;
+        displays.push(SessionDisplay {
+            crtc: connected_display.crtc,
+            scanout_surface,
+            damage_tracker: OutputDamageTracker::from_output(&output),
+            output,
+            needs_redraw: true,
+            page_flip_is_pending: false,
+            idle_frame_callback_is_scheduled: false,
+        });
+    }
 
     let mut libinput_context =
         Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
@@ -119,15 +138,11 @@ pub fn start(
     let loop_handle = event_loop.handle();
     let backend = Rc::new(RefCell::new(SessionBackend {
         drm_device,
-        scanout_surface,
         renderer,
-        damage_tracker,
-        output,
+        displays,
         libinput_context: libinput_context.clone(),
         loop_handle: loop_handle.clone(),
         session_is_active: true,
-        page_flip_is_pending: false,
-        idle_frame_callback_is_scheduled: false,
     }));
 
     loop_handle.insert_source(
@@ -139,7 +154,7 @@ pub fn start(
 
     let backend_for_page_flips = backend.clone();
     loop_handle.insert_source(drm_notifier, move |drm_event, _, desktop| match drm_event {
-        DrmEvent::VBlank(_) => handle_page_flip(&backend_for_page_flips, desktop),
+        DrmEvent::VBlank(crtc) => handle_page_flip(&backend_for_page_flips, desktop, crtc),
         DrmEvent::Error(drm_error) => tracing::error!("DRM error: {drm_error}"),
     })?;
 
@@ -167,47 +182,75 @@ fn find_gpu_path(seat_name: &str) -> Result<PathBuf, Box<dyn Error>> {
         .ok_or_else(|| "no GPU found on this seat".into())
 }
 
-fn find_connected_display(drm_device_fd: &DrmDeviceFd) -> Result<ConnectedDisplay, Box<dyn Error>> {
+fn connector_name(connector: &connector::Info) -> String {
+    format!(
+        "{}-{}",
+        connector.interface().as_str(),
+        connector.interface_id()
+    )
+}
+
+fn find_connected_displays(
+    drm_device_fd: &DrmDeviceFd,
+) -> Result<Vec<ConnectedDisplay>, Box<dyn Error>> {
     let resources = drm_device_fd.resource_handles()?;
-    let connector = resources
+    let mut connectors: Vec<connector::Info> = resources
         .connectors()
         .iter()
         .filter_map(|handle| drm_device_fd.get_connector(*handle, true).ok())
-        .find(|connector| connector.state() == connector::State::Connected)
-        .ok_or("no connected display found")?;
+        .filter(|connector| connector.state() == connector::State::Connected)
+        .collect();
+    connectors.sort_by_key(connector_name);
 
-    let drm_mode = *connector
-        .modes()
-        .iter()
-        .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
-        .or_else(|| connector.modes().first())
-        .ok_or("the connected display reports no modes")?;
+    let mut displays: Vec<ConnectedDisplay> = Vec::new();
+    for connector in connectors {
+        let name = connector_name(&connector);
+        let preferred_mode = connector
+            .modes()
+            .iter()
+            .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
+            .or_else(|| connector.modes().first())
+            .copied();
+        let Some(drm_mode) = preferred_mode else {
+            tracing::warn!("ignoring {name}: it reports no modes");
+            continue;
+        };
 
-    let crtc = connector
-        .encoders()
-        .iter()
-        .filter_map(|encoder| drm_device_fd.get_encoder(*encoder).ok())
-        .flat_map(|encoder| resources.filter_crtcs(encoder.possible_crtcs()))
-        .next()
-        .ok_or("no CRTC can drive the connected display")?;
+        let free_crtc = connector
+            .encoders()
+            .iter()
+            .filter_map(|encoder| drm_device_fd.get_encoder(*encoder).ok())
+            .flat_map(|encoder| resources.filter_crtcs(encoder.possible_crtcs()))
+            .find(|crtc| displays.iter().all(|display| display.crtc != *crtc));
+        let Some(crtc) = free_crtc else {
+            tracing::warn!("ignoring {name}: no free CRTC can drive it");
+            continue;
+        };
 
-    Ok(ConnectedDisplay {
-        connector,
-        crtc,
-        mode: Mode::from(drm_mode),
-        drm_mode,
-    })
+        displays.push(ConnectedDisplay {
+            name,
+            connector,
+            crtc,
+            mode: Mode::from(drm_mode),
+            drm_mode,
+        });
+    }
+
+    if displays.is_empty() {
+        return Err("no connected display found".into());
+    }
+    Ok(displays)
 }
 
-fn create_output(desktop: &mut Desktop, connected_display: &ConnectedDisplay) -> Output {
+fn create_output(
+    desktop: &mut Desktop,
+    connected_display: &ConnectedDisplay,
+    output_x: i32,
+) -> Output {
     let connector = &connected_display.connector;
     let (width_millimeters, height_millimeters) = connector.size().unwrap_or((0, 0));
     let output = Output::new(
-        format!(
-            "{}-{}",
-            connector.interface().as_str(),
-            connector.interface_id()
-        ),
+        connected_display.name.clone(),
         PhysicalProperties {
             size: (width_millimeters as i32, height_millimeters as i32).into(),
             subpixel: Subpixel::Unknown,
@@ -215,61 +258,89 @@ fn create_output(desktop: &mut Desktop, connected_display: &ConnectedDisplay) ->
             model: "session".to_string(),
         },
     );
+    let location = (output_x, OUTPUT_ORIGIN.1);
     output.create_global::<Desktop>(&desktop.display_handle);
     output.change_current_state(
         Some(connected_display.mode),
         Some(Transform::Normal),
         None,
-        Some(OUTPUT_ORIGIN.into()),
+        Some(location.into()),
     );
     output.set_preferred(connected_display.mode);
-    desktop.space.map_output(&output, OUTPUT_ORIGIN);
+    desktop.add_monitor(&output, location);
     output
 }
 
-fn handle_page_flip(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop) {
+fn handle_page_flip(
+    backend: &Rc<RefCell<SessionBackend>>,
+    desktop: &mut Desktop,
+    crtc: crtc::Handle,
+) {
     {
         let mut backend = backend.borrow_mut();
-        if let Err(flip_error) = backend.scanout_surface.frame_submitted() {
+        let flipped_display = backend
+            .displays
+            .iter_mut()
+            .find(|display| display.crtc == crtc);
+        let Some(display) = flipped_display else {
+            return;
+        };
+        if let Err(flip_error) = display.scanout_surface.frame_submitted() {
             tracing::warn!("failed to finish page flip: {flip_error}");
         }
-        backend.page_flip_is_pending = false;
-        send_frame_callbacks(desktop, &backend.output);
+        display.page_flip_is_pending = false;
+        send_frame_callbacks(desktop, &display.output);
     }
     redraw_when_requested(backend, desktop);
 }
 
 fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop) {
     let mut backend_ref = backend.borrow_mut();
-    let redraw_is_blocked = backend_ref.page_flip_is_pending || !backend_ref.session_is_active;
-    if !desktop.redraw_requested || redraw_is_blocked {
+    if desktop.redraw_requested {
+        desktop.redraw_requested = false;
+        for display in &mut backend_ref.displays {
+            display.needs_redraw = true;
+        }
+    }
+    if !backend_ref.session_is_active {
         return;
     }
-    desktop.redraw_requested = false;
 
-    match backend_ref.render_and_queue_frame(desktop) {
-        Ok(true) => backend_ref.page_flip_is_pending = true,
-        Ok(false) => schedule_idle_frame_callbacks(backend, &mut backend_ref),
-        Err(render_error) => tracing::warn!("failed to render frame: {render_error}"),
+    for display_index in 0..backend_ref.displays.len() {
+        let display = &mut backend_ref.displays[display_index];
+        if !display.needs_redraw || display.page_flip_is_pending {
+            continue;
+        }
+        display.needs_redraw = false;
+
+        match backend_ref.render_and_queue_frame(display_index, desktop) {
+            Ok(true) => backend_ref.displays[display_index].page_flip_is_pending = true,
+            Ok(false) => schedule_idle_frame_callbacks(backend, &mut backend_ref, display_index),
+            Err(render_error) => tracing::warn!("failed to render frame: {render_error}"),
+        }
     }
 }
 
 fn schedule_idle_frame_callbacks(
     backend: &Rc<RefCell<SessionBackend>>,
     backend_ref: &mut SessionBackend,
+    display_index: usize,
 ) {
-    if backend_ref.idle_frame_callback_is_scheduled {
+    let display = &mut backend_ref.displays[display_index];
+    if display.idle_frame_callback_is_scheduled {
         return;
     }
-    backend_ref.idle_frame_callback_is_scheduled = true;
+    display.idle_frame_callback_is_scheduled = true;
+    let frame_interval = display.frame_interval();
 
     let backend = backend.clone();
     let scheduled = backend_ref.loop_handle.insert_source(
-        Timer::from_duration(backend_ref.frame_interval()),
+        Timer::from_duration(frame_interval),
         move |_, _, desktop| {
             let mut backend = backend.borrow_mut();
-            backend.idle_frame_callback_is_scheduled = false;
-            send_frame_callbacks(desktop, &backend.output);
+            let display = &mut backend.displays[display_index];
+            display.idle_frame_callback_is_scheduled = false;
+            send_frame_callbacks(desktop, &display.output);
             TimeoutAction::Drop
         },
     );
@@ -278,10 +349,22 @@ fn schedule_idle_frame_callbacks(
     }
 }
 
+impl SessionDisplay {
+    fn frame_interval(&self) -> Duration {
+        let refresh_millihertz = self
+            .output
+            .current_mode()
+            .map_or(FALLBACK_REFRESH_MILLIHERTZ, |mode| mode.refresh as f64);
+        Duration::from_secs_f64(MILLIHERTZ_PER_HERTZ / refresh_millihertz)
+    }
+}
+
 impl SessionBackend {
     fn pause(&mut self) {
         self.session_is_active = false;
-        self.page_flip_is_pending = false;
+        for display in &mut self.displays {
+            display.page_flip_is_pending = false;
+        }
         self.libinput_context.suspend();
         self.drm_device.pause();
     }
@@ -293,28 +376,27 @@ impl SessionBackend {
         if let Err(activate_error) = self.drm_device.activate(false) {
             tracing::error!("failed to reactivate the display: {activate_error}");
         }
-        self.scanout_surface.reset_buffers();
+        for display in &mut self.displays {
+            display.scanout_surface.reset_buffers();
+        }
         self.session_is_active = true;
     }
 
-    fn frame_interval(&self) -> Duration {
-        let refresh_millihertz = self
-            .output
-            .current_mode()
-            .map_or(FALLBACK_REFRESH_MILLIHERTZ, |mode| mode.refresh as f64);
-        Duration::from_secs_f64(MILLIHERTZ_PER_HERTZ / refresh_millihertz)
-    }
-
-    fn render_and_queue_frame(&mut self, desktop: &mut Desktop) -> Result<bool, Box<dyn Error>> {
-        let (mut dmabuf, buffer_age) = self.scanout_surface.next_buffer()?;
+    fn render_and_queue_frame(
+        &mut self,
+        display_index: usize,
+        desktop: &mut Desktop,
+    ) -> Result<bool, Box<dyn Error>> {
+        let display = &mut self.displays[display_index];
+        let (mut dmabuf, buffer_age) = display.scanout_surface.next_buffer()?;
         let mut framebuffer = self.renderer.bind(&mut dmabuf)?;
         let render_result = render_desktop(
             desktop,
-            &self.output,
+            &display.output,
             &mut self.renderer,
             &mut framebuffer,
             buffer_age as usize,
-            &mut self.damage_tracker,
+            &mut display.damage_tracker,
         )
         .map_err(|render_error| format!("{render_error:?}"))?;
 
@@ -323,7 +405,8 @@ impl SessionBackend {
         };
         let sync_point = render_result.sync.clone();
         drop(framebuffer);
-        self.scanout_surface
+        display
+            .scanout_surface
             .queue_buffer(Some(sync_point), Some(damage), NO_USER_DATA)?;
         Ok(true)
     }

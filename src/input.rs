@@ -255,15 +255,25 @@ impl Desktop {
     ) {
         let pointer = self.seat.get_pointer().unwrap();
         let button_state = event.state();
+        let button = event.button_code();
 
+        if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {
+            self.swallowed_pointer_button = None;
+            return;
+        }
         if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
+            if let Some(miniature) = self.miniature_under(pointer.current_location()) {
+                self.swallowed_pointer_button = Some(button);
+                self.focus_window(Some(&miniature));
+                return;
+            }
             self.focus_window_under_pointer();
         }
 
         let button_event = ButtonEvent {
             serial: SERIAL_COUNTER.next_serial(),
             time: event.time_msec(),
-            button: event.button_code(),
+            button,
             state: button_state,
         };
         pointer.button(self, &button_event);

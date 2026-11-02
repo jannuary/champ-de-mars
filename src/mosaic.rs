@@ -1,6 +1,7 @@
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 pub const WINDOW_SPACING: i32 = 8;
+const MINIATURE_LONGEST_SIDE: i32 = 256;
 const MIN_WINDOW_WIDTH: i32 = 400;
 const MIN_WINDOW_HEIGHT: i32 = 300;
 const MAX_WINDOWS_TRYING_EVERY_ROW_SPLIT: usize = 8;
@@ -14,7 +15,32 @@ pub struct WindowBounds {
     pub client_minimum: Size<i32, Logical>,
 }
 
+pub struct MosaicCandidate {
+    pub bounds: WindowBounds,
+    pub last_used: u64,
+}
+
+pub struct MosaicPlacement {
+    pub region: Rectangle<i32, Logical>,
+    pub is_miniature: bool,
+}
+
+pub fn miniature_size(window_size: Size<i32, Logical>) -> Size<i32, Logical> {
+    let longest_side = window_size.w.max(window_size.h).max(1);
+    let scale = (MINIATURE_LONGEST_SIDE as f64 / longest_side as f64).min(1.0);
+    let scaled = |length: i32| ((length as f64 * scale).round() as i32).max(1);
+    (scaled(window_size.w), scaled(window_size.h)).into()
+}
+
 impl WindowBounds {
+    fn as_miniature(&self) -> Self {
+        let size = miniature_size(self.preferred);
+        Self {
+            preferred: size,
+            client_minimum: size,
+        }
+    }
+
     fn size_at(&self, scale: f64, area: Size<i32, Logical>) -> Size<i32, Logical> {
         let minimum_width = self
             .client_minimum
@@ -59,6 +85,38 @@ pub fn allocate_mosaic(
         }
     }
     Some(largest_fitting_regions)
+}
+
+pub fn allocate_mosaic_with_miniatures(
+    candidates: &[MosaicCandidate],
+    area: Rectangle<i32, Logical>,
+) -> Option<Vec<MosaicPlacement>> {
+    let mut least_recent_first: Vec<usize> = (0..candidates.len()).collect();
+    least_recent_first.sort_by_key(|index| candidates[*index].last_used);
+    let most_miniatures = candidates.len().saturating_sub(1);
+
+    (0..=most_miniatures).find_map(|miniature_count| {
+        let miniatures = &least_recent_first[..miniature_count];
+        let bounds: Vec<_> = candidates
+            .iter()
+            .enumerate()
+            .map(|(index, candidate)| match miniatures.contains(&index) {
+                true => candidate.bounds.as_miniature(),
+                false => candidate.bounds,
+            })
+            .collect();
+        let regions = allocate_mosaic(&bounds, area)?;
+        Some(
+            regions
+                .into_iter()
+                .enumerate()
+                .map(|(index, region)| MosaicPlacement {
+                    region,
+                    is_miniature: miniatures.contains(&index),
+                })
+                .collect(),
+        )
+    })
 }
 
 fn pack(
@@ -191,4 +249,70 @@ fn spread(regions: &[Rectangle<i32, Logical>], area: Rectangle<i32, Logical>) ->
         }
     }
     widest_distance
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(width: i32, height: i32, last_used: u64) -> MosaicCandidate {
+        MosaicCandidate {
+            bounds: WindowBounds {
+                preferred: (width, height).into(),
+                client_minimum: (width, height).into(),
+            },
+            last_used,
+        }
+    }
+
+    fn miniatures(placements: &[MosaicPlacement]) -> Vec<bool> {
+        placements
+            .iter()
+            .map(|placement| placement.is_miniature)
+            .collect()
+    }
+
+    #[test]
+    fn windows_that_fit_stay_windows() {
+        let area = Rectangle::new((0, 0).into(), (1600, 900).into());
+        let placements = allocate_mosaic_with_miniatures(
+            &[candidate(700, 500, 1), candidate(700, 500, 2)],
+            area,
+        )
+        .unwrap();
+        assert_eq!(miniatures(&placements), [false, false]);
+    }
+
+    #[test]
+    fn the_least_recently_used_window_becomes_a_miniature_first() {
+        let area = Rectangle::new((0, 0).into(), (1600, 900).into());
+        let placements = allocate_mosaic_with_miniatures(
+            &[
+                candidate(680, 800, 3),
+                candidate(680, 800, 1),
+                candidate(680, 800, 2),
+            ],
+            area,
+        )
+        .unwrap();
+        assert_eq!(miniatures(&placements), [false, true, false]);
+        assert_eq!(placements[1].region.size, Size::from((218, 256)));
+    }
+
+    #[test]
+    fn the_most_recently_used_window_never_becomes_a_miniature() {
+        let area = Rectangle::new((0, 0).into(), (1200, 900).into());
+        let placements = allocate_mosaic_with_miniatures(
+            &[candidate(900, 800, 1), candidate(900, 800, 2)],
+            area,
+        )
+        .unwrap();
+        assert_eq!(miniatures(&placements), [true, false]);
+    }
+
+    #[test]
+    fn miniatures_keep_the_window_shape() {
+        assert_eq!(miniature_size((1024, 512).into()), Size::from((256, 128)));
+        assert_eq!(miniature_size((200, 100).into()), Size::from((200, 100)));
+    }
 }

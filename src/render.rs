@@ -7,11 +7,11 @@ use smithay::{
             ImportDma,
             damage::{Error as DamageError, OutputDamageTracker, RenderOutputResult},
             element::{
-                Kind,
+                AsRenderElements, Kind,
                 memory::MemoryRenderBufferRenderElement,
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-                utils::{Relocate, RelocateRenderElement},
+                utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
             },
             gles::{GlesError, GlesRenderer, GlesTarget},
         },
@@ -28,7 +28,7 @@ use smithay::{
     wayland::{compositor::with_states, dmabuf::DmabufFeedbackBuilder},
 };
 
-use crate::state::Desktop;
+use crate::{state::Desktop, tiling::miniature_region};
 
 const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
@@ -47,6 +47,7 @@ render_elements! {
     pub DesktopElement<=GlesRenderer>;
     Cursor=CursorElement,
     Window=SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
+    Miniature=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Wallpaper=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
@@ -162,6 +163,62 @@ fn wallpaper_element(
         .map(Some)
 }
 
+fn miniature_elements(
+    desktop: &Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Vec<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> {
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let miniatures_front_to_back = desktop
+        .monitors
+        .iter()
+        .filter(|monitor| monitor.output == *output)
+        .flat_map(|monitor| {
+            monitor
+                .active_workspace()
+                .windows_bottom_to_top
+                .iter()
+                .rev()
+        })
+        .filter_map(|window| Some((window, miniature_region(window)?)));
+
+    let mut elements = Vec::new();
+    for (window, region) in miniatures_front_to_back {
+        let window_geometry = window.geometry();
+        if window_geometry.size.w <= 0 || window_geometry.size.h <= 0 {
+            continue;
+        }
+        let scale = (region.size.w as f64 / window_geometry.size.w as f64)
+            .min(region.size.h as f64 / window_geometry.size.h as f64);
+        let centering_x = (region.size.w as f64 - window_geometry.size.w as f64 * scale) / 2.0;
+        let centering_y = (region.size.h as f64 - window_geometry.size.h as f64 * scale) / 2.0;
+        let location = Point::<f64, Logical>::from((
+            (region.loc.x - output_geometry.loc.x) as f64 + centering_x
+                - window_geometry.loc.x as f64 * scale,
+            (region.loc.y - output_geometry.loc.y) as f64 + centering_y
+                - window_geometry.loc.y as f64 * scale,
+        ));
+        let physical_location = location
+            .to_physical(Scale::from(OUTPUT_SCALE))
+            .to_i32_round();
+        let unscaled_elements = window
+            .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+                renderer,
+                physical_location,
+                Scale::from(OUTPUT_SCALE),
+                FULLY_OPAQUE,
+            );
+        elements.extend(
+            unscaled_elements.into_iter().map(|element| {
+                RescaleRenderElement::from_element(element, physical_location, scale)
+            }),
+        );
+    }
+    elements
+}
+
 fn desktop_elements(
     desktop: &mut Desktop,
     output: &Output,
@@ -169,6 +226,7 @@ fn desktop_elements(
 ) -> Result<Vec<DesktopElement>, DamageError<GlesError>> {
     let cursor_elements = cursor_elements(desktop, output, renderer);
     let window_elements = space_render_elements(renderer, [&desktop.space], output, FULLY_OPAQUE)?;
+    let miniature_elements = miniature_elements(desktop, output, renderer);
     let wallpaper_element =
         wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
 
@@ -176,6 +234,11 @@ fn desktop_elements(
         .into_iter()
         .map(DesktopElement::from)
         .chain(window_elements.into_iter().map(DesktopElement::from))
+        .chain(
+            miniature_elements
+                .into_iter()
+                .map(DesktopElement::Miniature),
+        )
         .chain(wallpaper_element.map(DesktopElement::from))
         .collect())
 }

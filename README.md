@@ -55,7 +55,9 @@ Workspaces work like GNOME's dynamic ones, except each monitor has its own list.
 
 ## Mosaic
 
-Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again. A window that still can't fit overflows to the next workspace, and you follow it.
+Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again.
+
+When even that isn't enough, the window you used longest ago becomes a miniature: a live thumbnail, at most 256 pixels on its longest side, that keeps its place in the mosaic. More windows become miniatures, oldest first, until everything fits, but the one you used last always stays a full window. Click a miniature, or focus it with Mod+N, to bring it back; the window you used longest ago then takes its turn as a miniature. Miniatures grow back into windows on their own once there's room again. A window that still can't fit, even with the others as miniatures, overflows to the next workspace, and you follow it.
 
 - Drag a window by its header bar onto another to swap them, or to the left or right screen edge to tile it to that half.
 - Once a side holds a window, dropping on the top or bottom third of that edge splits the side into quarters. The window already there takes the other quarter. Dropping in the middle third takes the whole half and sends the windows there back to the mosaic.
@@ -73,7 +75,8 @@ The wallpaper is your GNOME one, zoomed to fill the display. It's read once at s
 
 - A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
 - Switching workspace and retiling are instant, with no animation or overview.
-- From MosaicWM, there are no miniature thumbnails, live drag previews or per-workspace toggles yet.
+- From MosaicWM, there are no live drag previews or per-workspace toggles yet.
+- Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
 - A quarter that was maximized comes back to the mosaic, not to its quarter.
 - Windows can't be resized by hand or minimized.
 - There is no XWayland, so X11-only apps don't run.

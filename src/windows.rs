@@ -9,7 +9,10 @@ use smithay::{
     },
 };
 
-use crate::{state::Desktop, tiling::remember_preferred_size};
+use crate::{
+    state::Desktop,
+    tiling::{mark_recently_used, miniature_region, remember_preferred_size},
+};
 
 pub struct WindowAwaitingFirstBuffer {
     pub window: Window,
@@ -111,6 +114,7 @@ impl Desktop {
 
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
         remember_preferred_size(&awaiting.window);
+        mark_recently_used(&awaiting.window);
         self.place_window_on_monitor(awaiting.window.clone(), awaiting.monitor_index);
         self.focus_window(Some(&awaiting.window));
     }
@@ -125,6 +129,11 @@ impl Desktop {
         self.focused_window = window.cloned();
 
         if let Some(window) = window {
+            mark_recently_used(window);
+            let restoring_miniature = miniature_region(window).is_some();
+            if restoring_miniature && let Some(monitor_index) = self.monitor_index_holding(window) {
+                self.retile_monitor(monitor_index);
+            }
             self.space.raise_element(window, true);
             self.move_window_to_top_of_its_workspace(window);
         }

@@ -3,10 +3,12 @@ import os
 import platform
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +48,12 @@ COMPOSITOR_READY_LOG_LINE = "listening on WAYLAND_DISPLAY"
 GUEST_MEMORY_MEGABYTES = 4096
 GUEST_CPU_COUNT = 4
 
-BACKGROUND_PIXEL = bytes((20, 23, 28))
+WALLPAPER_GUEST_PATH = "/champ-de-mars-e2e-wallpaper.png"
+WALLPAPER_WIDTH = 200
+WALLPAPER_HEIGHT = 100
+WALLPAPER_CROPPED_BAND_WIDTH = 10
+WALLPAPER_CROPPED_BAND_PIXEL = bytes((200, 30, 30))
+BACKGROUND_PIXEL = bytes((40, 120, 90))
 BACKGROUND_COLOR_TOLERANCE = 1
 EMPTY_DESKTOP_MINIMUM_BACKGROUND_RATIO = 0.99
 MAXIMIZED_WINDOW_MAXIMUM_BACKGROUND_RATIO = 0.01
@@ -113,6 +120,30 @@ def copy_program_with_libraries(program_name: str, initramfs_root: Path) -> None
             shutil.copy2(Path(library_path).resolve(), initramfs_root / "usr/lib64" / Path(library_path).name)
 
 
+def png_chunk(chunk_type: bytes, chunk_data: bytes) -> bytes:
+    checksum = zlib.crc32(chunk_type + chunk_data)
+    return struct.pack(">I", len(chunk_data)) + chunk_type + chunk_data + struct.pack(">I", checksum)
+
+
+def write_wallpaper_wider_than_display(path: Path) -> None:
+    png_signature = b"\x89PNG\r\n\x1a\n"
+    eight_bit_rgb_header = struct.pack(">IIBBBBB", WALLPAPER_WIDTH, WALLPAPER_HEIGHT, 8, 2, 0, 0, 0)
+    no_filter_byte = b"\x00"
+    middle_width = WALLPAPER_WIDTH - 2 * WALLPAPER_CROPPED_BAND_WIDTH
+    row = (
+        no_filter_byte
+        + WALLPAPER_CROPPED_BAND_PIXEL * WALLPAPER_CROPPED_BAND_WIDTH
+        + BACKGROUND_PIXEL * middle_width
+        + WALLPAPER_CROPPED_BAND_PIXEL * WALLPAPER_CROPPED_BAND_WIDTH
+    )
+    path.write_bytes(
+        png_signature
+        + png_chunk(b"IHDR", eight_bit_rgb_header)
+        + png_chunk(b"IDAT", zlib.compress(row * WALLPAPER_HEIGHT))
+        + png_chunk(b"IEND", b"")
+    )
+
+
 def write_guest_files(guest_files_root: Path) -> None:
     systemd_directory = guest_files_root / "etc/systemd/system"
     systemd_directory.mkdir(parents=True)
@@ -123,6 +154,14 @@ def write_guest_files(guest_files_root: Path) -> None:
     locked_accounts = f"root:!:1::::::\n{GUEST_USER}:!:1::::::\n"
     (guest_files_root / "etc/shadow").write_text(locked_accounts)
     (guest_files_root / "etc/gshadow").write_text("")
+
+    write_wallpaper_wider_than_display(guest_files_root / WALLPAPER_GUEST_PATH.lstrip("/"))
+    settings_directory = guest_files_root / "guest-config/glib-2.0/settings"
+    settings_directory.mkdir(parents=True)
+    (settings_directory / "keyfile").write_text(f"""
+[org/gnome/desktop/background]
+picture-uri='file://{WALLPAPER_GUEST_PATH}'
+""")
 
     (systemd_directory / "champ-de-mars-under-test.service").write_text(f"""
 [Unit]
@@ -145,8 +184,9 @@ Environment=GTK_A11Y=none
 Environment=XDG_CONFIG_HOME=/tmp/guest-config
 Environment=XDG_DATA_HOME=/tmp/guest-data
 Environment=XDG_CACHE_HOME=/tmp/guest-cache
-Environment=GSETTINGS_BACKEND=memory
+Environment=GSETTINGS_BACKEND=keyfile
 Environment="TERMINAL=gnome-text-editor --standalone"
+ExecStartPre=/bin/cp -r /guest-config /tmp/guest-config
 ExecStart={COMPOSITOR_BINARY} --session -- gnome-calculator
 ExecStopPost=+/bin/sh -c 'echo COMPOSITOR_EXIT_STATUS=$$EXIT_STATUS > /dev/ttyS0'
 
@@ -424,7 +464,7 @@ def run_scenario(machine: VirtualMachine) -> None:
     machine.press_keys("meta_l-q")
     time.sleep(POLL_INTERVAL_SECONDS)
     machine.press_keys("meta_l-q")
-    wait_for_screen(machine, "closing every window leaves the empty background", desktop_is_empty)
+    wait_for_screen(machine, "closing every window reveals the wallpaper, zoomed to fill the display", desktop_is_empty)
     machine.save_screenshot("10-empty-desktop")
 
     machine.press_keys("meta_l-shift-e")

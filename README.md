@@ -41,8 +41,8 @@ Starting it with `--session` from a text console fails if that console's virtual
 | Mod+Shift+Page Up, Mod+Shift+Page Down | Move the focused window one workspace over and follow it |
 | Mod+Shift+Home, Mod+Shift+End | Move the focused window to the first or last workspace and follow it |
 | Mod+Shift+Left, Mod+Shift+Right | Move the focused window to the next monitor |
-| Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or back to the mosaic |
-| Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it |
+| Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or to a quarter if a window is already there, or back to the mosaic if it's on that side already |
+| Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it. In a quarter, move it to the other quarter on its side |
 | Super+Alt+arrows | Swap the focused window with its neighbour (Ctrl+Alt+arrows in a window) |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
@@ -55,10 +55,16 @@ Workspaces work like GNOME's dynamic ones, except each monitor has its own list.
 
 ## Mosaic
 
-Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again. A window that still can't fit overflows to the next workspace, and you follow it.
+Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again.
+
+When even that isn't enough, the window you used longest ago becomes a miniature: a live thumbnail, at most 256 pixels on its longest side, that keeps its place in the mosaic. More windows become miniatures, oldest first, until everything fits, but the one you used last always stays a full window. Click a miniature, or focus it with Mod+N, to bring it back; the window you used longest ago then takes its turn as a miniature. Miniatures grow back into windows on their own once there's room again. A window that still can't fit, even with the others as miniatures, overflows to the next workspace, and you follow it.
 
 - Drag a window by its header bar onto another to swap them, or to the left or right screen edge to tile it to that half.
+- Once a side holds a window, dropping on the top or bottom third of that edge splits the side into quarters. The window already there takes the other quarter. Dropping in the middle third takes the whole half and sends the windows there back to the mosaic.
+- A quarter is split evenly unless a window needs more height, in which case the split moves to give it room. If both windows need more than the side has, the split doesn't happen.
+- When one of two quarters leaves, the other grows back to the whole half.
 - Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back.
+- Windows have 12 px rounded corners in a squircle shape, the curve x⁴ + y⁴ = r⁴, except while maximized or fullscreen. Miniatures get the same corners scaled down with them.
 
 ## GNOME integration
 
@@ -66,13 +72,21 @@ The session is meant to stand in for GNOME. It identifies itself as GNOME and ac
 
 The wallpaper is your GNOME one, zoomed to fill the display. It's read once at startup, so changing it takes effect the next time the compositor starts.
 
+## X11 apps
+
+X11 apps run through Xwayland, which starts with the compositor, so `Xwayland` needs to be installed (on Fedora it's `xorg-x11-server-Xwayland`). Apps started by the compositor get `DISPLAY` set, and a session also passes it to apps that systemd and D-Bus start. Without Xwayland the compositor still runs Wayland apps and logs that X11 apps won't.
+
+X11 windows join the mosaic, tiling and workspaces like any other. Menus, tooltips and other popups stay where the app puts them. Copy and paste work both ways between X11 and Wayland apps. That relies on a patched copy of Smithay in `vendor/`; [vendor/README.md](vendor/README.md) says why.
+
 ## Limitations
 
 - A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
 - Switching workspace and retiling are instant, with no animation or overview.
-- From MosaicWM, there are no miniature thumbnails, quarter tiling, live drag previews or per-workspace toggles yet.
+- From MosaicWM, there are no live drag previews or per-workspace toggles yet.
+- Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
+- A quarter that was maximized comes back to the mosaic, not to its quarter.
 - Windows can't be resized by hand or minimized.
-- There is no XWayland, so X11-only apps don't run.
+- X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved with the keyboard.
 - Output scale is always 1.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.

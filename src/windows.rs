@@ -9,7 +9,11 @@ use smithay::{
     },
 };
 
-use crate::{state::Desktop, tiling::remember_preferred_size};
+use crate::{
+    focus::KeyboardFocusTarget,
+    state::Desktop,
+    tiling::{mark_recently_used, miniature_region, remember_preferred_size},
+};
 
 pub struct WindowAwaitingFirstBuffer {
     pub window: Window,
@@ -54,9 +58,13 @@ impl Desktop {
             .placed_windows()
             .find(|window| window.toplevel() == Some(toplevel))
             .cloned();
-        let Some(closed_window) = closed_window else {
-            return;
-        };
+        if let Some(closed_window) = closed_window {
+            self.remove_placed_window(&closed_window);
+        }
+    }
+
+    pub fn remove_placed_window(&mut self, closed_window: &Window) {
+        let closed_window = closed_window.clone();
         self.space.unmap_elem(&closed_window);
         let owning_monitor_index = self.monitor_index_holding(&closed_window);
         for monitor in &mut self.monitors {
@@ -69,8 +77,16 @@ impl Desktop {
         if self.focused_window.as_ref() != Some(&closed_window) {
             return;
         }
-        let topmost_window = self.space.elements().last().cloned();
+        let topmost_window = self.topmost_placed_window();
         self.focus_window(topmost_window.as_ref());
+    }
+
+    pub fn topmost_placed_window(&self) -> Option<Window> {
+        self.space
+            .elements()
+            .rev()
+            .find(|window| self.monitor_index_holding(window).is_some())
+            .cloned()
     }
 
     pub fn retile_every_monitor(&mut self) {
@@ -111,6 +127,7 @@ impl Desktop {
 
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
         remember_preferred_size(&awaiting.window);
+        mark_recently_used(&awaiting.window);
         self.place_window_on_monitor(awaiting.window.clone(), awaiting.monitor_index);
         self.focus_window(Some(&awaiting.window));
     }
@@ -118,14 +135,22 @@ impl Desktop {
     pub fn focus_window(&mut self, window: Option<&Window>) {
         let serial = SERIAL_COUNTER.next_serial();
         let keyboard = self.seat.get_keyboard().unwrap();
-        let focused_surface = window
-            .and_then(Window::toplevel)
-            .map(|toplevel| toplevel.wl_surface().clone());
-        keyboard.set_focus(self, focused_surface, serial);
+        let focus_target = window.map(KeyboardFocusTarget::for_window);
+        keyboard.set_focus(self, focus_target, serial);
         self.focused_window = window.cloned();
 
         if let Some(window) = window {
+            mark_recently_used(window);
+            let restoring_miniature = miniature_region(window).is_some();
+            if restoring_miniature && let Some(monitor_index) = self.monitor_index_holding(window) {
+                self.retile_monitor(monitor_index);
+            }
             self.space.raise_element(window, true);
+            if let (Some(xwm), Some(surface)) = (self.xwm.as_mut(), window.x11_surface())
+                && let Err(raise_error) = xwm.raise_window(surface)
+            {
+                tracing::warn!("failed to raise an X11 window: {raise_error}");
+            }
             self.move_window_to_top_of_its_workspace(window);
         }
         for toplevel in self.space.elements().filter_map(Window::toplevel) {
@@ -156,9 +181,16 @@ impl Desktop {
     }
 
     pub fn close_focused_window(&self) {
-        let focused_toplevel = self.focused_window.as_ref().and_then(Window::toplevel);
-        if let Some(toplevel) = focused_toplevel {
+        let Some(window) = self.focused_window.as_ref() else {
+            return;
+        };
+        if let Some(toplevel) = window.toplevel() {
             toplevel.send_close();
+        }
+        if let Some(surface) = window.x11_surface()
+            && let Err(close_error) = surface.close()
+        {
+            tracing::warn!("failed to close an X11 window: {close_error}");
         }
     }
 

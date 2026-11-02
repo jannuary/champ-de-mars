@@ -1,9 +1,12 @@
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use smithay::{
     desktop::Window,
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
-    utils::{Logical, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, Size},
     wayland::{
         compositor::with_states,
         shell::xdg::{SurfaceCachedState, ToplevelSurface},
@@ -11,16 +14,28 @@ use smithay::{
 };
 
 use crate::{
-    mosaic::{WINDOW_SPACING, WindowBounds, allocate_mosaic},
+    mosaic::{MosaicCandidate, WINDOW_SPACING, WindowBounds, allocate_mosaic_with_miniatures},
     state::Desktop,
     workspaces::Workspace,
 };
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Half {
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TilingMode {
     Mosaic,
-    EdgeLeft,
-    EdgeRight,
+    EdgeHalf(Side),
+    EdgeQuarter(Side, Half),
     Maximized,
     Fullscreen,
 }
@@ -37,11 +52,106 @@ struct WindowTiling {
     mode: TilingMode,
     preferred_size: Size<i32, Logical>,
     moved_out_to_be_alone: bool,
+    last_used: u64,
+    miniature_region: Option<Rectangle<i32, Logical>>,
+}
+
+static LAST_USE: AtomicU64 = AtomicU64::new(0);
+
+struct Placement {
+    window: Window,
+    region: Rectangle<i32, Logical>,
+    is_miniature: bool,
+}
+
+impl Placement {
+    fn window(window: &Window, region: Rectangle<i32, Logical>) -> Self {
+        Self {
+            window: window.clone(),
+            region,
+            is_miniature: false,
+        }
+    }
+}
+
+const DROP_ZONE_QUARTER_FRACTION: f64 = 1.0 / 3.0;
+
+impl Half {
+    fn other(self) -> Self {
+        match self {
+            Self::Top => Self::Bottom,
+            Self::Bottom => Self::Top,
+        }
+    }
 }
 
 impl TilingMode {
     pub fn needs_whole_workspace(self) -> bool {
         matches!(self, Self::Maximized | Self::Fullscreen)
+    }
+
+    pub fn side(self) -> Option<Side> {
+        match self {
+            Self::EdgeHalf(side) | Self::EdgeQuarter(side, _) => Some(side),
+            _ => None,
+        }
+    }
+
+    fn quarter_stacked_against(self) -> Option<Self> {
+        match self {
+            Self::EdgeQuarter(side, half) => Some(Self::EdgeQuarter(side, half.other())),
+            _ => None,
+        }
+    }
+}
+
+pub fn keyboard_zone_for_side(side: Side, others_on_side: &[TilingMode]) -> Option<TilingMode> {
+    match others_on_side {
+        [] => Some(TilingMode::EdgeHalf(side)),
+        [TilingMode::EdgeQuarter(_, half)] => Some(TilingMode::EdgeQuarter(side, half.other())),
+        [_] => Some(TilingMode::EdgeQuarter(side, Half::Bottom)),
+        _ => None,
+    }
+}
+
+pub fn drop_zone_for_side(
+    side: Side,
+    side_is_taken: bool,
+    pointer_height_fraction: f64,
+) -> TilingMode {
+    if !side_is_taken {
+        return TilingMode::EdgeHalf(side);
+    }
+    if pointer_height_fraction < DROP_ZONE_QUARTER_FRACTION {
+        return TilingMode::EdgeQuarter(side, Half::Top);
+    }
+    if pointer_height_fraction > 1.0 - DROP_ZONE_QUARTER_FRACTION {
+        return TilingMode::EdgeQuarter(side, Half::Bottom);
+    }
+    TilingMode::EdgeHalf(side)
+}
+
+fn mode_making_room_for(occupant: TilingMode, newcomer: TilingMode) -> TilingMode {
+    match (occupant, newcomer) {
+        (TilingMode::EdgeHalf(side), TilingMode::EdgeQuarter(_, half)) => {
+            TilingMode::EdgeQuarter(side, half.other())
+        }
+        (TilingMode::EdgeQuarter(..), TilingMode::EdgeQuarter(..)) if occupant != newcomer => {
+            occupant
+        }
+        _ => TilingMode::Mosaic,
+    }
+}
+
+fn widen_lone_quarters(modes: &mut [TilingMode]) {
+    for side in [Side::Left, Side::Right] {
+        let mut on_side = modes.iter_mut().filter(|mode| mode.side() == Some(side));
+        let (Some(only), None) = (on_side.next(), on_side.next()) else {
+            continue;
+        };
+        if matches!(only, TilingMode::EdgeQuarter(..)) {
+            *only = TilingMode::EdgeHalf(side);
+        }
     }
 }
 
@@ -51,6 +161,8 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             mode: TilingMode::Mosaic,
             preferred_size: window.geometry().size,
             moved_out_to_be_alone: false,
+            last_used: 0,
+            miniature_region: None,
         })
     });
     read(&mut tiling.borrow_mut())
@@ -64,13 +176,25 @@ pub fn set_tiling_mode(window: &Window, mode: TilingMode) {
     with_tiling(window, |tiling| tiling.mode = mode);
 }
 
+pub fn mark_recently_used(window: &Window) {
+    let now = LAST_USE.fetch_add(1, Ordering::Relaxed) + 1;
+    with_tiling(window, |tiling| tiling.last_used = now);
+}
+
+pub fn miniature_region(window: &Window) -> Option<Rectangle<i32, Logical>> {
+    with_tiling(window, |tiling| tiling.miniature_region)
+}
+
 pub fn remember_preferred_size(window: &Window) {
     let natural_size = window.geometry().size;
     with_tiling(window, |tiling| tiling.preferred_size = natural_size);
 }
 
-fn window_bounds(window: &Window) -> WindowBounds {
-    let client_minimum = window.toplevel().map_or_else(Size::default, |toplevel| {
+fn client_minimum_size(window: &Window) -> Size<i32, Logical> {
+    if let Some(surface) = window.x11_surface() {
+        return surface.min_size().unwrap_or_default();
+    }
+    window.toplevel().map_or_else(Size::default, |toplevel| {
         with_states(toplevel.wl_surface(), |states| {
             states
                 .cached_state
@@ -78,10 +202,13 @@ fn window_bounds(window: &Window) -> WindowBounds {
                 .current()
                 .min_size
         })
-    });
+    })
+}
+
+fn window_bounds(window: &Window) -> WindowBounds {
     WindowBounds {
         preferred: with_tiling(window, |tiling| tiling.preferred_size),
-        client_minimum,
+        client_minimum: client_minimum_size(window),
     }
 }
 
@@ -111,43 +238,138 @@ fn right_half(area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
     )
 }
 
+fn side_half(area: Rectangle<i32, Logical>, side: Side) -> Rectangle<i32, Logical> {
+    match side {
+        Side::Left => left_half(area),
+        Side::Right => right_half(area),
+    }
+}
+
+fn quarters(
+    area: Rectangle<i32, Logical>,
+    side: Side,
+    top_minimum_height: i32,
+    bottom_minimum_height: i32,
+) -> Option<(Rectangle<i32, Logical>, Rectangle<i32, Logical>)> {
+    let column = side_half(area, side);
+    let available_height = column.size.h - WINDOW_SPACING;
+    if top_minimum_height + bottom_minimum_height > available_height {
+        return None;
+    }
+    let top_height = (available_height / 2)
+        .max(top_minimum_height)
+        .min(available_height - bottom_minimum_height);
+    let bottom_height = available_height - top_height;
+    let top = Rectangle::new(column.loc, (column.size.w, top_height).into());
+    let bottom = Rectangle::new(
+        (column.loc.x, column.loc.y + column.size.h - bottom_height).into(),
+        (column.size.w, bottom_height).into(),
+    );
+    Some((top, bottom))
+}
+
+fn quarter_minimum_height(windows: &[Window], zone: TilingMode) -> i32 {
+    windows
+        .iter()
+        .find(|window| tiling_mode(window) == zone)
+        .map_or(0, |window| client_minimum_size(window).h)
+}
+
+fn quarter_region(
+    area: Rectangle<i32, Logical>,
+    windows: &[Window],
+    side: Side,
+    half: Half,
+) -> Rectangle<i32, Logical> {
+    let top_minimum = quarter_minimum_height(windows, TilingMode::EdgeQuarter(side, Half::Top));
+    let bottom_minimum =
+        quarter_minimum_height(windows, TilingMode::EdgeQuarter(side, Half::Bottom));
+    let (top, bottom) = quarters(area, side, top_minimum, bottom_minimum)
+        .or_else(|| quarters(area, side, 0, 0))
+        .unwrap();
+    match half {
+        Half::Top => top,
+        Half::Bottom => bottom,
+    }
+}
+
 fn regions_for_workspace(
     workspace: &Workspace,
     monitor_geometry: Rectangle<i32, Logical>,
-) -> Option<Vec<(Window, Rectangle<i32, Logical>)>> {
+) -> Option<Vec<Placement>> {
     let area = inset_by_spacing(monitor_geometry);
-    let has_window_in = |mode: TilingMode| {
+    let side_is_taken = |side: Side| {
         workspace
             .mosaic_order
             .iter()
-            .any(|window| tiling_mode(window) == mode)
+            .any(|window| tiling_mode(window).side() == Some(side))
     };
-    let left_is_taken = has_window_in(TilingMode::EdgeLeft);
-    let right_is_taken = has_window_in(TilingMode::EdgeRight);
 
     let mut regions = Vec::with_capacity(workspace.mosaic_order.len());
     let mut mosaic_windows = Vec::new();
     for window in &workspace.mosaic_order {
         match tiling_mode(window) {
             TilingMode::Mosaic => mosaic_windows.push(window.clone()),
-            TilingMode::EdgeLeft => regions.push((window.clone(), left_half(area))),
-            TilingMode::EdgeRight => regions.push((window.clone(), right_half(area))),
+            TilingMode::EdgeHalf(side) => {
+                regions.push(Placement::window(window, side_half(area, side)))
+            }
+            TilingMode::EdgeQuarter(side, half) => regions.push(Placement::window(
+                window,
+                quarter_region(area, &workspace.mosaic_order, side, half),
+            )),
             TilingMode::Maximized | TilingMode::Fullscreen => {
-                regions.push((window.clone(), monitor_geometry))
+                regions.push(Placement::window(window, monitor_geometry))
             }
         }
     }
 
-    let mosaic_area = match (left_is_taken, right_is_taken) {
+    let mosaic_area = match (side_is_taken(Side::Left), side_is_taken(Side::Right)) {
         (true, true) if !mosaic_windows.is_empty() => return None,
         (true, _) => right_half(area),
         (_, true) => left_half(area),
         _ => area,
     };
-    let bounds: Vec<_> = mosaic_windows.iter().map(window_bounds).collect();
-    let mosaic_regions = allocate_mosaic(&bounds, mosaic_area)?;
-    regions.extend(mosaic_windows.into_iter().zip(mosaic_regions));
+    let candidates: Vec<_> = mosaic_windows
+        .iter()
+        .map(|window| MosaicCandidate {
+            bounds: window_bounds(window),
+            last_used: with_tiling(window, |tiling| tiling.last_used),
+        })
+        .collect();
+    let mosaic_placements = allocate_mosaic_with_miniatures(&candidates, mosaic_area)?;
+    regions.extend(
+        mosaic_windows
+            .into_iter()
+            .zip(mosaic_placements)
+            .map(|(window, placement)| Placement {
+                window,
+                region: placement.region,
+                is_miniature: placement.is_miniature,
+            }),
+    );
     Some(regions)
+}
+
+fn apply_region_to_window(window: &Window, mode: TilingMode, region: Rectangle<i32, Logical>) {
+    if let Some(toplevel) = window.toplevel() {
+        apply_region_to_toplevel(toplevel, mode, region);
+    }
+    let Some(surface) = window.x11_surface() else {
+        return;
+    };
+    let is_maximized = mode == TilingMode::Maximized;
+    if surface.is_maximized() != is_maximized {
+        let _ = surface.set_maximized(is_maximized);
+    }
+    let is_fullscreen = mode == TilingMode::Fullscreen;
+    if surface.is_fullscreen() != is_fullscreen {
+        let _ = surface.set_fullscreen(is_fullscreen);
+    }
+    if surface.geometry() != region
+        && let Err(configure_error) = surface.configure(region)
+    {
+        tracing::warn!("failed to place an X11 window: {configure_error}");
+    }
 }
 
 fn apply_region_to_toplevel(
@@ -164,10 +386,21 @@ fn apply_region_to_toplevel(
             xdg_toplevel::State::Fullscreen,
             mode == TilingMode::Fullscreen,
         ),
-        (xdg_toplevel::State::TiledLeft, mode == TilingMode::EdgeLeft),
+        (
+            xdg_toplevel::State::TiledLeft,
+            mode.side() == Some(Side::Left),
+        ),
         (
             xdg_toplevel::State::TiledRight,
-            mode == TilingMode::EdgeRight,
+            mode.side() == Some(Side::Right),
+        ),
+        (
+            xdg_toplevel::State::TiledTop,
+            matches!(mode, TilingMode::EdgeQuarter(_, Half::Top)),
+        ),
+        (
+            xdg_toplevel::State::TiledBottom,
+            matches!(mode, TilingMode::EdgeQuarter(_, Half::Bottom)),
         ),
     ];
     toplevel.with_pending_state(|pending_state| {
@@ -189,6 +422,7 @@ impl Desktop {
             return;
         };
 
+        self.widen_lone_quarters(monitor_index);
         let regions = loop {
             let monitor = &self.monitors[monitor_index];
             if let Some(regions) =
@@ -203,13 +437,20 @@ impl Desktop {
             .active_workspace()
             .windows_bottom_to_top
             .clone();
+        let area = inset_by_spacing(monitor_geometry);
         for window in stacked_windows {
-            let Some((_, region)) = regions.iter().find(|(placed, _)| *placed == window) else {
+            let Some(placement) = regions.iter().find(|placed| placed.window == window) else {
                 continue;
             };
-            if let Some(toplevel) = window.toplevel() {
-                apply_region_to_toplevel(toplevel, tiling_mode(&window), *region);
+            let region = placement.region;
+            with_tiling(&window, |tiling| {
+                tiling.miniature_region = placement.is_miniature.then_some(region)
+            });
+            if placement.is_miniature {
+                self.show_as_miniature(&window, area);
+                continue;
             }
+            apply_region_to_window(&window, tiling_mode(&window), region);
             self.space.map_element(window, region.loc, false);
         }
 
@@ -218,9 +459,47 @@ impl Desktop {
         self.refresh_pointer_focus();
     }
 
+    fn show_as_miniature(&mut self, window: &Window, area: Rectangle<i32, Logical>) {
+        let preferred_size = with_tiling(window, |tiling| tiling.preferred_size);
+        let natural_size = Size::from((
+            preferred_size.w.min(area.size.w),
+            preferred_size.h.min(area.size.h),
+        ));
+        let natural_region = Rectangle::new(area.loc, natural_size);
+        apply_region_to_window(window, TilingMode::Mosaic, natural_region);
+        self.space.unmap_elem(window);
+    }
+
+    pub fn miniature_under(&self, location: Point<f64, Logical>) -> Option<Window> {
+        let monitor = &self.monitors[self.monitor_index_under_pointer()];
+        monitor
+            .active_workspace()
+            .windows_bottom_to_top
+            .iter()
+            .rev()
+            .find(|window| {
+                miniature_region(window).is_some_and(|region| region.to_f64().contains(location))
+            })
+            .cloned()
+    }
+
+    fn widen_lone_quarters(&mut self, monitor_index: usize) {
+        let windows = &self.monitors[monitor_index].active_workspace().mosaic_order;
+        let mut modes: Vec<_> = windows.iter().map(tiling_mode).collect();
+        widen_lone_quarters(&mut modes);
+        for (window, mode) in windows.iter().zip(modes) {
+            set_tiling_mode(window, mode);
+        }
+    }
+
     fn overflow_newest_window_to_next_workspace(&mut self, monitor_index: usize) {
         let monitor = &mut self.monitors[monitor_index];
-        let Some(newest_window) = monitor.active_workspace().mosaic_order.last().cloned() else {
+        let mosaic_order = &monitor.active_workspace().mosaic_order;
+        let newest_mosaic_window = mosaic_order
+            .iter()
+            .rev()
+            .find(|window| tiling_mode(window) == TilingMode::Mosaic);
+        let Some(newest_window) = newest_mosaic_window.or(mosaic_order.last()).cloned() else {
             return;
         };
         let target_index = monitor.next_workspace_index_accepting_windows();
@@ -279,41 +558,157 @@ impl Desktop {
     }
 
     pub fn maximize_focused_window(&mut self) {
-        if let Some(window) = self.focused_window.clone() {
-            self.give_window_whole_workspace(&window, TilingMode::Maximized);
+        let Some(window) = self.focused_window.clone() else {
+            return;
+        };
+        if matches!(
+            tiling_mode(&window),
+            TilingMode::EdgeQuarter(_, Half::Bottom)
+        ) && self.swap_with_stacked_quarter(&window)
+        {
+            return;
         }
+        self.give_window_whole_workspace(&window, TilingMode::Maximized);
     }
 
     pub fn restore_focused_window(&mut self) {
         let Some(window) = self.focused_window.clone() else {
             return;
         };
+        if matches!(tiling_mode(&window), TilingMode::EdgeQuarter(_, Half::Top))
+            && self.swap_with_stacked_quarter(&window)
+        {
+            return;
+        }
         if tiling_mode(&window) != TilingMode::Mosaic {
             self.return_window_to_mosaic(&window);
         }
     }
 
-    pub fn tile_focused_window_to_edge(&mut self, edge: TilingMode) {
+    fn swap_with_stacked_quarter(&mut self, window: &Window) -> bool {
+        let Some(monitor_index) = self.monitor_index_holding(window) else {
+            return false;
+        };
+        let Some(stacked_zone) = tiling_mode(window).quarter_stacked_against() else {
+            return false;
+        };
+        let stacked_window = self.monitors[monitor_index]
+            .active_workspace()
+            .mosaic_order
+            .iter()
+            .find(|candidate| tiling_mode(candidate) == stacked_zone)
+            .cloned();
+        let Some(stacked_window) = stacked_window else {
+            return false;
+        };
+        self.swap_places(monitor_index, window, &stacked_window);
+        self.retile_monitor(monitor_index);
+        true
+    }
+
+    pub fn tile_focused_window_toward(&mut self, side: Side) {
         let Some(window) = self.focused_window.clone() else {
             return;
         };
-        self.tile_window_to_edge(&window, edge);
+        if tiling_mode(&window).side() == Some(side) {
+            set_tiling_mode(&window, TilingMode::Mosaic);
+            if let Some(monitor_index) = self.monitor_index_holding(&window) {
+                self.retile_monitor(monitor_index);
+            }
+            return;
+        }
+        if tiling_mode(&window).needs_whole_workspace() {
+            self.return_window_to_mosaic(&window);
+        }
+        let Some(monitor_index) = self.monitor_index_holding(&window) else {
+            return;
+        };
+        let others_on_side: Vec<_> = self
+            .windows_on_side(monitor_index, side, &window)
+            .into_iter()
+            .map(|occupant| tiling_mode(&occupant))
+            .collect();
+        if let Some(zone) = keyboard_zone_for_side(side, &others_on_side) {
+            self.tile_window_to_zone(&window, zone);
+        }
     }
 
-    pub fn tile_window_to_edge(&mut self, window: &Window, edge: TilingMode) {
+    pub fn windows_on_side(
+        &self,
+        monitor_index: usize,
+        side: Side,
+        excluded: &Window,
+    ) -> Vec<Window> {
+        self.monitors[monitor_index]
+            .active_workspace()
+            .mosaic_order
+            .iter()
+            .filter(|occupant| *occupant != excluded && tiling_mode(occupant).side() == Some(side))
+            .cloned()
+            .collect()
+    }
+
+    pub fn tile_window_to_zone(&mut self, window: &Window, zone: TilingMode) {
+        let Some(side) = zone.side() else {
+            return;
+        };
         let Some(monitor_index) = self.monitor_index_holding(window) else {
             return;
         };
-        let is_already_there = tiling_mode(window) == edge;
-        for occupant in &self.monitors[monitor_index].active_workspace().mosaic_order {
-            if tiling_mode(occupant) == edge {
-                set_tiling_mode(occupant, TilingMode::Mosaic);
+        let mut new_modes: Vec<_> = self
+            .windows_on_side(monitor_index, side, window)
+            .into_iter()
+            .map(|occupant| {
+                let making_room = mode_making_room_for(tiling_mode(&occupant), zone);
+                (occupant, making_room)
+            })
+            .collect();
+        new_modes.push((window.clone(), zone));
+        if self.quarters_fit(monitor_index, side, &new_modes) {
+            for (tiled_window, mode) in new_modes {
+                set_tiling_mode(&tiled_window, mode);
             }
         }
-        if !is_already_there {
-            set_tiling_mode(window, edge);
-        }
         self.retile_monitor(monitor_index);
+    }
+
+    fn quarters_fit(
+        &self,
+        monitor_index: usize,
+        side: Side,
+        new_modes: &[(Window, TilingMode)],
+    ) -> bool {
+        let Some(monitor_geometry) = self
+            .space
+            .output_geometry(&self.monitors[monitor_index].output)
+        else {
+            return false;
+        };
+        let minimum_height_in = |half| {
+            new_modes
+                .iter()
+                .find(|(_, mode)| *mode == TilingMode::EdgeQuarter(side, half))
+                .map_or(0, |(window, _)| client_minimum_size(window).h)
+        };
+        let area = inset_by_spacing(monitor_geometry);
+        quarters(
+            area,
+            side,
+            minimum_height_in(Half::Top),
+            minimum_height_in(Half::Bottom),
+        )
+        .is_some()
+    }
+
+    pub fn swap_places(&mut self, monitor_index: usize, first: &Window, second: &Window) {
+        self.monitors[monitor_index]
+            .active_workspace_mut()
+            .swap_windows(first, second);
+        let (first_mode, second_mode) = (tiling_mode(first), tiling_mode(second));
+        if !first_mode.needs_whole_workspace() && !second_mode.needs_whole_workspace() {
+            set_tiling_mode(first, second_mode);
+            set_tiling_mode(second, first_mode);
+        }
     }
 
     pub fn swap_focused_window(&mut self, direction: Direction) {
@@ -327,9 +722,7 @@ impl Desktop {
         else {
             return;
         };
-        self.monitors[monitor_index]
-            .active_workspace_mut()
-            .swap_windows(&window, &neighbor);
+        self.swap_places(monitor_index, &window, &neighbor);
         self.retile_monitor(monitor_index);
     }
 
@@ -368,5 +761,94 @@ impl Desktop {
             })
             .min_by_key(|(squared_distance, _)| *squared_distance)
             .map(|(_, candidate)| candidate)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEFT_HALF: TilingMode = TilingMode::EdgeHalf(Side::Left);
+    const TOP_LEFT: TilingMode = TilingMode::EdgeQuarter(Side::Left, Half::Top);
+    const BOTTOM_LEFT: TilingMode = TilingMode::EdgeQuarter(Side::Left, Half::Bottom);
+    const TOP_RIGHT: TilingMode = TilingMode::EdgeQuarter(Side::Right, Half::Top);
+
+    #[test]
+    fn keyboard_takes_the_free_half_then_splits_it() {
+        assert_eq!(keyboard_zone_for_side(Side::Left, &[]), Some(LEFT_HALF));
+        assert_eq!(
+            keyboard_zone_for_side(Side::Left, &[LEFT_HALF]),
+            Some(BOTTOM_LEFT)
+        );
+        assert_eq!(
+            keyboard_zone_for_side(Side::Left, &[BOTTOM_LEFT]),
+            Some(TOP_LEFT)
+        );
+        assert_eq!(
+            keyboard_zone_for_side(Side::Left, &[TOP_LEFT, BOTTOM_LEFT]),
+            None
+        );
+    }
+
+    #[test]
+    fn drop_offers_quarters_only_on_a_taken_side() {
+        assert_eq!(drop_zone_for_side(Side::Left, false, 0.1), LEFT_HALF);
+        assert_eq!(drop_zone_for_side(Side::Left, true, 0.1), TOP_LEFT);
+        assert_eq!(drop_zone_for_side(Side::Left, true, 0.5), LEFT_HALF);
+        assert_eq!(drop_zone_for_side(Side::Left, true, 0.9), BOTTOM_LEFT);
+    }
+
+    #[test]
+    fn a_quarter_pushes_the_half_into_the_other_quarter() {
+        assert_eq!(mode_making_room_for(LEFT_HALF, BOTTOM_LEFT), TOP_LEFT);
+        assert_eq!(mode_making_room_for(TOP_LEFT, BOTTOM_LEFT), TOP_LEFT);
+        assert_eq!(
+            mode_making_room_for(BOTTOM_LEFT, BOTTOM_LEFT),
+            TilingMode::Mosaic
+        );
+        assert_eq!(
+            mode_making_room_for(TOP_LEFT, LEFT_HALF),
+            TilingMode::Mosaic
+        );
+    }
+
+    #[test]
+    fn a_lone_quarter_widens_to_the_half() {
+        let mut modes = [TOP_LEFT, TOP_RIGHT, TilingMode::Mosaic];
+        widen_lone_quarters(&mut modes);
+        assert_eq!(
+            modes,
+            [
+                LEFT_HALF,
+                TilingMode::EdgeHalf(Side::Right),
+                TilingMode::Mosaic
+            ]
+        );
+
+        let mut pair = [TOP_LEFT, BOTTOM_LEFT];
+        widen_lone_quarters(&mut pair);
+        assert_eq!(pair, [TOP_LEFT, BOTTOM_LEFT]);
+    }
+
+    #[test]
+    fn quarters_split_the_half_with_spacing_between() {
+        let area = Rectangle::new((8, 8).into(), (784, 784).into());
+        let (top, bottom) = quarters(area, Side::Right, 0, 0).unwrap();
+        assert_eq!(top, Rectangle::new((404, 8).into(), (388, 388).into()));
+        assert_eq!(bottom, Rectangle::new((404, 404).into(), (388, 388).into()));
+    }
+
+    #[test]
+    fn quarters_make_room_for_a_tall_minimum() {
+        let area = Rectangle::new((8, 8).into(), (784, 784).into());
+        let (top, bottom) = quarters(area, Side::Left, 500, 0).unwrap();
+        assert_eq!(top.size.h, 500);
+        assert_eq!(bottom.size.h, 776 - 500);
+        assert_eq!(bottom.loc.y + bottom.size.h, 792);
+
+        let (top, _) = quarters(area, Side::Left, 0, 600).unwrap();
+        assert_eq!(top.size.h, 776 - 600);
+
+        assert!(quarters(area, Side::Left, 400, 400).is_none());
     }
 }

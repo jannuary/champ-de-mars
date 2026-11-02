@@ -1,3 +1,4 @@
+mod focus;
 mod graphical_session;
 mod input;
 mod keymap;
@@ -6,19 +7,24 @@ mod move_grab;
 mod nested;
 mod protocols;
 mod render;
+mod rounded;
 mod session;
 mod state;
 mod tiling;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod xwayland;
 
 use std::error::Error;
 
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 use tracing_subscriber::EnvFilter;
 
-use crate::{input::CompositorModifier, state::Desktop};
+use crate::{
+    input::CompositorModifier,
+    state::{Desktop, PendingStartup},
+};
 
 const USAGE: &str =
     "usage: champ-de-mars [--window [--monitors count] | --session] [-- command [arguments...]]";
@@ -105,10 +111,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     tracing::info!("listening on WAYLAND_DISPLAY={:?}", desktop.socket_name);
     let is_login_session = matches!(launch_options.backend_kind, BackendKind::Session);
-    if is_login_session {
-        graphical_session::start(&desktop.socket_name);
-    }
-    desktop.spawn_command(&launch_options.startup_command);
+    desktop.pending_startup = Some(PendingStartup {
+        command: launch_options.startup_command,
+        starts_graphical_session: is_login_session,
+    });
+    desktop.start_xwayland();
 
     event_loop.run(None, &mut desktop, |desktop| {
         after_dispatch(desktop);

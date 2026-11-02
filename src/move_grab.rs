@@ -6,17 +6,18 @@ use smithay::{
             AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
             GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
             GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
-            MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+            MotionEvent, PointerGrab, PointerHandle, PointerInnerHandle, RelativeMotionEvent,
         },
     },
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Point, Serial},
+    utils::{Logical, Point, SERIAL_COUNTER, Serial},
+    wayland::seat::WaylandFocus,
     wayland::shell::xdg::ToplevelSurface,
 };
 
 use crate::{
     state::Desktop,
-    tiling::{TilingMode, set_tiling_mode, tiling_mode},
+    tiling::{Side, TilingMode, drop_zone_for_side, set_tiling_mode, tiling_mode},
 };
 
 const SCREEN_EDGE_DROP_ZONE: f64 = 32.0;
@@ -174,19 +175,36 @@ impl Desktop {
         if !pointer.has_grab(serial) {
             return;
         }
+        if let Some(window) = self.window_for_toplevel(toplevel) {
+            self.begin_window_move(&window, &pointer, serial);
+        }
+    }
+
+    pub fn start_x11_window_move(&mut self, window: &Window) {
+        let pointer = self.seat.get_pointer().unwrap();
+        self.begin_window_move(window, &pointer, SERIAL_COUNTER.next_serial());
+    }
+
+    fn begin_window_move(
+        &mut self,
+        window: &Window,
+        pointer: &PointerHandle<Desktop>,
+        serial: Serial,
+    ) {
         let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let Some(window_surface) = window.wl_surface() else {
             return;
         };
         let grabbed_this_client = start_data
             .focus
             .as_ref()
-            .is_some_and(|(surface, _)| surface.id().same_client_as(&toplevel.wl_surface().id()));
+            .is_some_and(|(surface, _)| surface.id().same_client_as(&window_surface.id()));
         if !grabbed_this_client {
             return;
         }
-        let Some(window) = self.window_for_toplevel(toplevel) else {
-            return;
-        };
+        let window = window.clone();
         let Some(window_start_location) = self.space.element_location(&window) else {
             return;
         };
@@ -229,21 +247,26 @@ impl Desktop {
         let distance_from_right =
             monitor_geometry.loc.x + monitor_geometry.size.w - pointer_location.x;
 
-        if distance_from_left <= SCREEN_EDGE_DROP_ZONE {
-            self.tile_window_to_edge(window, TilingMode::EdgeLeft);
-            return;
-        }
-        if distance_from_right <= SCREEN_EDGE_DROP_ZONE {
-            self.tile_window_to_edge(window, TilingMode::EdgeRight);
+        let dropped_on_side = if distance_from_left <= SCREEN_EDGE_DROP_ZONE {
+            Some(Side::Left)
+        } else if distance_from_right <= SCREEN_EDGE_DROP_ZONE {
+            Some(Side::Right)
+        } else {
+            None
+        };
+        if let Some(side) = dropped_on_side {
+            let side_is_taken = !self.windows_on_side(target_index, side, window).is_empty();
+            let pointer_height_fraction =
+                (pointer_location.y - monitor_geometry.loc.y) / monitor_geometry.size.h;
+            let zone = drop_zone_for_side(side, side_is_taken, pointer_height_fraction);
+            self.tile_window_to_zone(window, zone);
             return;
         }
 
-        set_tiling_mode(window, TilingMode::Mosaic);
         let window_under_drop = self.mosaic_window_under(pointer_location, window, target_index);
-        if let Some(window_under_drop) = window_under_drop {
-            self.monitors[target_index]
-                .active_workspace_mut()
-                .swap_windows(window, &window_under_drop);
+        match window_under_drop {
+            Some(window_under_drop) => self.swap_places(target_index, window, &window_under_drop),
+            None => set_tiling_mode(window, TilingMode::Mosaic),
         }
         self.retile_monitor(target_index);
     }

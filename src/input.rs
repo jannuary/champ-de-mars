@@ -15,7 +15,7 @@ use smithay::{
 
 use crate::{
     state::Desktop,
-    tiling::{Direction, TilingMode},
+    tiling::{Direction, Side},
     workspaces::{MonitorDirection, WorkspaceTarget},
 };
 
@@ -60,7 +60,7 @@ enum CompositorAction {
     MoveWindowToMonitor(MonitorDirection),
     MaximizeWindow,
     RestoreWindow,
-    TileWindowToEdge(TilingMode),
+    TileWindowToward(Side),
     SwapWindow(Direction),
 }
 
@@ -112,8 +112,8 @@ fn compositor_action_for_keysym(
         Keysym::Right if shift_is_held => Some(CompositorAction::MoveWindowToMonitor(
             MonitorDirection::Right,
         )),
-        Keysym::Left => Some(CompositorAction::TileWindowToEdge(TilingMode::EdgeLeft)),
-        Keysym::Right => Some(CompositorAction::TileWindowToEdge(TilingMode::EdgeRight)),
+        Keysym::Left => Some(CompositorAction::TileWindowToward(Side::Left)),
+        Keysym::Right => Some(CompositorAction::TileWindowToward(Side::Right)),
         Keysym::Up => Some(CompositorAction::MaximizeWindow),
         Keysym::Down => Some(CompositorAction::RestoreWindow),
         Keysym::Return => Some(CompositorAction::SpawnTerminal),
@@ -190,7 +190,7 @@ impl Desktop {
             }
             CompositorAction::MaximizeWindow => self.maximize_focused_window(),
             CompositorAction::RestoreWindow => self.restore_focused_window(),
-            CompositorAction::TileWindowToEdge(edge) => self.tile_focused_window_to_edge(edge),
+            CompositorAction::TileWindowToward(side) => self.tile_focused_window_toward(side),
             CompositorAction::SwapWindow(direction) => self.swap_focused_window(direction),
         }
     }
@@ -255,15 +255,25 @@ impl Desktop {
     ) {
         let pointer = self.seat.get_pointer().unwrap();
         let button_state = event.state();
+        let button = event.button_code();
 
+        if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {
+            self.swallowed_pointer_button = None;
+            return;
+        }
         if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
+            if let Some(miniature) = self.miniature_under(pointer.current_location()) {
+                self.swallowed_pointer_button = Some(button);
+                self.focus_window(Some(&miniature));
+                return;
+            }
             self.focus_window_under_pointer();
         }
 
         let button_event = ButtonEvent {
             serial: SERIAL_COUNTER.next_serial(),
             time: event.time_msec(),
-            button: event.button_code(),
+            button,
             state: button_state,
         };
         pointer.button(self, &button_event);
@@ -276,7 +286,8 @@ impl Desktop {
         let window_under_pointer = self
             .space
             .element_under(pointer_location)
-            .map(|(window, _)| window.clone());
+            .map(|(window, _)| window.clone())
+            .filter(|window| self.monitor_index_holding(window).is_some());
         if window_under_pointer.is_some() {
             self.focus_window(window_under_pointer.as_ref());
         }

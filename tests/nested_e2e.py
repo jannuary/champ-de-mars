@@ -20,6 +20,7 @@ PRIVATE_BUS_MARKER = "CHAMP_DE_MARS_E2E_ON_PRIVATE_BUS"
 HOST_WAYLAND_DISPLAY = "champ-de-mars-e2e-host"
 EDITOR_COMMAND = "gnome-text-editor --standalone"
 NEVER_SHOW_WELCOME_DIALOG_VERSION = "999"
+PRIVATE_RUNTIME_DIRECTORY_MODE = 0o700
 MONITOR_COUNT = 2
 HOST_WIDTH = 1600
 HOST_HEIGHT = 800
@@ -447,10 +448,12 @@ def run_on_private_bus() -> int:
     shutil.rmtree(ARTIFACTS_DIRECTORY, ignore_errors=True)
     ARTIFACTS_DIRECTORY.mkdir(parents=True)
 
-    with tempfile.TemporaryDirectory(prefix="champ-de-mars-nested-e2e-") as work_directory_name:
+    with tempfile.TemporaryDirectory(prefix="champ-de-mars-nested-e2e-", ignore_cleanup_errors=True) as work_directory_name:
         work_directory = Path(work_directory_name)
         wallpaper_path = work_directory / "wallpaper.png"
         write_wallpaper_wider_than_display(wallpaper_path)
+        private_runtime_directory = work_directory / "runtime"
+        private_runtime_directory.mkdir(mode=PRIVATE_RUNTIME_DIRECTORY_MODE)
         settings_directory = work_directory / "config/glib-2.0/settings"
         settings_directory.mkdir(parents=True)
         (settings_directory / "keyfile").write_text(f"""
@@ -476,6 +479,7 @@ switch-to-workspace-down=@as []
             "XDG_CONFIG_HOME": str(work_directory / "config"),
             "XDG_CACHE_HOME": str(work_directory / "cache"),
             "XDG_DATA_HOME": str(work_directory / "data"),
+            "XDG_RUNTIME_DIR": str(private_runtime_directory),
             "GSETTINGS_BACKEND": "keyfile",
         }
         with (ARTIFACTS_DIRECTORY / "host-shell.log").open("w") as host_log, (

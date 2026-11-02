@@ -335,11 +335,10 @@ impl Desktop {
         let Some(monitor_index) = self.monitor_index_holding(window) else {
             return;
         };
-        let output = &self.monitors[monitor_index].output;
-        let Some(monitor_geometry) = self.space.output_geometry(output) else {
+        let Some(areas) = self.monitor_areas(monitor_index) else {
             return;
         };
-        let area = inset_by_spacing(monitor_geometry);
+        let area = inset_by_spacing(areas.usable);
         let minimum = client_minimum_size(window);
         let maximum = client_maximum_size(window);
         let Some(resize) = self.window_resize.as_mut() else {
@@ -408,15 +407,14 @@ impl Desktop {
         let Some(monitor_index) = self.monitor_index_holding(window) else {
             return;
         };
-        let output = &self.monitors[monitor_index].output;
-        let Some(monitor_geometry) = self.space.output_geometry(output) else {
+        let Some(areas) = self.monitor_areas(monitor_index) else {
             return;
         };
         let Some(resize) = self.window_resize.as_ref() else {
             return;
         };
 
-        let area = inset_by_spacing(monitor_geometry);
+        let area = inset_by_spacing(areas.usable);
         let offset = pointer_location - resize.pointer_start;
         let mut splits = resize.splits_start;
         if resize.edges.horizontal.is_some() {
@@ -434,7 +432,7 @@ impl Desktop {
             return;
         }
         workspace.splits = splits;
-        if !workspace_fits(workspace, monitor_geometry) {
+        if !workspace_fits(workspace, areas) {
             workspace.splits = previous_splits;
             return;
         }

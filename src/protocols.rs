@@ -70,6 +70,9 @@ impl CompositorHandler for Desktop {
         self.popups.commit(surface);
         self.send_initial_popup_configure(surface);
         self.handle_toplevel_commit(surface);
+        if self.handle_layer_commit(surface) {
+            return;
+        }
 
         if is_sync_subsurface(surface) {
             return;

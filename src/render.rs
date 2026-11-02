@@ -7,7 +7,7 @@ use smithay::{
             ImportDma,
             damage::{Error as DamageError, OutputDamageTracker, RenderOutputResult},
             element::{
-                Kind,
+                AsRenderElements, Kind,
                 memory::MemoryRenderBufferRenderElement,
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
@@ -16,7 +16,9 @@ use smithay::{
             gles::{GlesError, GlesRenderer, GlesTarget, GlesTexProgram},
         },
     },
-    desktop::{PopupManager, Window, utils::send_frames_surface_tree},
+    desktop::{
+        LayerSurface, PopupManager, Window, layer_map_for_output, utils::send_frames_surface_tree,
+    },
     input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -26,6 +28,7 @@ use smithay::{
 };
 
 use crate::{
+    layer_shell::{layers_above_windows, layers_below_windows},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
     state::Desktop,
     tiling::{miniature_region, tiling_mode},
@@ -389,12 +392,44 @@ fn miniature_elements(
     elements
 }
 
+fn layer_elements(
+    renderer: &mut GlesRenderer,
+    layers: Vec<(LayerSurface, Rectangle<i32, Logical>)>,
+) -> Vec<DesktopElement> {
+    let scale = Scale::from(OUTPUT_SCALE);
+    layers
+        .into_iter()
+        .flat_map(|(layer, geometry)| {
+            layer.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+                renderer,
+                geometry.loc.to_physical_precise_round(scale),
+                scale,
+                FULLY_OPAQUE,
+            )
+        })
+        .map(DesktopElement::Surface)
+        .collect()
+}
+
+fn top_layer_is_shown(desktop: &Desktop, output: &Output) -> bool {
+    !desktop
+        .monitors
+        .iter()
+        .find(|monitor| monitor.output == *output)
+        .is_some_and(|monitor| monitor.active_workspace().is_fullscreen())
+}
+
 pub fn desktop_elements(
     desktop: &mut Desktop,
     output: &Output,
     renderer: &mut GlesRenderer,
 ) -> Result<Vec<DesktopElement>, DamageError<GlesError>> {
     let cursor_elements = cursor_elements(desktop, output, renderer);
+    let layers_above = layer_elements(
+        renderer,
+        layers_above_windows(output, top_layer_is_shown(desktop, output)),
+    );
+    let layers_below = layer_elements(renderer, layers_below_windows(output));
     let rounded_corners = rounded_corners_program(desktop, renderer);
     let window_elements = window_elements(desktop, output, renderer, rounded_corners.as_ref());
     let miniature_elements =
@@ -405,12 +440,14 @@ pub fn desktop_elements(
     Ok(cursor_elements
         .into_iter()
         .map(DesktopElement::from)
+        .chain(layers_above)
         .chain(window_elements)
         .chain(
             miniature_elements
                 .into_iter()
                 .map(DesktopElement::Miniature),
         )
+        .chain(layers_below)
         .chain(wallpaper_element.map(DesktopElement::from))
         .collect())
 }
@@ -484,6 +521,11 @@ pub fn send_frame_callbacks(desktop: &Desktop, output: &Output) {
         .flat_map(|monitor| &monitor.active_workspace().windows_bottom_to_top);
     for window in visible_windows.chain(&desktop.unmanaged_windows) {
         window.send_frame(output, elapsed, Some(NO_FRAME_CALLBACK_THROTTLE), |_, _| {
+            Some(output.clone())
+        });
+    }
+    for layer in layer_map_for_output(output).layers() {
+        layer.send_frame(output, elapsed, Some(NO_FRAME_CALLBACK_THROTTLE), |_, _| {
             Some(output.clone())
         });
     }

@@ -273,8 +273,10 @@ impl Desktop {
                 self.focus_window(Some(&miniature));
                 return;
             }
-            self.focus_window_under_pointer();
-            self.start_modifier_window_grab(button, serial);
+            if !self.focus_layer_under_pointer() {
+                self.focus_window_under_pointer();
+                self.start_modifier_window_grab(button, serial);
+            }
         }
 
         let button_event = ButtonEvent {

@@ -3,6 +3,7 @@ mod focus;
 mod graphical_session;
 mod input;
 mod keymap;
+mod layer_shell;
 mod mosaic;
 mod nested;
 mod protocols;

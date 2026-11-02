@@ -390,11 +390,14 @@ fn quarter_region(
     }
 }
 
-fn regions_for_workspace(
-    workspace: &Workspace,
-    monitor_geometry: Rectangle<i32, Logical>,
-) -> Option<Vec<Placement>> {
-    let area = inset_by_spacing(monitor_geometry);
+#[derive(Clone, Copy)]
+pub struct MonitorAreas {
+    pub whole: Rectangle<i32, Logical>,
+    pub usable: Rectangle<i32, Logical>,
+}
+
+fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<Vec<Placement>> {
+    let area = inset_by_spacing(areas.usable);
     let splits = workspace.splits;
     let side_is_taken = |side: Side| {
         workspace
@@ -419,9 +422,8 @@ fn regions_for_workspace(
                 window,
                 quarter_region(area, splits, &workspace.mosaic_order, side, half),
             )),
-            TilingMode::Maximized | TilingMode::Fullscreen => {
-                regions.push(Placement::window(window, monitor_geometry))
-            }
+            TilingMode::Maximized => regions.push(Placement::window(window, areas.usable)),
+            TilingMode::Fullscreen => regions.push(Placement::window(window, areas.whole)),
         }
     }
 
@@ -452,8 +454,8 @@ fn regions_for_workspace(
     Some(regions)
 }
 
-pub fn workspace_fits(workspace: &Workspace, monitor_geometry: Rectangle<i32, Logical>) -> bool {
-    regions_for_workspace(workspace, monitor_geometry).is_some_and(|placements| {
+pub fn workspace_fits(workspace: &Workspace, areas: MonitorAreas) -> bool {
+    regions_for_workspace(workspace, areas).is_some_and(|placements| {
         placements.iter().all(|placement| {
             let minimum = client_minimum_size(&placement.window);
             placement.is_miniature
@@ -543,9 +545,16 @@ fn apply_region_to_toplevel(
 }
 
 impl Desktop {
+    pub fn monitor_areas(&self, monitor_index: usize) -> Option<MonitorAreas> {
+        let output = &self.monitors[monitor_index].output;
+        Some(MonitorAreas {
+            whole: self.space.output_geometry(output)?,
+            usable: self.usable_area(output)?,
+        })
+    }
+
     pub fn retile_monitor(&mut self, monitor_index: usize) {
-        let output = self.monitors[monitor_index].output.clone();
-        let Some(monitor_geometry) = self.space.output_geometry(&output) else {
+        let Some(areas) = self.monitor_areas(monitor_index) else {
             return;
         };
 
@@ -553,9 +562,7 @@ impl Desktop {
         forget_unused_splits(self.monitors[monitor_index].active_workspace_mut());
         let regions = loop {
             let monitor = &self.monitors[monitor_index];
-            if let Some(regions) =
-                regions_for_workspace(monitor.active_workspace(), monitor_geometry)
-            {
+            if let Some(regions) = regions_for_workspace(monitor.active_workspace(), areas) {
                 break regions;
             }
             self.overflow_newest_window_to_next_workspace(monitor_index);
@@ -565,7 +572,7 @@ impl Desktop {
             .active_workspace()
             .windows_bottom_to_top
             .clone();
-        let area = inset_by_spacing(monitor_geometry);
+        let area = inset_by_spacing(areas.usable);
         for window in stacked_windows {
             let Some(placement) = regions.iter().find(|placed| placed.window == window) else {
                 continue;
@@ -814,10 +821,7 @@ impl Desktop {
         side: Side,
         new_modes: &[(Window, TilingMode)],
     ) -> bool {
-        let Some(monitor_geometry) = self
-            .space
-            .output_geometry(&self.monitors[monitor_index].output)
-        else {
+        let Some(areas) = self.monitor_areas(monitor_index) else {
             return false;
         };
         let minimum_height_in = |half| {
@@ -826,7 +830,7 @@ impl Desktop {
                 .find(|(_, mode)| *mode == TilingMode::EdgeQuarter(side, half))
                 .map_or(0, |(window, _)| client_minimum_size(window).h)
         };
-        let area = inset_by_spacing(monitor_geometry);
+        let area = inset_by_spacing(areas.usable);
         let splits = self.monitors[monitor_index].active_workspace().splits;
         quarters(
             area,

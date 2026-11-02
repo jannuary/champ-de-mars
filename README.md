@@ -78,6 +78,10 @@ The session is meant to stand in for GNOME. It identifies itself as GNOME and ac
 
 The wallpaper is your GNOME one, zoomed to fill the display. The cursor theme and size come from `XCURSOR_THEME` and `XCURSOR_SIZE`, or else GNOME's settings, and apps started by the compositor get the same values. All of these are read once at startup, so changing them takes effect the next time the compositor starts.
 
+## Panels and launchers
+
+Panels, docks, wallpaper tools, launchers and notification popups that use the wlr layer-shell protocol work, such as Waybar, swaybg, fuzzel and mako. A panel's reserved space is taken off the monitor, so the mosaic, halves, quarters and maximized windows stay clear of it, while fullscreen windows still cover the whole monitor and hide the panels on the top layer. A launcher or lock screen that asks for the keyboard gets it while it's open, and focus goes back to the window when it closes. Nothing starts them for you yet; start them from a terminal, or have systemd start them with `graphical-session.target`.
+
 ## X11 apps
 
 X11 apps run through Xwayland, which starts with the compositor, so `Xwayland` needs to be installed (on Fedora it's `xorg-x11-server-Xwayland`). Apps started by the compositor get `DISPLAY` set, and a session also passes it to apps that systemd and D-Bus start. Without Xwayland the compositor still runs Wayland apps and logs that X11 apps won't.

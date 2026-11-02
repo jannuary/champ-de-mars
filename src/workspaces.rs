@@ -1,7 +1,7 @@
 use smithay::{
     desktop::{Window, space::SpaceElement},
     output::Output,
-    utils::{Logical, Point},
+    utils::{Logical, Point, Rectangle},
 };
 
 use crate::{
@@ -36,6 +36,7 @@ pub struct Monitor {
     pub output: Output,
     pub workspaces: Vec<Workspace>,
     pub active_workspace_index: usize,
+    pub usable_area: Option<Rectangle<i32, Logical>>,
 }
 
 impl Workspace {
@@ -67,6 +68,12 @@ impl Workspace {
         }
     }
 
+    pub fn is_fullscreen(&self) -> bool {
+        self.mosaic_order
+            .iter()
+            .any(|window| tiling_mode(window) == TilingMode::Fullscreen)
+    }
+
     fn is_taken_by_one_window(&self) -> bool {
         self.mosaic_order
             .iter()
@@ -80,6 +87,7 @@ impl Monitor {
             output,
             workspaces: vec![Workspace::default()],
             active_workspace_index: 0,
+            usable_area: None,
         }
     }
 
@@ -164,6 +172,13 @@ impl Desktop {
     pub fn add_monitor(&mut self, output: &Output, location: impl Into<Point<i32, Logical>>) {
         self.space.map_output(output, location);
         self.monitors.push(Monitor::new(output.clone()));
+    }
+
+    pub fn monitor_index_at(&self, location: Point<f64, Logical>) -> Option<usize> {
+        let output = self.space.output_under(location).next()?;
+        self.monitors
+            .iter()
+            .position(|monitor| monitor.output == *output)
     }
 
     pub fn monitor_index_under_pointer(&self) -> usize {

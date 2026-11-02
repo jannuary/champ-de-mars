@@ -3,4 +3,4 @@ Name=Champ de Mars
 Comment=A simple Wayland compositor where every window is maximized
 Exec=/usr/local/bin/champ-de-mars --session
 Type=Application
-DesktopNames=champ-de-mars
+DesktopNames=GNOME

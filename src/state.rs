@@ -30,6 +30,8 @@ const SEAT_NAME: &str = "seat0";
 const KEY_REPEAT_DELAY_MILLISECONDS: i32 = 300;
 const KEY_REPEAT_RATE_PER_SECOND: i32 = 30;
 const DEFAULT_TERMINAL_COMMAND: &str = "ptyxis --standalone";
+pub const CLIENT_CURRENT_DESKTOP: &str = "GNOME";
+pub const CLIENT_SESSION_TYPE: &str = "wayland";
 
 pub type AfterDispatch = Box<dyn FnMut(&mut Desktop)>;
 
@@ -121,6 +123,8 @@ impl Desktop {
         let spawn_result = Command::new(program)
             .args(arguments)
             .env("WAYLAND_DISPLAY", &self.socket_name)
+            .env("XDG_CURRENT_DESKTOP", CLIENT_CURRENT_DESKTOP)
+            .env("XDG_SESSION_TYPE", CLIENT_SESSION_TYPE)
             .env_remove("DISPLAY")
             .spawn();
 

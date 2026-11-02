@@ -19,6 +19,7 @@ As a session, from the login screen:
 ```sh
 sudo install -Dm755 target/release/champ-de-mars /usr/local/bin/champ-de-mars
 sudo install -Dm644 champ-de-mars.desktop /usr/share/wayland-sessions/champ-de-mars.desktop
+sudo install -Dm644 champ-de-mars-session.target /usr/lib/systemd/user/champ-de-mars-session.target
 ```
 
 Then log out and pick **Champ de Mars** on the login screen. The session starts empty, so press Super+Return to open a terminal.
@@ -38,6 +39,10 @@ Starting it with `--session` from a text console fails if that console's virtual
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 
 The keyboard layout comes from `/etc/X11/xorg.conf.d/00-keyboard.conf`, the file `localectl` writes. `XKB_DEFAULT_LAYOUT` and the other `XKB_DEFAULT_*` variables override it.
+
+## GNOME integration
+
+The session is meant to stand in for GNOME. It identifies itself as GNOME and activates `graphical-session.target`, so the desktop portal runs with its GNOME backends and apps follow your GNOME settings, such as the font, window buttons and dark style.
 
 ## Limitations
 

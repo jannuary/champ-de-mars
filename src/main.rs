@@ -1,3 +1,4 @@
+mod graphical_session;
 mod input;
 mod keymap;
 mod nested;
@@ -75,6 +76,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     tracing::info!("listening on WAYLAND_DISPLAY={:?}", desktop.socket_name);
+    let is_login_session = matches!(launch_options.backend_kind, BackendKind::Session);
+    if is_login_session {
+        graphical_session::start(&desktop.socket_name);
+    }
     desktop.spawn_command(&launch_options.startup_command);
 
     event_loop.run(None, &mut desktop, |desktop| {
@@ -85,6 +90,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             tracing::warn!("failed to flush clients: {flush_error}");
         }
     })?;
+
+    if is_login_session {
+        graphical_session::stop();
+    }
 
     Ok(())
 }

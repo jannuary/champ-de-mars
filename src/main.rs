@@ -6,6 +6,7 @@ mod protocols;
 mod render;
 mod session;
 mod state;
+mod wallpaper;
 mod windows;
 
 use std::error::Error;

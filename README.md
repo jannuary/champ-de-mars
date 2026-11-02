@@ -44,11 +44,15 @@ The keyboard layout comes from `/etc/X11/xorg.conf.d/00-keyboard.conf`, the file
 
 The session is meant to stand in for GNOME. It identifies itself as GNOME and activates `graphical-session.target`, so the desktop portal runs with its GNOME backends and apps follow your GNOME settings, such as the font, window buttons and dark style.
 
+The wallpaper is your GNOME one, zoomed to fill the display. It's read once at startup, so changing it takes effect the next time the compositor starts.
+
 ## Limitations
 
 - A session uses one display: the first connected one on the primary GPU. Displays plugged in later are ignored.
 - There is no XWayland, so X11-only apps don't run.
 - Output scale is always 1.
+- Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
+- The wallpaper is always zoomed, whatever GNOME's picture options say.
 
 ## Test
 

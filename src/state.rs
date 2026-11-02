@@ -24,7 +24,10 @@ use smithay::{
     },
 };
 
-use crate::{input::CompositorModifier, keymap::SystemKeymap, render::new_fallback_cursor_buffer};
+use crate::{
+    input::CompositorModifier, keymap::SystemKeymap, render::new_fallback_cursor_buffer,
+    wallpaper::Wallpaper,
+};
 
 const SEAT_NAME: &str = "seat0";
 const KEY_REPEAT_DELAY_MILLISECONDS: i32 = 300;
@@ -52,6 +55,7 @@ pub struct Desktop {
     pub seat: Seat<Desktop>,
     pub cursor_status: CursorImageStatus,
     pub fallback_cursor_buffer: SolidColorBuffer,
+    pub wallpaper: Option<Wallpaper>,
     pub session: Option<LibSeatSession>,
     pub compositor_modifier: CompositorModifier,
     pub redraw_requested: bool,
@@ -95,6 +99,7 @@ impl Desktop {
             seat,
             cursor_status: CursorImageStatus::default_named(),
             fallback_cursor_buffer: new_fallback_cursor_buffer(),
+            wallpaper: Wallpaper::load_from_gnome_settings(),
             session: None,
             compositor_modifier,
             redraw_requested: true,

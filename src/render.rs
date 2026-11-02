@@ -8,13 +8,17 @@ use smithay::{
             damage::{Error as DamageError, OutputDamageTracker, RenderOutputResult},
             element::{
                 Kind,
+                memory::MemoryRenderBufferRenderElement,
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
             gles::{GlesError, GlesRenderer, GlesTarget},
         },
     },
-    desktop::{space::render_output, utils::send_frames_surface_tree},
+    desktop::{
+        space::{SpaceRenderElements, space_render_elements},
+        utils::send_frames_surface_tree,
+    },
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::Resource,
@@ -36,6 +40,13 @@ render_elements! {
     pub CursorElement<=GlesRenderer>;
     ClientSurface=WaylandSurfaceRenderElement<GlesRenderer>,
     FallbackSquare=SolidColorRenderElement,
+}
+
+render_elements! {
+    pub DesktopElement<=GlesRenderer>;
+    Cursor=CursorElement,
+    Window=SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
+    Wallpaper=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
 pub fn advertise_dmabuf_support(desktop: &mut Desktop, renderer: &GlesRenderer) {
@@ -116,6 +127,22 @@ pub fn new_fallback_cursor_buffer() -> SolidColorBuffer {
     SolidColorBuffer::new(FALLBACK_CURSOR_SIZE, FALLBACK_CURSOR_COLOR)
 }
 
+fn wallpaper_element(
+    desktop: &Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Result<Option<MemoryRenderBufferRenderElement<GlesRenderer>>, GlesError> {
+    let Some(wallpaper) = &desktop.wallpaper else {
+        return Ok(None);
+    };
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Ok(None);
+    };
+    wallpaper
+        .render_element(renderer, output_geometry)
+        .map(Some)
+}
+
 pub fn render_desktop<'tracker>(
     desktop: &mut Desktop,
     output: &Output,
@@ -125,15 +152,21 @@ pub fn render_desktop<'tracker>(
     damage_tracker: &'tracker mut OutputDamageTracker,
 ) -> Result<RenderOutputResult<'tracker>, DamageError<GlesError>> {
     let cursor_elements = cursor_elements(desktop, renderer);
-    render_output::<GlesRenderer, CursorElement, _, _>(
-        output,
+    let window_elements = space_render_elements(renderer, [&desktop.space], output, FULLY_OPAQUE)?;
+    let wallpaper_element =
+        wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
+
+    let elements_front_to_back: Vec<DesktopElement> = cursor_elements
+        .into_iter()
+        .map(DesktopElement::from)
+        .chain(window_elements.into_iter().map(DesktopElement::from))
+        .chain(wallpaper_element.map(DesktopElement::from))
+        .collect();
+    damage_tracker.render_output(
         renderer,
         framebuffer,
-        FULLY_OPAQUE,
         buffer_age,
-        [&desktop.space],
-        &cursor_elements,
-        damage_tracker,
+        &elements_front_to_back,
         BACKGROUND_COLOR,
     )
 }

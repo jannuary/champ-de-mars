@@ -31,11 +31,11 @@ use crate::{
     tiling::{miniature_region, tiling_mode},
 };
 
-const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
+pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const FALLBACK_CURSOR_SIZE: (i32, i32) = (8, 8);
 const FULLY_OPAQUE: f32 = 1.0;
-const OUTPUT_SCALE: f64 = 1.0;
+pub const OUTPUT_SCALE: f64 = 1.0;
 const NO_FRAME_CALLBACK_THROTTLE: Duration = Duration::ZERO;
 
 render_elements! {
@@ -389,7 +389,7 @@ fn miniature_elements(
     elements
 }
 
-fn desktop_elements(
+pub fn desktop_elements(
     desktop: &mut Desktop,
     output: &Output,
     renderer: &mut GlesRenderer,
@@ -446,17 +446,26 @@ pub fn render_monitors_side_by_side<'tracker>(
         .map(|monitor| monitor.output.clone())
         .collect();
 
-    let mut elements_front_to_back = Vec::new();
+    let mut cursors = Vec::new();
+    let mut everything_else = Vec::new();
     for output in &outputs {
         let Some(output_geometry) = desktop.space.output_geometry(output) else {
             continue;
         };
         let output_origin = output_geometry.loc.to_physical(OUTPUT_SCALE as i32);
         let monitor_elements = desktop_elements(desktop, output, renderer)?;
-        elements_front_to_back.extend(monitor_elements.into_iter().map(|element| {
-            RelocateRenderElement::from_element(element, output_origin, Relocate::Relative)
-        }));
+        for element in monitor_elements {
+            let is_cursor = matches!(element, DesktopElement::Cursor(_));
+            let relocated =
+                RelocateRenderElement::from_element(element, output_origin, Relocate::Relative);
+            match is_cursor {
+                true => cursors.push(relocated),
+                false => everything_else.push(relocated),
+            }
+        }
     }
+    let mut elements_front_to_back = cursors;
+    elements_front_to_back.append(&mut everything_else);
     damage_tracker.render_output(
         renderer,
         framebuffer,

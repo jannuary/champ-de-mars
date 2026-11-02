@@ -41,6 +41,7 @@ use crate::{
     keymap::SystemKeymap,
     render::new_fallback_cursor_buffer,
     resize::WindowResize,
+    screencopy::{PendingScreencopy, advertise_screencopy},
     wallpaper::Wallpaper,
     windows::WindowAwaitingFirstBuffer,
     workspaces::Monitor,
@@ -97,6 +98,7 @@ pub struct Desktop {
     pub session: Option<LibSeatSession>,
     pub compositor_modifier: CompositorModifier,
     pub redraw_requested: bool,
+    pub pending_screencopies: Vec<PendingScreencopy>,
 }
 
 impl Desktop {
@@ -119,6 +121,7 @@ impl Desktop {
 
         OutputManagerState::new_with_xdg_output::<Desktop>(&display_handle);
         CursorShapeManagerState::new::<Desktop>(&display_handle);
+        advertise_screencopy(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
 
@@ -158,6 +161,7 @@ impl Desktop {
             session: None,
             compositor_modifier,
             redraw_requested: true,
+            pending_screencopies: Vec::new(),
             display_handle,
         })
     }

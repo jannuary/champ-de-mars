@@ -9,6 +9,7 @@ mod protocols;
 mod render;
 mod resize;
 mod rounded;
+mod screencopy;
 mod session;
 mod state;
 mod tiling;

@@ -12,6 +12,7 @@ use smithay::{
 
 use crate::{
     render::{advertise_dmabuf_support, render_monitors_side_by_side, send_frame_callbacks},
+    screencopy::{ScreencopyMoment, complete_pending_screencopies},
     state::{AfterDispatch, Desktop},
 };
 
@@ -60,6 +61,11 @@ pub fn start(
             WinitEvent::CloseRequested => desktop.loop_signal.stop(),
             WinitEvent::Focus(_) => {}
             WinitEvent::Redraw => {
+                complete_pending_screencopies(
+                    desktop,
+                    winit_backend.renderer(),
+                    ScreencopyMoment::DisplayShowedNewFrame,
+                );
                 let window_rectangle = Rectangle::from_size(winit_backend.window_size());
                 let render_result = winit_backend
                     .bind()

@@ -1,8 +1,9 @@
 use smithay::{
     desktop::{Window, WindowSurfaceType},
     input::pointer::MotionEvent,
+    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, SERIAL_COUNTER, Size},
+    utils::{Logical, Physical, Point, SERIAL_COUNTER, Size},
     wayland::{
         compositor::with_states,
         shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
@@ -33,6 +34,11 @@ impl Desktop {
     pub fn monitor_size(&self, monitor_index: usize) -> Option<Size<i32, Logical>> {
         let monitor = self.monitors.get(monitor_index)?;
         Some(self.space.output_geometry(&monitor.output)?.size)
+    }
+
+    pub fn output_size(&self, output: &Output) -> Option<Size<i32, Physical>> {
+        let geometry = self.space.output_geometry(output)?;
+        Some((geometry.size.w, geometry.size.h).into())
     }
 
     pub fn placed_windows(&self) -> impl Iterator<Item = &Window> {

@@ -29,6 +29,7 @@ use smithay::{
 
 use crate::{
     render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
+    screencopy::{ScreencopyMoment, complete_pending_screencopies},
     state::{AfterDispatch, Desktop},
 };
 
@@ -308,6 +309,11 @@ fn handle_page_flip(
         }
         display.page_flip_is_pending = false;
         send_frame_callbacks(desktop, &display.output);
+        complete_pending_screencopies(
+            desktop,
+            &mut backend.renderer,
+            ScreencopyMoment::DisplayShowedNewFrame,
+        );
     }
     redraw_when_requested(backend, desktop);
 }
@@ -323,6 +329,11 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
     if !backend_ref.session_is_active {
         return;
     }
+    complete_pending_screencopies(
+        desktop,
+        &mut backend_ref.renderer,
+        ScreencopyMoment::ClientAsked,
+    );
 
     for display_index in 0..backend_ref.displays.len() {
         let display = &mut backend_ref.displays[display_index];

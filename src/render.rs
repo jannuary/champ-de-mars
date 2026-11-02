@@ -7,28 +7,29 @@ use smithay::{
             ImportDma,
             damage::{Error as DamageError, OutputDamageTracker, RenderOutputResult},
             element::{
-                AsRenderElements, Kind,
+                Kind,
                 memory::MemoryRenderBufferRenderElement,
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
                 utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
             },
-            gles::{GlesError, GlesRenderer, GlesTarget},
+            gles::{GlesError, GlesRenderer, GlesTarget, GlesTexProgram},
         },
     },
-    desktop::{
-        space::{SpaceRenderElements, space_render_elements},
-        utils::send_frames_surface_tree,
-    },
+    desktop::{PopupManager, Window, utils::send_frames_surface_tree},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::Resource,
     render_elements,
-    utils::{Logical, Point, Scale},
-    wayland::{compositor::with_states, dmabuf::DmabufFeedbackBuilder},
+    utils::{Logical, Physical, Point, Rectangle, Scale},
+    wayland::{compositor::with_states, dmabuf::DmabufFeedbackBuilder, seat::WaylandFocus},
 };
 
-use crate::{state::Desktop, tiling::miniature_region};
+use crate::{
+    rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
+    state::Desktop,
+    tiling::{miniature_region, tiling_mode},
+};
 
 const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
@@ -46,8 +47,9 @@ render_elements! {
 render_elements! {
     pub DesktopElement<=GlesRenderer>;
     Cursor=CursorElement,
-    Window=SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
-    Miniature=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Wallpaper=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
@@ -163,11 +165,111 @@ fn wallpaper_element(
         .map(Some)
 }
 
+fn rounded_corners_program(
+    desktop: &mut Desktop,
+    renderer: &mut GlesRenderer,
+) -> Option<GlesTexProgram> {
+    desktop
+        .rounded_corners
+        .get_or_insert_with(|| compile_rounded_corners(renderer))
+        .clone()
+}
+
+fn window_has_rounded_corners(desktop: &Desktop, window: &Window) -> bool {
+    desktop.monitor_index_holding(window).is_some() && !tiling_mode(window).needs_whole_workspace()
+}
+
+fn popup_elements(
+    window: &Window,
+    renderer: &mut GlesRenderer,
+    render_location: Point<i32, Physical>,
+    scale: Scale<f64>,
+) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    let Some(toplevel) = window.toplevel() else {
+        return Vec::new();
+    };
+    PopupManager::popups_for_surface(toplevel.wl_surface())
+        .flat_map(|(popup, popup_offset)| {
+            let offset = (window.geometry().loc + popup_offset - popup.geometry().loc)
+                .to_physical_precise_round(scale);
+            render_elements_from_surface_tree(
+                renderer,
+                popup.wl_surface(),
+                render_location + offset,
+                scale,
+                FULLY_OPAQUE,
+                Kind::Unspecified,
+            )
+        })
+        .collect()
+}
+
+fn window_elements(
+    desktop: &Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+    rounded_corners: Option<&GlesTexProgram>,
+) -> Vec<DesktopElement> {
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let scale = Scale::from(OUTPUT_SCALE);
+    let windows_front_to_back = desktop
+        .space
+        .elements()
+        .rev()
+        .filter(|window| desktop.space.outputs_for_element(window).contains(output));
+
+    let mut elements = Vec::new();
+    for window in windows_front_to_back {
+        let (Some(location), Some(surface)) =
+            (desktop.space.element_location(window), window.wl_surface())
+        else {
+            continue;
+        };
+        let geometry = window.geometry();
+        let render_location =
+            (location - geometry.loc - output_geometry.loc).to_physical_precise_round(scale);
+        let popups = popup_elements(window, renderer, render_location, scale);
+        elements.extend(popups.into_iter().map(DesktopElement::Surface));
+
+        let surface_elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
+            renderer,
+            &surface,
+            render_location,
+            scale,
+            FULLY_OPAQUE,
+            Kind::Unspecified,
+        );
+        let rounded_corners =
+            rounded_corners.filter(|_| window_has_rounded_corners(desktop, window));
+        let Some(program) = rounded_corners else {
+            elements.extend(surface_elements.into_iter().map(DesktopElement::Surface));
+            continue;
+        };
+        let window_rectangle = Rectangle::new(
+            (location - output_geometry.loc).to_f64().to_physical(scale),
+            geometry.size.to_f64().to_physical(scale),
+        );
+        elements.extend(surface_elements.into_iter().map(|surface_element| {
+            let rounding = Rounding {
+                program: program.clone(),
+                window_rectangle,
+                corner_radius: CORNER_RADIUS * OUTPUT_SCALE,
+            };
+            let size = texture_size(&surface_element);
+            DesktopElement::Window(RoundedElement::new(surface_element, size, Some(rounding)))
+        }));
+    }
+    elements
+}
+
 fn miniature_elements(
     desktop: &Desktop,
     output: &Output,
     renderer: &mut GlesRenderer,
-) -> Vec<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> {
+    rounded_corners: Option<&GlesTexProgram>,
+) -> Vec<RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>> {
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
@@ -203,18 +305,40 @@ fn miniature_elements(
         let physical_location = location
             .to_physical(Scale::from(OUTPUT_SCALE))
             .to_i32_round();
-        let unscaled_elements = window
-            .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+        let Some(surface) = window.wl_surface() else {
+            continue;
+        };
+        let unscaled_elements =
+            render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
                 renderer,
+                &surface,
                 physical_location,
                 Scale::from(OUTPUT_SCALE),
                 FULLY_OPAQUE,
+                Kind::Unspecified,
             );
-        elements.extend(
-            unscaled_elements.into_iter().map(|element| {
-                RescaleRenderElement::from_element(element, physical_location, scale)
-            }),
+        let thumbnail = Rectangle::new(
+            Point::<f64, Logical>::from((
+                (region.loc.x - output_geometry.loc.x) as f64 + centering_x,
+                (region.loc.y - output_geometry.loc.y) as f64 + centering_y,
+            ))
+            .to_physical(Scale::from(OUTPUT_SCALE)),
+            window_geometry
+                .size
+                .to_f64()
+                .upscale(scale)
+                .to_physical(Scale::from(OUTPUT_SCALE)),
         );
+        elements.extend(unscaled_elements.into_iter().map(|element| {
+            let rounding = rounded_corners.map(|program| Rounding {
+                program: program.clone(),
+                window_rectangle: thumbnail,
+                corner_radius: CORNER_RADIUS * scale * OUTPUT_SCALE,
+            });
+            let size = texture_size(&element);
+            let scaled = RescaleRenderElement::from_element(element, physical_location, scale);
+            RoundedElement::new(scaled, size, rounding)
+        }));
     }
     elements
 }
@@ -225,15 +349,17 @@ fn desktop_elements(
     renderer: &mut GlesRenderer,
 ) -> Result<Vec<DesktopElement>, DamageError<GlesError>> {
     let cursor_elements = cursor_elements(desktop, output, renderer);
-    let window_elements = space_render_elements(renderer, [&desktop.space], output, FULLY_OPAQUE)?;
-    let miniature_elements = miniature_elements(desktop, output, renderer);
+    let rounded_corners = rounded_corners_program(desktop, renderer);
+    let window_elements = window_elements(desktop, output, renderer, rounded_corners.as_ref());
+    let miniature_elements =
+        miniature_elements(desktop, output, renderer, rounded_corners.as_ref());
     let wallpaper_element =
         wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
 
     Ok(cursor_elements
         .into_iter()
         .map(DesktopElement::from)
-        .chain(window_elements.into_iter().map(DesktopElement::from))
+        .chain(window_elements)
         .chain(
             miniature_elements
                 .into_iter()

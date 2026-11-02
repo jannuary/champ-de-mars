@@ -7,6 +7,7 @@ mod move_grab;
 mod nested;
 mod protocols;
 mod render;
+mod rounded;
 mod session;
 mod state;
 mod tiling;

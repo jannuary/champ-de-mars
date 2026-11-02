@@ -1,7 +1,10 @@
 use std::{error::Error, ffi::OsString, process::Command, sync::Arc, time::Instant};
 
 use smithay::{
-    backend::{renderer::element::solid::SolidColorBuffer, session::libseat::LibSeatSession},
+    backend::{
+        renderer::{element::solid::SolidColorBuffer, gles::GlesTexProgram},
+        session::libseat::LibSeatSession,
+    },
     desktop::{PopupManager, Space, Window},
     input::{Seat, SeatState, pointer::CursorImageStatus},
     reexports::{
@@ -68,6 +71,7 @@ pub struct Desktop {
     pub xwm: Option<X11Wm>,
     pub x_display: Option<u32>,
     pub pending_startup: Option<PendingStartup>,
+    pub rounded_corners: Option<Option<GlesTexProgram>>,
     pub shm_state: ShmState,
     pub dmabuf_state: DmabufState,
     pub seat_state: SeatState<Desktop>,
@@ -123,6 +127,7 @@ impl Desktop {
             xwm: None,
             x_display: None,
             pending_startup: None,
+            rounded_corners: None,
             shm_state: ShmState::new::<Desktop>(&display_handle, Vec::new()),
             dmabuf_state: DmabufState::new(),
             seat_state,

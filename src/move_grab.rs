@@ -16,7 +16,7 @@ use smithay::{
 
 use crate::{
     state::Desktop,
-    tiling::{TilingMode, set_tiling_mode, tiling_mode},
+    tiling::{Side, TilingMode, drop_zone_for_side, set_tiling_mode, tiling_mode},
 };
 
 const SCREEN_EDGE_DROP_ZONE: f64 = 32.0;
@@ -229,21 +229,26 @@ impl Desktop {
         let distance_from_right =
             monitor_geometry.loc.x + monitor_geometry.size.w - pointer_location.x;
 
-        if distance_from_left <= SCREEN_EDGE_DROP_ZONE {
-            self.tile_window_to_edge(window, TilingMode::EdgeLeft);
-            return;
-        }
-        if distance_from_right <= SCREEN_EDGE_DROP_ZONE {
-            self.tile_window_to_edge(window, TilingMode::EdgeRight);
+        let dropped_on_side = if distance_from_left <= SCREEN_EDGE_DROP_ZONE {
+            Some(Side::Left)
+        } else if distance_from_right <= SCREEN_EDGE_DROP_ZONE {
+            Some(Side::Right)
+        } else {
+            None
+        };
+        if let Some(side) = dropped_on_side {
+            let side_is_taken = !self.windows_on_side(target_index, side, window).is_empty();
+            let pointer_height_fraction =
+                (pointer_location.y - monitor_geometry.loc.y) / monitor_geometry.size.h;
+            let zone = drop_zone_for_side(side, side_is_taken, pointer_height_fraction);
+            self.tile_window_to_zone(window, zone);
             return;
         }
 
-        set_tiling_mode(window, TilingMode::Mosaic);
         let window_under_drop = self.mosaic_window_under(pointer_location, window, target_index);
-        if let Some(window_under_drop) = window_under_drop {
-            self.monitors[target_index]
-                .active_workspace_mut()
-                .swap_windows(window, &window_under_drop);
+        match window_under_drop {
+            Some(window_under_drop) => self.swap_places(target_index, window, &window_under_drop),
+            None => set_tiling_mode(window, TilingMode::Mosaic),
         }
         self.retile_monitor(target_index);
     }

@@ -41,8 +41,8 @@ Starting it with `--session` from a text console fails if that console's virtual
 | Mod+Shift+Page Up, Mod+Shift+Page Down | Move the focused window one workspace over and follow it |
 | Mod+Shift+Home, Mod+Shift+End | Move the focused window to the first or last workspace and follow it |
 | Mod+Shift+Left, Mod+Shift+Right | Move the focused window to the next monitor |
-| Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or back to the mosaic |
-| Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it |
+| Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or to a quarter if a window is already there, or back to the mosaic if it's on that side already |
+| Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it. In a quarter, move it to the other quarter on its side |
 | Super+Alt+arrows | Swap the focused window with its neighbour (Ctrl+Alt+arrows in a window) |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
@@ -58,6 +58,9 @@ Workspaces work like GNOME's dynamic ones, except each monitor has its own list.
 Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again. A window that still can't fit overflows to the next workspace, and you follow it.
 
 - Drag a window by its header bar onto another to swap them, or to the left or right screen edge to tile it to that half.
+- Once a side holds a window, dropping on the top or bottom third of that edge splits the side into quarters. The window already there takes the other quarter. Dropping in the middle third takes the whole half and sends the windows there back to the mosaic.
+- A quarter is split evenly unless a window needs more height, in which case the split moves to give it room. If both windows need more than the side has, the split doesn't happen.
+- When one of two quarters leaves, the other grows back to the whole half.
 - Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back.
 
 ## GNOME integration
@@ -70,7 +73,8 @@ The wallpaper is your GNOME one, zoomed to fill the display. It's read once at s
 
 - A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
 - Switching workspace and retiling are instant, with no animation or overview.
-- From MosaicWM, there are no miniature thumbnails, quarter tiling, live drag previews or per-workspace toggles yet.
+- From MosaicWM, there are no miniature thumbnails, live drag previews or per-workspace toggles yet.
+- A quarter that was maximized comes back to the mosaic, not to its quarter.
 - Windows can't be resized by hand or minimized.
 - There is no XWayland, so X11-only apps don't run.
 - Output scale is always 1.

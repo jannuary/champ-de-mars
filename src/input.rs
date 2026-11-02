@@ -15,7 +15,7 @@ use smithay::{
 
 use crate::{
     state::Desktop,
-    tiling::{Direction, TilingMode},
+    tiling::{Direction, Side},
     workspaces::{MonitorDirection, WorkspaceTarget},
 };
 
@@ -60,7 +60,7 @@ enum CompositorAction {
     MoveWindowToMonitor(MonitorDirection),
     MaximizeWindow,
     RestoreWindow,
-    TileWindowToEdge(TilingMode),
+    TileWindowToward(Side),
     SwapWindow(Direction),
 }
 
@@ -112,8 +112,8 @@ fn compositor_action_for_keysym(
         Keysym::Right if shift_is_held => Some(CompositorAction::MoveWindowToMonitor(
             MonitorDirection::Right,
         )),
-        Keysym::Left => Some(CompositorAction::TileWindowToEdge(TilingMode::EdgeLeft)),
-        Keysym::Right => Some(CompositorAction::TileWindowToEdge(TilingMode::EdgeRight)),
+        Keysym::Left => Some(CompositorAction::TileWindowToward(Side::Left)),
+        Keysym::Right => Some(CompositorAction::TileWindowToward(Side::Right)),
         Keysym::Up => Some(CompositorAction::MaximizeWindow),
         Keysym::Down => Some(CompositorAction::RestoreWindow),
         Keysym::Return => Some(CompositorAction::SpawnTerminal),
@@ -190,7 +190,7 @@ impl Desktop {
             }
             CompositorAction::MaximizeWindow => self.maximize_focused_window(),
             CompositorAction::RestoreWindow => self.restore_focused_window(),
-            CompositorAction::TileWindowToEdge(edge) => self.tile_focused_window_to_edge(edge),
+            CompositorAction::TileWindowToward(side) => self.tile_focused_window_toward(side),
             CompositorAction::SwapWindow(direction) => self.swap_focused_window(direction),
         }
     }

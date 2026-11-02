@@ -36,6 +36,7 @@ Starting it with `--session` from a text console fails if that console's virtual
 | Mod+N | Bring the next window on the monitor under the pointer to the top |
 | Mod+Q | Close the focused window |
 | Mod+Page Up, Mod+Page Down | Switch workspace on the monitor under the pointer |
+| Mod+scroll | Switch workspace on the monitor under the pointer |
 | Mod+Home, Mod+End | Switch to the first or last workspace on the monitor under the pointer |
 | Mod+Shift+Page Up, Mod+Shift+Page Down | Move the focused window one workspace over and follow it |
 | Mod+Shift+Home, Mod+Shift+End | Move the focused window to the first or last workspace and follow it |

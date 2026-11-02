@@ -23,6 +23,8 @@ const LAST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_12;
 const LEGACY_SCROLL_STEP_PIXELS: f64 = 15.0;
 const V120_UNITS_PER_STEP: f64 = 120.0;
 const LAST_PIXEL_OFFSET: f64 = 1.0;
+const TOUCHPAD_PIXELS_PER_WORKSPACE: f64 = 60.0;
+const SCROLL_AMOUNT_PER_WORKSPACE: f64 = 1.0;
 
 #[derive(Clone, Copy)]
 pub enum CompositorModifier {
@@ -241,7 +243,36 @@ impl Desktop {
         }
     }
 
+    fn switch_workspace_by_scrolling<Backend: InputBackend>(
+        &mut self,
+        event: &Backend::PointerAxisEvent,
+    ) {
+        let scrolled_notches = event
+            .amount_v120(Axis::Vertical)
+            .map(|steps| steps / V120_UNITS_PER_STEP);
+        let scrolled_touchpad = event
+            .amount(Axis::Vertical)
+            .map(|pixels| pixels / TOUCHPAD_PIXELS_PER_WORKSPACE);
+        self.workspace_scroll_amount += scrolled_notches.or(scrolled_touchpad).unwrap_or_default();
+
+        if self.workspace_scroll_amount.abs() < SCROLL_AMOUNT_PER_WORKSPACE {
+            return;
+        }
+        let target = match self.workspace_scroll_amount.is_sign_positive() {
+            true => WorkspaceTarget::Next,
+            false => WorkspaceTarget::Previous,
+        };
+        self.workspace_scroll_amount = 0.0;
+        self.switch_workspace(target);
+    }
+
     fn process_pointer_axis<Backend: InputBackend>(&mut self, event: Backend::PointerAxisEvent) {
+        let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
+        if self.compositor_modifier.is_held(&modifiers) {
+            self.switch_workspace_by_scrolling::<Backend>(&event);
+            return;
+        }
+
         let mut axis_frame = AxisFrame::new(event.time_msec()).source(event.source());
         for axis in [Axis::Horizontal, Axis::Vertical] {
             axis_frame = append_axis_values::<Backend>(axis_frame, &event, axis);

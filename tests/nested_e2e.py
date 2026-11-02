@@ -98,6 +98,18 @@ def press_keys(*key_codes: int) -> None:
         send_key(key_code, "RELEASED")
 
 
+def scroll_with_alt_held(direction: str) -> None:
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    shell_eval(
+        f"""
+        e2ePointer.notify_discrete_scroll(
+            e2eClutter.CURRENT_TIME, e2eClutter.ScrollDirection.{direction}, e2eClutter.ScrollSource.WHEEL);
+        """
+    )
+    time.sleep(KEY_EVENT_GAP_SECONDS)
+    send_key(KEY_LEFT_ALT, "RELEASED")
+
+
 def move_pointer(position: tuple[int, int]) -> None:
     x, y = position
     for _ in range(POINTER_MOTIONS_UNTIL_HOST_APPLIES_BOTH_AXES):
@@ -278,6 +290,17 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     press_keys(KEY_LEFT_ALT, KEY_PAGE_UP)
     scenario.wait_for_settled(
         "the calculator is back",
+        lambda screen: monitor_matches(calculator, screen, LEFT_MONITOR),
+    )
+
+    scroll_with_alt_held("DOWN")
+    scenario.wait_for_settled(
+        "scrolling down with the modifier held switches to the next workspace",
+        lambda screen: shows_wallpaper(screen, LEFT_MONITOR) and monitor_matches(editor, screen, RIGHT_MONITOR),
+    )
+    scroll_with_alt_held("UP")
+    scenario.wait_for_settled(
+        "scrolling up with the modifier held switches back",
         lambda screen: monitor_matches(calculator, screen, LEFT_MONITOR),
     )
 

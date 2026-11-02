@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import os
+import re
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -16,7 +18,7 @@ from session_e2e import BACKGROUND_PIXEL, write_wallpaper_wider_than_display
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 COMPOSITOR_BINARY = REPOSITORY_ROOT / "target" / "release" / "champ-de-mars"
 ARTIFACTS_DIRECTORY = REPOSITORY_ROOT / "target" / "nested-e2e"
-PRIVATE_BUS_MARKER = "CHAMP_DE_MARS_E2E_ON_PRIVATE_BUS"
+PRIVATE_WORK_DIRECTORY_VARIABLE = "CHAMP_DE_MARS_E2E_WORK_DIRECTORY"
 HOST_WAYLAND_DISPLAY = "champ-de-mars-e2e-host"
 EDITOR_COMMAND = "gnome-text-editor --standalone"
 NEVER_SHOW_WELCOME_DIALOG_VERSION = "999"
@@ -38,6 +40,27 @@ CENTER_OF_MOSAIC_EDITOR = (1016, 400)
 DRAG_STEP_COUNT = 8
 
 WALLPAPER_COLOR_TOLERANCE = 1
+WINDOW_BODY_DIFFERENCE_FROM_WALLPAPER = 40
+SAME_LENGTH_TOLERANCE_PIXELS = 6
+CURSOR_CROP_RADIUS = 28
+CURSOR_DARK_CHANNEL_MAXIMUM = 40
+CURSOR_LIGHT_CHANNEL_MINIMUM = 215
+CURSOR_MINIMUM_DARK_PIXELS = 20
+CURSOR_MINIMUM_LIGHT_PIXELS = 20
+CURSOR_ARTIFACT_SCALE = 4
+MODIFIER_DRAG_OFFSET = (150, 60)
+MODIFIER_RESIZE_GROWTH = (90, 70)
+CLIENT_EDGE_RESIZE_GROWTH = 60
+DIVIDER_MOVE = 120
+WINDOW_SPACING = 8
+CARRIED_DRAG_DISTANCE = 100
+DRAGGED_WINDOW_MARGIN = 30
+JUST_OUTSIDE_WINDOW_EDGE = 3
+WALLPAPER_SPOT_ON_LEFT_MONITOR = (60, 60)
+GRIM_REGION_IN_RIGHT_MONITOR = (1250, 120, 1550, 620)
+GRIM_CAPTURE_MAXIMUM_DIFFERENCE_RATIO = 0.01
+VISIBLE_COLOR_DIFFERENCE = 9
+WALLPAPER_SPOT_BELOW_THE_RIGHT_MOSAIC = (1200, 770)
 WALLPAPER_MINIMUM_RATIO = 0.97
 WINDOW_MAXIMUM_WALLPAPER_RATIO = 0.05
 SAME_WINDOW_ALLOWING_DIMMED_HEADER_MAXIMUM_DIFFERENCE_RATIO = 0.10
@@ -55,6 +78,7 @@ KEY_LEFT = 105
 KEY_UP = 103
 KEY_DOWN = 108
 CLUTTER_PRIMARY_BUTTON = 1
+CLUTTER_SECONDARY_BUTTON = 3
 KEY_LEFT_SHIFT = 42
 KEY_LEFT_ALT = 56
 KEY_Q = 16
@@ -130,19 +154,33 @@ def move_pointer(position: tuple[int, int]) -> None:
         time.sleep(KEY_EVENT_GAP_SECONDS)
 
 
-def send_pointer_button(state: str) -> None:
-    shell_eval(f"e2ePointer.notify_button(e2eClutter.CURRENT_TIME, {CLUTTER_PRIMARY_BUTTON}, e2eClutter.ButtonState.{state})")
+def send_pointer_button(state: str, button: int = CLUTTER_PRIMARY_BUTTON) -> None:
+    shell_eval(f"e2ePointer.notify_button(e2eClutter.CURRENT_TIME, {button}, e2eClutter.ButtonState.{state})")
+    time.sleep(KEY_EVENT_GAP_SECONDS)
+
+
+def move_pointer_in_steps(start: tuple[int, int], end: tuple[int, int]) -> None:
+    for step in range(1, DRAG_STEP_COUNT + 1):
+        x = start[0] + (end[0] - start[0]) * step // DRAG_STEP_COUNT
+        y = start[1] + (end[1] - start[1]) * step // DRAG_STEP_COUNT
+        shell_eval(f"e2ePointer.notify_absolute_motion(e2eClutter.CURRENT_TIME, {x}, {y})")
+        time.sleep(KEY_EVENT_GAP_SECONDS)
+
+
+def scroll(direction: str) -> None:
+    shell_eval(
+        f"""
+        e2ePointer.notify_discrete_scroll(
+            e2eClutter.CURRENT_TIME, e2eClutter.ScrollDirection.{direction}, e2eClutter.ScrollSource.WHEEL);
+        """
+    )
     time.sleep(KEY_EVENT_GAP_SECONDS)
 
 
 def drag_pointer(start: tuple[int, int], end: tuple[int, int]) -> None:
     move_pointer(start)
     send_pointer_button("PRESSED")
-    for step in range(1, DRAG_STEP_COUNT + 1):
-        x = start[0] + (end[0] - start[0]) * step // DRAG_STEP_COUNT
-        y = start[1] + (end[1] - start[1]) * step // DRAG_STEP_COUNT
-        shell_eval(f"e2ePointer.notify_absolute_motion(e2eClutter.CURRENT_TIME, {x}, {y})")
-        time.sleep(KEY_EVENT_GAP_SECONDS)
+    move_pointer_in_steps(start, end)
     send_pointer_button("RELEASED")
 
 
@@ -175,6 +213,60 @@ def shows_wallpaper(screen: Image.Image, monitor: tuple[int, int, int, int]) -> 
 
 def shows_window(screen: Image.Image, monitor: tuple[int, int, int, int]) -> bool:
     return wallpaper_ratio(screen, monitor) < WALLPAPER_MINIMUM_RATIO
+
+
+def window_bounds(screen: Image.Image, monitor: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
+    wallpaper = Image.new("RGB", (monitor[2] - monitor[0], monitor[3] - monitor[1]), tuple(BACKGROUND_PIXEL))
+    difference = ImageChops.difference(screen.crop(monitor), wallpaper).convert("L")
+    bounds = difference.point(lambda value: 255 if value > WINDOW_BODY_DIFFERENCE_FROM_WALLPAPER else 0).getbbox()
+    if bounds is None:
+        return None
+    return (bounds[0] + monitor[0], bounds[1] + monitor[1], bounds[2] + monitor[0], bounds[3] + monitor[1])
+
+
+def gap_between_windows(screen: Image.Image, monitor: tuple[int, int, int, int], row: int) -> tuple[int, int] | None:
+    bounds = window_bounds(screen, monitor)
+    wallpaper = tuple(BACKGROUND_PIXEL)
+    is_wallpaper = [
+        sum(abs(screen.getpixel((x, row))[channel] - wallpaper[channel]) for channel in range(3)) <= WINDOW_BODY_DIFFERENCE_FROM_WALLPAPER
+        for x in range(bounds[0], bounds[2])
+    ]
+    if True not in is_wallpaper:
+        return None
+    gap_start = is_wallpaper.index(True)
+    gap_end = gap_start
+    while gap_end < len(is_wallpaper) and is_wallpaper[gap_end]:
+        gap_end += 1
+    return (bounds[0] + gap_start, bounds[0] + gap_end)
+
+
+def size_of(bounds: tuple[int, int, int, int]) -> tuple[int, int]:
+    return (bounds[2] - bounds[0], bounds[3] - bounds[1])
+
+
+def center_of(bounds: tuple[int, int, int, int]) -> tuple[int, int]:
+    return ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
+
+
+def nearly_equal(first: int, second: int) -> bool:
+    return abs(first - second) <= SAME_LENGTH_TOLERANCE_PIXELS
+
+
+def cursor_crop(screen: Image.Image, pointer: tuple[int, int]) -> Image.Image:
+    x, y = pointer
+    return screen.crop((x - CURSOR_CROP_RADIUS, y - CURSOR_CROP_RADIUS, x + CURSOR_CROP_RADIUS, y + CURSOR_CROP_RADIUS))
+
+
+def looks_like_theme_cursor(crop: Image.Image) -> bool:
+    pixels = crop.get_flattened_data()
+    dark_pixel_count = sum(1 for pixel in pixels if max(pixel) <= CURSOR_DARK_CHANNEL_MAXIMUM)
+    light_pixel_count = sum(1 for pixel in pixels if min(pixel) >= CURSOR_LIGHT_CHANNEL_MINIMUM)
+    return dark_pixel_count >= CURSOR_MINIMUM_DARK_PIXELS and light_pixel_count >= CURSOR_MINIMUM_LIGHT_PIXELS
+
+
+def save_cursor_artifact(crop: Image.Image, name: str) -> None:
+    enlarged = crop.resize((crop.width * CURSOR_ARTIFACT_SCALE, crop.height * CURSOR_ARTIFACT_SCALE), Image.NEAREST)
+    enlarged.save(ARTIFACTS_DIRECTORY / f"cursor-{name}.png")
 
 
 def is_filled_by_window(screen: Image.Image, area: tuple[int, int, int, int]) -> bool:
@@ -221,6 +313,12 @@ class Scenario:
         return self.wait_until(description, is_settled)
 
 
+def visible_difference_ratio(first: Image.Image, second: Image.Image) -> float:
+    difference = ImageChops.difference(first, second).convert("L")
+    visible_pixel_count = sum(difference.histogram()[VISIBLE_COLOR_DIFFERENCE:])
+    return visible_pixel_count / (first.width * first.height)
+
+
 def monitor_matches(reference: Image.Image, screen: Image.Image, monitor: tuple[int, int, int, int]) -> bool:
     return difference_ratio(reference.crop(monitor), screen.crop(monitor)) <= SAME_WINDOW_ALLOWING_DIMMED_HEADER_MAXIMUM_DIFFERENCE_RATIO
 
@@ -254,6 +352,238 @@ def fill_host_with_compositor_window() -> None:
         global.stage.set_key_focus(null);
         global.display.focus_window.activate(global.get_current_time());
         """
+    )
+
+
+def calculator_bounds_in_mosaic(screen: Image.Image) -> tuple[int, int, int, int]:
+    return window_bounds(screen, RIGHT_MONITOR_RIGHT_HALF)
+
+
+def check_theme_cursor(scenario: Scenario) -> None:
+    move_pointer(WALLPAPER_SPOT_ON_LEFT_MONITOR)
+    screen = scenario.wait_until(
+        "the pointer over the wallpaper is the theme's arrow, not a white square",
+        lambda screen: looks_like_theme_cursor(cursor_crop(screen, WALLPAPER_SPOT_ON_LEFT_MONITOR)),
+    )
+    save_cursor_artifact(cursor_crop(screen, WALLPAPER_SPOT_ON_LEFT_MONITOR), "arrow")
+
+
+def capture_with_grim(work_directory: Path, *grim_arguments: str) -> Image.Image:
+    log_text = (ARTIFACTS_DIRECTORY / "compositor.log").read_text()
+    socket_name = re.search(r'WAYLAND_DISPLAY="([^"]+)"', log_text).group(1)
+    capture_path = work_directory / "grim.png"
+    subprocess.run(
+        ["grim", *grim_arguments, str(capture_path)],
+        env=os.environ | {"WAYLAND_DISPLAY": socket_name},
+        check=True,
+        timeout=STEP_TIMEOUT_SECONDS,
+    )
+    with Image.open(capture_path) as capture:
+        return capture.convert("RGB")
+
+
+def check_screen_capture(scenario: Scenario) -> None:
+    capture_directory = scenario.work_directory
+    region = GRIM_REGION_IN_RIGHT_MONITOR
+    region_argument = f"{region[0]},{region[1]} {region[2] - region[0]}x{region[3] - region[1]}"
+
+    def grim_matches(screen: Image.Image, area: tuple[int, int, int, int], *grim_arguments: str) -> bool:
+        capture = capture_with_grim(capture_directory, *grim_arguments)
+        capture.save(ARTIFACTS_DIRECTORY / "grim-capture.png")
+        return capture.size == screen.crop(area).size and (
+            visible_difference_ratio(capture, screen.crop(area)) <= GRIM_CAPTURE_MAXIMUM_DIFFERENCE_RATIO
+        )
+
+    scenario.wait_until(
+        "grim captures one monitor as it looks on screen",
+        lambda screen: grim_matches(screen, RIGHT_MONITOR, "-o", "window-2"),
+    )
+    scenario.wait_until(
+        "grim captures a region of a monitor",
+        lambda screen: grim_matches(screen, region, "-g", region_argument),
+    )
+    with_cursor = capture_with_grim(capture_directory, "-c", "-o", "window-1")
+    without_cursor = capture_with_grim(capture_directory, "-o", "window-1")
+    if not looks_like_theme_cursor(cursor_crop(with_cursor, WALLPAPER_SPOT_ON_LEFT_MONITOR)):
+        raise RuntimeError("grim -c left out the cursor")
+    if looks_like_theme_cursor(cursor_crop(without_cursor, WALLPAPER_SPOT_ON_LEFT_MONITOR)):
+        raise RuntimeError("grim drew the cursor without being asked to")
+    print("ok: grim includes the cursor only when asked", flush=True)
+
+
+def check_modifier_drag(scenario: Scenario, side_by_side: Image.Image) -> None:
+    start_bounds = calculator_bounds_in_mosaic(side_by_side)
+    keypad_button = center_of((start_bounds[0], start_bounds[1] + size_of(start_bounds)[1] // 2, start_bounds[2], start_bounds[3]))
+    drag_end = (keypad_button[0] - MODIFIER_DRAG_OFFSET[0], keypad_button[1] + MODIFIER_DRAG_OFFSET[1])
+
+    move_pointer(keypad_button)
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    send_pointer_button("PRESSED")
+    move_pointer_in_steps(keypad_button, drag_end)
+    screen = scenario.wait_for_settled(
+        "the modifier drags a window from anywhere inside it, with a grabbing cursor",
+        lambda screen: not monitor_matches(side_by_side, screen, RIGHT_MONITOR)
+        and looks_like_theme_cursor(cursor_crop(screen, drag_end)),
+    )
+    save_cursor_artifact(cursor_crop(screen, drag_end), "grabbing")
+    send_pointer_button("RELEASED")
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    move_pointer(WALLPAPER_SPOT_ON_LEFT_MONITOR)
+    scenario.wait_for_settled(
+        "dropping on the wallpaper returns the window, and the keypad it was dragged by never got the click",
+        lambda screen: difference_ratio(side_by_side.crop(RIGHT_MONITOR), screen.crop(RIGHT_MONITOR))
+        <= SETTLED_ALLOWING_TEXT_CURSOR_BLINK_MAXIMUM_DIFFERENCE_RATIO,
+    )
+
+
+def check_dragging_between_workspaces(scenario: Scenario, side_by_side: Image.Image) -> None:
+    start_bounds = calculator_bounds_in_mosaic(side_by_side)
+    grab_point = center_of(start_bounds)
+    dragged_to = (grab_point[0] - CARRIED_DRAG_DISTANCE, grab_point[1])
+    area_the_editor_filled = (MONITOR_WIDTH, 0, start_bounds[0] - CARRIED_DRAG_DISTANCE - DRAGGED_WINDOW_MARGIN, HOST_HEIGHT)
+
+    move_pointer(grab_point)
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    send_pointer_button("PRESSED")
+    move_pointer_in_steps(grab_point, dragged_to)
+    scroll("DOWN")
+    scenario.wait_for_settled(
+        "scrolling during a drag switches workspace and keeps the dragged window",
+        lambda screen: shows_window(screen, RIGHT_MONITOR) and shows_wallpaper(screen, area_the_editor_filled),
+    )
+    send_pointer_button("RELEASED")
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    alone_on_new_workspace = scenario.wait_for_settled(
+        "dropping leaves the window alone on the new workspace",
+        lambda screen: shows_window(screen, RIGHT_MONITOR) and not monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+
+    press_keys(KEY_LEFT_ALT, KEY_PAGE_UP)
+    scenario.wait_for_settled(
+        "the workspace it left only has the editor",
+        lambda screen: shows_window(screen, RIGHT_MONITOR)
+        and not monitor_matches(alone_on_new_workspace, screen, RIGHT_MONITOR)
+        and not monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_PAGE_DOWN)
+    scenario.wait_for_settled(
+        "the dropped window is still on the new workspace",
+        lambda screen: monitor_matches(alone_on_new_workspace, screen, RIGHT_MONITOR),
+    )
+
+    alone_bounds = window_bounds(alone_on_new_workspace, RIGHT_MONITOR)
+    move_pointer(center_of(alone_bounds))
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    send_pointer_button("PRESSED")
+    move_pointer_in_steps(center_of(alone_bounds), WALLPAPER_SPOT_BELOW_THE_RIGHT_MOSAIC)
+    send_key(KEY_PAGE_UP, "PRESSED")
+    send_key(KEY_PAGE_UP, "RELEASED")
+    send_pointer_button("RELEASED")
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    move_pointer(WALLPAPER_SPOT_ON_LEFT_MONITOR)
+    scenario.wait_for_settled(
+        "the workspace key carries the dragged window back into the mosaic",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+
+
+def check_dragging_the_divider_of_tiled_windows(scenario: Scenario, side_by_side: Image.Image) -> None:
+    press_keys(KEY_LEFT_ALT, KEY_LEFT)
+    scenario.wait_for_settled(
+        "the calculator tiles to the left half for the divider check",
+        lambda screen: is_filled_by_window(screen, RIGHT_MONITOR_LEFT_HALF),
+    )
+
+    grab_point = (MONITOR_WIDTH + MONITOR_WIDTH // 4, HOST_HEIGHT // 2)
+    moved_to = (grab_point[0] + DIVIDER_MOVE, grab_point[1])
+    even_split_divider = MONITOR_WIDTH + MONITOR_WIDTH // 2
+
+    def divider_moved_right_with_the_gap_kept(screen: Image.Image) -> bool:
+        gap = gap_between_windows(screen, RIGHT_MONITOR, HOST_HEIGHT // 2)
+        return gap is not None and gap[0] > even_split_divider and nearly_equal(gap[1] - gap[0], WINDOW_SPACING)
+
+    move_pointer(grab_point)
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    send_pointer_button("PRESSED", CLUTTER_SECONDARY_BUTTON)
+    move_pointer_in_steps(grab_point, moved_to)
+    screen = scenario.wait_for_settled(
+        "dragging with the resize button moves the divider while the button is held",
+        divider_moved_right_with_the_gap_kept,
+    )
+    cursor_over_tiled_window = cursor_crop(screen, moved_to)
+    save_cursor_artifact(cursor_over_tiled_window, "divider")
+    if not looks_like_theme_cursor(cursor_over_tiled_window):
+        raise RuntimeError("the resize cursor is hidden behind the window next to the monitor edge")
+    send_pointer_button("RELEASED", CLUTTER_SECONDARY_BUTTON)
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    scenario.wait_for_settled("the divider stays where it was dropped", divider_moved_right_with_the_gap_kept)
+
+    press_keys(KEY_LEFT_ALT, KEY_LEFT)
+    move_pointer(WALLPAPER_SPOT_ON_LEFT_MONITOR)
+    scenario.wait_for_settled(
+        "leaving the tile forgets the divider and restores the mosaic",
+        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR),
+    )
+
+
+def check_modifier_resize(scenario: Scenario) -> None:
+    move_pointer(RIGHT_MONITOR_CENTER)
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_LEFT)
+    screen = scenario.wait_for_settled(
+        "the calculator moves to the left monitor for the resize checks",
+        lambda screen: shows_window(screen, LEFT_MONITOR),
+    )
+    start_bounds = window_bounds(screen, LEFT_MONITOR)
+    start_width, start_height = size_of(start_bounds)
+    lower_right_corner_area = (start_bounds[2] - start_width // 6, start_bounds[3] - start_height // 6)
+    resized_to = (lower_right_corner_area[0] + MODIFIER_RESIZE_GROWTH[0], lower_right_corner_area[1] + MODIFIER_RESIZE_GROWTH[1])
+
+    move_pointer(lower_right_corner_area)
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    send_pointer_button("PRESSED", CLUTTER_SECONDARY_BUTTON)
+    move_pointer_in_steps(lower_right_corner_area, resized_to)
+
+    def grew_from_the_corner_with_the_far_edges_still(screen: Image.Image) -> bool:
+        bounds = window_bounds(screen, LEFT_MONITOR)
+        return (
+            nearly_equal(bounds[0], start_bounds[0])
+            and nearly_equal(bounds[1], start_bounds[1])
+            and nearly_equal(size_of(bounds)[0], start_width + MODIFIER_RESIZE_GROWTH[0])
+            and nearly_equal(size_of(bounds)[1], start_height + MODIFIER_RESIZE_GROWTH[1])
+        )
+
+    screen = scenario.wait_for_settled(
+        "the resize button grows the window from the nearest corner, with the far edges still",
+        grew_from_the_corner_with_the_far_edges_still,
+    )
+    save_cursor_artifact(cursor_crop(screen, resized_to), "resize")
+    send_pointer_button("RELEASED", CLUTTER_SECONDARY_BUTTON)
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    move_pointer(RIGHT_MONITOR_CENTER)
+
+    def kept_new_size_and_recentered(screen: Image.Image) -> bool:
+        bounds = window_bounds(screen, LEFT_MONITOR)
+        return (
+            nearly_equal(size_of(bounds)[0], start_width + MODIFIER_RESIZE_GROWTH[0])
+            and nearly_equal(center_of(bounds)[0], MONITOR_WIDTH // 2)
+            and nearly_equal(center_of(bounds)[1], HOST_HEIGHT // 2)
+        )
+
+    scenario.wait_for_settled("the mosaic keeps the new size and centres the window again", kept_new_size_and_recentered)
+
+
+def check_resize_from_the_window_edge(scenario: Scenario) -> None:
+    screen = capture_screen(scenario.work_directory)
+    start_bounds = window_bounds(screen, LEFT_MONITOR)
+    start_width = size_of(start_bounds)[0]
+    edge_point = (start_bounds[2] + JUST_OUTSIDE_WINDOW_EDGE, center_of(start_bounds)[1])
+    resized_to = (edge_point[0] + CLIENT_EDGE_RESIZE_GROWTH, edge_point[1])
+
+    drag_pointer(edge_point, resized_to)
+    move_pointer(RIGHT_MONITOR_CENTER)
+    scenario.wait_for_settled(
+        "dragging the window's own edge resizes it",
+        lambda screen: nearly_equal(size_of(window_bounds(screen, LEFT_MONITOR))[0], start_width + CLIENT_EDGE_RESIZE_GROWTH),
     )
 
 
@@ -398,31 +728,23 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
 
     move_pointer(RIGHT_MONITOR_CENTER)
     press_keys(KEY_LEFT_ALT, KEY_RETURN)
-    overflowed = scenario.wait_for_settled(
-        "a window that cannot fit overflows to a new workspace",
+    scenario.wait_for_settled(
+        "a window that cannot fit shrinks the older windows into miniatures",
         lambda screen: shows_window(screen, RIGHT_MONITOR) and not monitor_matches(side_by_side, screen, RIGHT_MONITOR),
-    )
-    press_keys(KEY_LEFT_ALT, KEY_PAGE_UP)
-    scenario.wait_for_settled(
-        "the full workspace is unchanged behind it",
-        lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR)
-        and not monitor_matches(overflowed, screen, RIGHT_MONITOR),
-    )
-    press_keys(KEY_LEFT_ALT, KEY_PAGE_DOWN)
-    scenario.wait_for_settled(
-        "the overflowed window waits on the next workspace",
-        lambda screen: monitor_matches(overflowed, screen, RIGHT_MONITOR),
     )
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled(
-        "closing the overflowed window empties its workspace",
-        lambda screen: shows_wallpaper(screen, RIGHT_MONITOR),
-    )
-    press_keys(KEY_LEFT_ALT, KEY_PAGE_UP)
-    scenario.wait_for_settled(
-        "going back shows the mosaic again",
+        "closing that window grows the miniatures back",
         lambda screen: monitor_matches(side_by_side, screen, RIGHT_MONITOR),
     )
+
+    check_theme_cursor(scenario)
+    check_screen_capture(scenario)
+    check_modifier_drag(scenario, side_by_side)
+    check_dragging_between_workspaces(scenario, side_by_side)
+    check_dragging_the_divider_of_tiled_windows(scenario, side_by_side)
+    check_modifier_resize(scenario)
+    check_resize_from_the_window_edge(scenario)
     move_pointer(LEFT_MONITOR_CENTER)
 
     press_keys(KEY_LEFT_ALT, KEY_Q)
@@ -444,19 +766,38 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     print("ok: the quit key exits the compositor with status 0", flush=True)
 
 
+def environment_isolated_from_the_running_session(work_directory: Path) -> dict[str, str]:
+    private_runtime_directory = work_directory / "runtime"
+    private_runtime_directory.mkdir(mode=PRIVATE_RUNTIME_DIRECTORY_MODE)
+    python_user_packages = site.getusersitepackages()
+    inherited_environment = {
+        key: value for key, value in os.environ.items() if key not in ("WAYLAND_DISPLAY", "DISPLAY", "LD_LIBRARY_PATH")
+    }
+    # Services on the private bus inherit the bus's environment, not the test's,
+    # so all of this has to be set before the bus starts.
+    return inherited_environment | {
+        PRIVATE_WORK_DIRECTORY_VARIABLE: str(work_directory),
+        "HOME": str(work_directory / "home"),
+        "PYTHONPATH": python_user_packages,
+        "XDG_CONFIG_HOME": str(work_directory / "config"),
+        "XDG_CACHE_HOME": str(work_directory / "cache"),
+        "XDG_DATA_HOME": str(work_directory / "data"),
+        "XDG_STATE_HOME": str(work_directory / "state"),
+        "XDG_RUNTIME_DIR": str(private_runtime_directory),
+        "GSETTINGS_BACKEND": "keyfile",
+    }
+
+
 def run_on_private_bus() -> int:
     shutil.rmtree(ARTIFACTS_DIRECTORY, ignore_errors=True)
     ARTIFACTS_DIRECTORY.mkdir(parents=True)
 
-    with tempfile.TemporaryDirectory(prefix="champ-de-mars-nested-e2e-", ignore_cleanup_errors=True) as work_directory_name:
-        work_directory = Path(work_directory_name)
-        wallpaper_path = work_directory / "wallpaper.png"
-        write_wallpaper_wider_than_display(wallpaper_path)
-        private_runtime_directory = work_directory / "runtime"
-        private_runtime_directory.mkdir(mode=PRIVATE_RUNTIME_DIRECTORY_MODE)
-        settings_directory = work_directory / "config/glib-2.0/settings"
-        settings_directory.mkdir(parents=True)
-        (settings_directory / "keyfile").write_text(f"""
+    work_directory = Path(os.environ[PRIVATE_WORK_DIRECTORY_VARIABLE])
+    wallpaper_path = work_directory / "wallpaper.png"
+    write_wallpaper_wider_than_display(wallpaper_path)
+    settings_directory = work_directory / "config/glib-2.0/settings"
+    settings_directory.mkdir(parents=True)
+    (settings_directory / "keyfile").write_text(f"""
 [org/gnome/desktop/background]
 picture-uri='file://{wallpaper_path}'
 
@@ -473,56 +814,48 @@ switch-to-workspace-up=@as []
 switch-to-workspace-down=@as []
 """)
 
-        isolated_environment = {
-            key: value for key, value in os.environ.items() if key not in ("WAYLAND_DISPLAY", "DISPLAY")
-        } | {
-            "XDG_CONFIG_HOME": str(work_directory / "config"),
-            "XDG_CACHE_HOME": str(work_directory / "cache"),
-            "XDG_DATA_HOME": str(work_directory / "data"),
-            "XDG_RUNTIME_DIR": str(private_runtime_directory),
-            "GSETTINGS_BACKEND": "keyfile",
-        }
-        with (ARTIFACTS_DIRECTORY / "host-shell.log").open("w") as host_log, (
-            ARTIFACTS_DIRECTORY / "compositor.log"
-        ).open("w") as compositor_log:
-            host_shell = subprocess.Popen(
-                [
-                    "gnome-shell",
-                    "--headless",
-                    "--unsafe-mode",
-                    "--virtual-monitor",
-                    f"{HOST_WIDTH}x{HOST_HEIGHT}",
-                    "--wayland-display",
-                    HOST_WAYLAND_DISPLAY,
-                ],
-                env=isolated_environment,
-                stdout=host_log,
-                stderr=host_log,
+    isolated_environment = dict(os.environ)
+    with (ARTIFACTS_DIRECTORY / "host-shell.log").open("w") as host_log, (
+        ARTIFACTS_DIRECTORY / "compositor.log"
+    ).open("w") as compositor_log:
+        host_shell = subprocess.Popen(
+            [
+                "gnome-shell",
+                "--headless",
+                "--unsafe-mode",
+                "--virtual-monitor",
+                f"{HOST_WIDTH}x{HOST_HEIGHT}",
+                "--wayland-display",
+                HOST_WAYLAND_DISPLAY,
+            ],
+            env=isolated_environment,
+            stdout=host_log,
+            stderr=host_log,
+        )
+        compositor = None
+        try:
+            wait_for_host_shell()
+            compositor = subprocess.Popen(
+                [str(COMPOSITOR_BINARY), "--window", "--monitors", str(MONITOR_COUNT), "--", "gnome-calculator"],
+                env=isolated_environment
+                | {
+                    "WAYLAND_DISPLAY": HOST_WAYLAND_DISPLAY,
+                    "GTK_A11Y": "none",
+                    "TERMINAL": EDITOR_COMMAND,
+                    "XKB_DEFAULT_LAYOUT": "us",
+                },
+                stdout=compositor_log,
+                stderr=compositor_log,
             )
-            compositor = None
-            try:
-                wait_for_host_shell()
-                compositor = subprocess.Popen(
-                    [str(COMPOSITOR_BINARY), "--window", "--monitors", str(MONITOR_COUNT), "--", "gnome-calculator"],
-                    env=isolated_environment
-                    | {
-                        "WAYLAND_DISPLAY": HOST_WAYLAND_DISPLAY,
-                        "GTK_A11Y": "none",
-                        "TERMINAL": EDITOR_COMMAND,
-                        "XKB_DEFAULT_LAYOUT": "us",
-                    },
-                    stdout=compositor_log,
-                    stderr=compositor_log,
-                )
-                run_scenario(Scenario(work_directory), compositor)
-            except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
-                print(f"FAILED: {failure}", file=sys.stderr)
-                return 1
-            finally:
-                if compositor is not None and compositor.poll() is None:
-                    compositor.terminate()
-                host_shell.terminate()
-                host_shell.wait()
+            run_scenario(Scenario(work_directory), compositor)
+        except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
+            print(f"FAILED: {failure}", file=sys.stderr)
+            return 1
+        finally:
+            if compositor is not None and compositor.poll() is None:
+                compositor.terminate()
+            host_shell.terminate()
+            host_shell.wait()
     print(f"screenshots and logs are in {ARTIFACTS_DIRECTORY}")
     return 0
 
@@ -531,10 +864,13 @@ def main() -> int:
     if not COMPOSITOR_BINARY.exists():
         print(f"build the compositor first: {COMPOSITOR_BINARY} is missing", file=sys.stderr)
         return 1
-    if PRIVATE_BUS_MARKER in os.environ:
+    if PRIVATE_WORK_DIRECTORY_VARIABLE in os.environ:
         return run_on_private_bus()
-    os.environ[PRIVATE_BUS_MARKER] = "1"
-    os.execvp("dbus-run-session", ["dbus-run-session", "--", sys.executable, __file__])
+    with tempfile.TemporaryDirectory(prefix="champ-de-mars-nested-e2e-", ignore_cleanup_errors=True) as work_directory_name:
+        return subprocess.run(
+            ["dbus-run-session", "--", sys.executable, __file__],
+            env=environment_isolated_from_the_running_session(Path(work_directory_name)),
+        ).returncode
 
 
 if __name__ == "__main__":

@@ -37,6 +37,8 @@ Starting it with `--session` from a text console fails if that console's virtual
 | Mod+Q | Close the focused window |
 | Mod+Page Up, Mod+Page Down | Switch workspace on the monitor under the pointer |
 | Mod+scroll | Switch workspace on the monitor under the pointer |
+| Mod+left drag | Move the window under the pointer, from anywhere inside it |
+| Mod+right drag | Resize the window under the pointer from its nearest corner or edge, or move the divider of a tiled window |
 | Mod+Home, Mod+End | Switch to the first or last workspace on the monitor under the pointer |
 | Mod+Shift+Page Up, Mod+Shift+Page Down | Move the focused window one workspace over and follow it |
 | Mod+Shift+Home, Mod+Shift+End | Move the focused window to the first or last workspace and follow it |
@@ -53,13 +55,17 @@ The keyboard layout comes from `/etc/X11/xorg.conf.d/00-keyboard.conf`, the file
 
 Workspaces work like GNOME's dynamic ones, except each monitor has its own list. There's always an empty workspace at the end, and an empty workspace is removed once you leave it. New windows open on the monitor under the pointer.
 
+While dragging a window, scroll (with or without Mod) or press Mod+Page Up, Mod+Page Down, Mod+Home or Mod+End to take it to another workspace.
+
 ## Mosaic
 
 Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again.
 
 When even that isn't enough, the window you used longest ago becomes a miniature: a live thumbnail, at most 256 pixels on its longest side, that keeps its place in the mosaic. More windows become miniatures, oldest first, until everything fits, but the one you used last always stays a full window. Click a miniature, or focus it with Mod+N, to bring it back; the window you used longest ago then takes its turn as a miniature. Miniatures grow back into windows on their own once there's room again. A window that still can't fit, even with the others as miniatures, overflows to the next workspace, and you follow it.
 
-- Drag a window by its header bar onto another to swap them, or to the left or right screen edge to tile it to that half.
+- Drag a window by its header bar, or anywhere with Mod held, onto another to swap them, or to the left or right screen edge to tile it to that half.
+- Resize a window by its edges or with Mod+right drag. It keeps the new size in the mosaic, which rearranges itself when you let go.
+- Resizing a tiled window moves the divider next to it, and whatever shares the divider follows as you drag. The divider stops when a neighbour reaches its minimum size, and goes back to the middle once nothing is tiled there.
 - Once a side holds a window, dropping on the top or bottom third of that edge splits the side into quarters. The window already there takes the other quarter. Dropping in the middle third takes the whole half and sends the windows there back to the mosaic.
 - A quarter is split evenly unless a window needs more height, in which case the split moves to give it room. If both windows need more than the side has, the split doesn't happen.
 - When one of two quarters leaves, the other grows back to the whole half.
@@ -70,7 +76,7 @@ When even that isn't enough, the window you used longest ago becomes a miniature
 
 The session is meant to stand in for GNOME. It identifies itself as GNOME and activates `graphical-session.target`, so the desktop portal runs with its GNOME backends and apps follow your GNOME settings, such as the font, window buttons and dark style.
 
-The wallpaper is your GNOME one, zoomed to fill the display. It's read once at startup, so changing it takes effect the next time the compositor starts.
+The wallpaper is your GNOME one, zoomed to fill the display. The cursor theme and size come from `XCURSOR_THEME` and `XCURSOR_SIZE`, or else GNOME's settings, and apps started by the compositor get the same values. All of these are read once at startup, so changing them takes effect the next time the compositor starts.
 
 ## X11 apps
 
@@ -85,15 +91,16 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - From MosaicWM, there are no live drag previews or per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
 - A quarter that was maximized comes back to the mosaic, not to its quarter.
-- Windows can't be resized by hand or minimized.
-- X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved with the keyboard.
+- Windows can't be minimized.
+- X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
+- Screenshots work through wlr-screencopy, so `grim` does, but only into shared memory. GNOME's screenshot and screencast portals need Mutter's private interfaces, which aren't here.
 - Output scale is always 1.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.
 
 ## Test
 
-`tests/nested_e2e.py` is the quick one, at about 25 seconds. It runs `--window --monitors 2` inside a private headless GNOME Shell, so it leaves your desktop alone, and uses real apps to go through workspaces on both monitors. It needs Pillow, `gnome-calculator` and `gnome-text-editor`.
+`tests/nested_e2e.py` is the quick one. It runs `--window --monitors 2` inside a private headless GNOME Shell, with its own D-Bus, home and runtime directory so it leaves your desktop alone, and uses real apps to go through workspaces, dragging, resizing and screenshots on both monitors. It needs Pillow, `grim`, `gnome-calculator` and `gnome-text-editor`.
 
 ```sh
 cargo build --release

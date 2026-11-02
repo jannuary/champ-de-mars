@@ -15,6 +15,7 @@ use smithay::{
 
 use crate::{
     state::Desktop,
+    tiling::{Direction, TilingMode},
     workspaces::{MonitorDirection, WorkspaceTarget},
 };
 
@@ -39,6 +40,13 @@ impl CompositorModifier {
             Self::Alt => modifiers.alt,
         }
     }
+
+    fn swap_modifier_is_held(self, modifiers: &ModifiersState) -> bool {
+        match self {
+            Self::Super => modifiers.alt,
+            Self::Alt => modifiers.ctrl,
+        }
+    }
 }
 
 enum CompositorAction {
@@ -50,6 +58,10 @@ enum CompositorAction {
     SwitchWorkspace(WorkspaceTarget),
     MoveWindowToWorkspace(WorkspaceTarget),
     MoveWindowToMonitor(MonitorDirection),
+    MaximizeWindow,
+    RestoreWindow,
+    TileWindowToEdge(TilingMode),
+    SwapWindow(Direction),
 }
 
 fn virtual_terminal_for_keysym(keysym: Keysym) -> Option<i32> {
@@ -69,7 +81,24 @@ fn workspace_target_for_keysym(keysym: Keysym) -> Option<WorkspaceTarget> {
     }
 }
 
-fn compositor_action_for_keysym(keysym: Keysym, shift_is_held: bool) -> Option<CompositorAction> {
+fn direction_for_keysym(keysym: Keysym) -> Option<Direction> {
+    match keysym {
+        Keysym::Left => Some(Direction::Left),
+        Keysym::Right => Some(Direction::Right),
+        Keysym::Up => Some(Direction::Up),
+        Keysym::Down => Some(Direction::Down),
+        _ => None,
+    }
+}
+
+fn compositor_action_for_keysym(
+    keysym: Keysym,
+    shift_is_held: bool,
+    swap_modifier_is_held: bool,
+) -> Option<CompositorAction> {
+    if swap_modifier_is_held && let Some(direction) = direction_for_keysym(keysym) {
+        return Some(CompositorAction::SwapWindow(direction));
+    }
     if let Some(target) = workspace_target_for_keysym(keysym) {
         return Some(match shift_is_held {
             true => CompositorAction::MoveWindowToWorkspace(target),
@@ -83,6 +112,10 @@ fn compositor_action_for_keysym(keysym: Keysym, shift_is_held: bool) -> Option<C
         Keysym::Right if shift_is_held => Some(CompositorAction::MoveWindowToMonitor(
             MonitorDirection::Right,
         )),
+        Keysym::Left => Some(CompositorAction::TileWindowToEdge(TilingMode::EdgeLeft)),
+        Keysym::Right => Some(CompositorAction::TileWindowToEdge(TilingMode::EdgeRight)),
+        Keysym::Up => Some(CompositorAction::MaximizeWindow),
+        Keysym::Down => Some(CompositorAction::RestoreWindow),
         Keysym::Return => Some(CompositorAction::SpawnTerminal),
         Keysym::n => Some(CompositorAction::FocusNextWindow),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
@@ -128,7 +161,8 @@ impl Desktop {
                 if !compositor_modifier.is_held(modifiers) {
                     return FilterResult::Forward;
                 }
-                compositor_action_for_keysym(keysym, modifiers.shift)
+                let swap_modifier_is_held = compositor_modifier.swap_modifier_is_held(modifiers);
+                compositor_action_for_keysym(keysym, modifiers.shift, swap_modifier_is_held)
                     .map_or(FilterResult::Forward, FilterResult::Intercept)
             },
         );
@@ -154,6 +188,10 @@ impl Desktop {
             CompositorAction::MoveWindowToMonitor(direction) => {
                 self.move_focused_window_to_monitor(direction)
             }
+            CompositorAction::MaximizeWindow => self.maximize_focused_window(),
+            CompositorAction::RestoreWindow => self.restore_focused_window(),
+            CompositorAction::TileWindowToEdge(edge) => self.tile_focused_window_to_edge(edge),
+            CompositorAction::SwapWindow(direction) => self.swap_focused_window(direction),
         }
     }
 
@@ -230,6 +268,7 @@ impl Desktop {
         };
         pointer.button(self, &button_event);
         pointer.frame(self);
+        self.finish_dropped_window();
     }
 
     fn focus_window_under_pointer(&mut self) {

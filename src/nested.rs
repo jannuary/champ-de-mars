@@ -54,7 +54,7 @@ pub fn start(
             WinitEvent::Resized { size, .. } => {
                 split_window_between_monitors(desktop, size);
                 damage_tracker = damage_tracker_for_window(size);
-                desktop.reconfigure_windows_for_monitor_sizes();
+                desktop.retile_every_monitor();
             }
             WinitEvent::Input(input_event) => desktop.process_input_event(input_event),
             WinitEvent::CloseRequested => desktop.loop_signal.stop(),

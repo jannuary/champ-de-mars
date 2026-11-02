@@ -1,11 +1,14 @@
 mod graphical_session;
 mod input;
 mod keymap;
+mod mosaic;
+mod move_grab;
 mod nested;
 mod protocols;
 mod render;
 mod session;
 mod state;
+mod tiling;
 mod wallpaper;
 mod windows;
 mod workspaces;

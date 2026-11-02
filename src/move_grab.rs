@@ -1,0 +1,269 @@
+use smithay::{
+    desktop::Window,
+    input::{
+        Seat,
+        pointer::{
+            AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+            GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+            GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
+            MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+        },
+    },
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    utils::{Logical, Point, Serial},
+    wayland::shell::xdg::ToplevelSurface,
+};
+
+use crate::{
+    state::Desktop,
+    tiling::{TilingMode, set_tiling_mode, tiling_mode},
+};
+
+const SCREEN_EDGE_DROP_ZONE: f64 = 32.0;
+
+struct WindowMoveGrab {
+    start_data: GrabStartData<Desktop>,
+    window: Window,
+    window_start_location: Point<i32, Logical>,
+}
+
+impl PointerGrab<Desktop> for WindowMoveGrab {
+    fn motion(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        _focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(desktop, None, event);
+        let pointer_offset = event.location - self.start_data.location;
+        let dragged_location = self.window_start_location.to_f64() + pointer_offset;
+        desktop
+            .space
+            .map_element(self.window.clone(), dragged_location.to_i32_round(), true);
+        desktop.redraw_requested = true;
+    }
+
+    fn relative_motion(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &RelativeMotionEvent,
+    ) {
+        handle.relative_motion(desktop, focus, event);
+    }
+
+    fn button(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &ButtonEvent,
+    ) {
+        handle.button(desktop, event);
+        if handle.current_pressed().contains(&self.start_data.button) {
+            return;
+        }
+        handle.unset_grab(self, desktop, event.serial, event.time, true);
+    }
+
+    fn axis(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        details: AxisFrame,
+    ) {
+        handle.axis(desktop, details);
+    }
+
+    fn frame(&mut self, desktop: &mut Desktop, handle: &mut PointerInnerHandle<'_, Desktop>) {
+        handle.frame(desktop);
+    }
+
+    fn gesture_swipe_begin(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GestureSwipeBeginEvent,
+    ) {
+        handle.gesture_swipe_begin(desktop, event);
+    }
+
+    fn gesture_swipe_update(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GestureSwipeUpdateEvent,
+    ) {
+        handle.gesture_swipe_update(desktop, event);
+    }
+
+    fn gesture_swipe_end(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GestureSwipeEndEvent,
+    ) {
+        handle.gesture_swipe_end(desktop, event);
+    }
+
+    fn gesture_pinch_begin(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GesturePinchBeginEvent,
+    ) {
+        handle.gesture_pinch_begin(desktop, event);
+    }
+
+    fn gesture_pinch_update(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GesturePinchUpdateEvent,
+    ) {
+        handle.gesture_pinch_update(desktop, event);
+    }
+
+    fn gesture_pinch_end(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GesturePinchEndEvent,
+    ) {
+        handle.gesture_pinch_end(desktop, event);
+    }
+
+    fn gesture_hold_begin(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GestureHoldBeginEvent,
+    ) {
+        handle.gesture_hold_begin(desktop, event);
+    }
+
+    fn gesture_hold_end(
+        &mut self,
+        desktop: &mut Desktop,
+        handle: &mut PointerInnerHandle<'_, Desktop>,
+        event: &GestureHoldEndEvent,
+    ) {
+        handle.gesture_hold_end(desktop, event);
+    }
+
+    fn start_data(&self) -> &GrabStartData<Desktop> {
+        &self.start_data
+    }
+
+    fn unset(&mut self, desktop: &mut Desktop) {
+        desktop.window_dropped_by_grab = Some(self.window.clone());
+    }
+}
+
+impl Desktop {
+    pub fn start_window_move(
+        &mut self,
+        toplevel: &ToplevelSurface,
+        seat: &Seat<Desktop>,
+        serial: Serial,
+    ) {
+        let Some(pointer) = seat.get_pointer() else {
+            return;
+        };
+        if !pointer.has_grab(serial) {
+            return;
+        }
+        let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let grabbed_this_client = start_data
+            .focus
+            .as_ref()
+            .is_some_and(|(surface, _)| surface.id().same_client_as(&toplevel.wl_surface().id()));
+        if !grabbed_this_client {
+            return;
+        }
+        let Some(window) = self.window_for_toplevel(toplevel) else {
+            return;
+        };
+        let Some(window_start_location) = self.space.element_location(&window) else {
+            return;
+        };
+
+        let grab = WindowMoveGrab {
+            start_data,
+            window,
+            window_start_location,
+        };
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    pub fn finish_dropped_window(&mut self) {
+        if let Some(window) = self.window_dropped_by_grab.take() {
+            self.drop_dragged_window(&window);
+        }
+    }
+
+    fn drop_dragged_window(&mut self, window: &Window) {
+        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        let target_index = self.monitor_index_under_pointer();
+        let Some(source_index) = self.monitor_index_holding(window) else {
+            return;
+        };
+        if source_index != target_index {
+            self.transfer_window_between_monitors(window, source_index, target_index);
+        }
+        if tiling_mode(window).needs_whole_workspace() {
+            self.return_window_to_mosaic(window);
+        }
+
+        let Some(monitor_geometry) = self
+            .space
+            .output_geometry(&self.monitors[target_index].output)
+        else {
+            return;
+        };
+        let monitor_geometry = monitor_geometry.to_f64();
+        let distance_from_left = pointer_location.x - monitor_geometry.loc.x;
+        let distance_from_right =
+            monitor_geometry.loc.x + monitor_geometry.size.w - pointer_location.x;
+
+        if distance_from_left <= SCREEN_EDGE_DROP_ZONE {
+            self.tile_window_to_edge(window, TilingMode::EdgeLeft);
+            return;
+        }
+        if distance_from_right <= SCREEN_EDGE_DROP_ZONE {
+            self.tile_window_to_edge(window, TilingMode::EdgeRight);
+            return;
+        }
+
+        set_tiling_mode(window, TilingMode::Mosaic);
+        let window_under_drop = self.mosaic_window_under(pointer_location, window, target_index);
+        if let Some(window_under_drop) = window_under_drop {
+            self.monitors[target_index]
+                .active_workspace_mut()
+                .swap_windows(window, &window_under_drop);
+        }
+        self.retile_monitor(target_index);
+    }
+
+    fn mosaic_window_under(
+        &self,
+        location: Point<f64, Logical>,
+        dragged_window: &Window,
+        monitor_index: usize,
+    ) -> Option<Window> {
+        self.monitors[monitor_index]
+            .active_workspace()
+            .mosaic_order
+            .iter()
+            .filter(|candidate| *candidate != dragged_window)
+            .find(|candidate| {
+                self.space
+                    .element_geometry(candidate)
+                    .is_some_and(|geometry| geometry.to_f64().contains(location))
+            })
+            .cloned()
+    }
+}

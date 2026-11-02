@@ -10,13 +10,10 @@ use smithay::{
         Seat, SeatHandler, SeatState,
         pointer::{CursorImageStatus, Focus},
     },
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::{
-            Client, Resource,
-            protocol::{
-                wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
-            },
+    reexports::wayland_server::{
+        Client, Resource,
+        protocol::{
+            wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
         },
     },
     utils::{Point, Rectangle, Serial},
@@ -42,7 +39,10 @@ use smithay::{
     },
 };
 
-use crate::state::{ClientState, Desktop};
+use crate::{
+    state::{ClientState, Desktop},
+    tiling::{TilingMode, set_tiling_mode},
+};
 
 impl CompositorHandler for Desktop {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -114,8 +114,17 @@ impl Desktop {
             return;
         };
 
+        let output_origin = self
+            .space
+            .output_geometry(&self.monitors[monitor_index].output)
+            .map_or_else(Point::default, |geometry| geometry.loc);
+        let window_location = self
+            .space
+            .element_location(&window)
+            .unwrap_or(output_origin);
         let popup_offset = get_popup_toplevel_coords(&popup_kind);
-        let output_location_relative_to_popup_parent = Point::default() - popup_offset;
+        let output_location_relative_to_popup_parent =
+            output_origin - window_location - popup_offset;
         let output_relative_to_popup_parent =
             Rectangle::new(output_location_relative_to_popup_parent, monitor_size);
 
@@ -124,6 +133,30 @@ impl Desktop {
                 .positioner
                 .get_unconstrained_geometry(output_relative_to_popup_parent);
         });
+    }
+}
+
+impl Desktop {
+    fn request_whole_workspace(&mut self, surface: &ToplevelSurface, mode: TilingMode) {
+        let awaiting_window = self
+            .windows_awaiting_first_buffer
+            .iter()
+            .find(|awaiting| awaiting.window.toplevel() == Some(surface))
+            .map(|awaiting| awaiting.window.clone());
+        if let Some(awaiting_window) = awaiting_window {
+            set_tiling_mode(&awaiting_window, mode);
+        }
+        if let Some(window) = self.window_for_toplevel(surface) {
+            self.give_window_whole_workspace(&window, mode);
+        }
+        surface.send_configure();
+    }
+
+    fn request_return_to_mosaic(&mut self, surface: &ToplevelSurface) {
+        if let Some(window) = self.window_for_toplevel(surface) {
+            self.return_window_to_mosaic(&window);
+        }
+        surface.send_configure();
     }
 }
 
@@ -226,19 +259,26 @@ impl XdgShellHandler for Desktop {
         );
     }
 
-    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        surface.send_configure();
+    fn move_request(&mut self, surface: ToplevelSurface, seat: WlSeat, serial: Serial) {
+        if let Some(seat) = Seat::<Desktop>::from_resource(&seat) {
+            self.start_window_move(&surface, &seat, serial);
+        }
     }
 
-    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        surface.send_configure();
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        self.request_whole_workspace(&surface, TilingMode::Maximized);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        self.request_return_to_mosaic(&surface);
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
-        surface.with_pending_state(|pending_state| {
-            pending_state.states.unset(xdg_toplevel::State::Fullscreen);
-        });
-        surface.send_configure();
+        self.request_whole_workspace(&surface, TilingMode::Fullscreen);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.request_return_to_mosaic(&surface);
     }
 }
 

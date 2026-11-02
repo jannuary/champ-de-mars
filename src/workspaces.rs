@@ -4,7 +4,10 @@ use smithay::{
     utils::{Logical, Point},
 };
 
-use crate::{state::Desktop, windows::set_maximized_pending_state};
+use crate::{
+    state::Desktop,
+    tiling::{TilingMode, set_tiling_mode, tiling_mode},
+};
 
 const FIRST_MONITOR_INDEX: usize = 0;
 
@@ -25,6 +28,7 @@ pub enum MonitorDirection {
 #[derive(Default)]
 pub struct Workspace {
     pub windows_bottom_to_top: Vec<Window>,
+    pub mosaic_order: Vec<Window>,
 }
 
 pub struct Monitor {
@@ -38,9 +42,34 @@ impl Workspace {
         self.windows_bottom_to_top.is_empty()
     }
 
-    fn remove_window(&mut self, window: &Window) {
+    pub fn add_window(&mut self, window: Window) {
+        self.windows_bottom_to_top.push(window.clone());
+        self.mosaic_order.push(window);
+    }
+
+    pub fn remove_window(&mut self, window: &Window) {
         self.windows_bottom_to_top
             .retain(|workspace_window| workspace_window != window);
+        self.mosaic_order
+            .retain(|workspace_window| workspace_window != window);
+    }
+
+    pub fn holds_window(&self, window: &Window) -> bool {
+        self.mosaic_order.contains(window)
+    }
+
+    pub fn swap_windows(&mut self, first: &Window, second: &Window) {
+        let first_position = self.mosaic_order.iter().position(|window| window == first);
+        let second_position = self.mosaic_order.iter().position(|window| window == second);
+        if let (Some(first_position), Some(second_position)) = (first_position, second_position) {
+            self.mosaic_order.swap(first_position, second_position);
+        }
+    }
+
+    fn is_taken_by_one_window(&self) -> bool {
+        self.mosaic_order
+            .iter()
+            .any(|window| tiling_mode(window).needs_whole_workspace())
     }
 }
 
@@ -81,6 +110,22 @@ impl Monitor {
         }
     }
 
+    pub fn insert_workspace_after_active(&mut self) -> usize {
+        let inserted_index = self.active_workspace_index + 1;
+        self.workspaces.insert(inserted_index, Workspace::default());
+        inserted_index
+    }
+
+    pub fn next_workspace_index_accepting_windows(&mut self) -> usize {
+        let next_index = self.active_workspace_index + 1;
+        let accepting_index = (next_index..self.workspaces.len())
+            .find(|index| !self.workspaces[*index].is_taken_by_one_window());
+        accepting_index.unwrap_or_else(|| {
+            self.workspaces.push(Workspace::default());
+            self.workspaces.len() - 1
+        })
+    }
+
     pub fn forget_window(&mut self, window: &Window) {
         for workspace in &mut self.workspaces {
             workspace.remove_window(window);
@@ -88,7 +133,7 @@ impl Monitor {
         self.keep_workspaces_dynamic();
     }
 
-    fn keep_workspaces_dynamic(&mut self) {
+    pub fn keep_workspaces_dynamic(&mut self) {
         let last_index = self.workspaces.len() - 1;
         let active_index = self.active_workspace_index;
         let is_removable = |index: usize, workspace: &Workspace| {
@@ -135,22 +180,31 @@ impl Desktop {
 
     pub fn place_window_on_monitor(&mut self, window: Window, monitor_index: usize) {
         let monitor = &mut self.monitors[monitor_index];
-        monitor
-            .active_workspace_mut()
-            .windows_bottom_to_top
-            .push(window.clone());
-        monitor.keep_workspaces_dynamic();
-        self.map_window_on_monitor(&window, monitor_index);
-    }
+        let window_needs_whole_workspace = tiling_mode(&window).needs_whole_workspace();
+        let target_index = if window_needs_whole_workspace && !monitor.active_workspace().is_empty()
+        {
+            monitor.insert_workspace_after_active()
+        } else if monitor.active_workspace().is_taken_by_one_window() {
+            monitor.next_workspace_index_accepting_windows()
+        } else {
+            monitor.active_workspace_index
+        };
+        monitor.workspaces[target_index].add_window(window.clone());
 
-    fn map_window_on_monitor(&mut self, window: &Window, monitor_index: usize) {
-        let output = &self.monitors[monitor_index].output;
-        let output_origin = self
-            .space
-            .output_geometry(output)
-            .map(|geometry| geometry.loc)
-            .unwrap_or_default();
-        self.space.map_element(window.clone(), output_origin, false);
+        if target_index != monitor.active_workspace_index {
+            self.show_workspace(monitor_index, target_index);
+            return;
+        }
+        self.retile_monitor(monitor_index);
+
+        let monitor = &self.monitors[monitor_index];
+        let overflowed_to = monitor
+            .workspaces
+            .iter()
+            .position(|workspace| workspace.holds_window(&window));
+        if let Some(overflowed_to) = overflowed_to {
+            self.show_workspace(monitor_index, overflowed_to);
+        }
     }
 
     pub fn switch_workspace(&mut self, target: WorkspaceTarget) {
@@ -159,7 +213,7 @@ impl Desktop {
         self.show_workspace(monitor_index, target_index);
     }
 
-    fn show_workspace(&mut self, monitor_index: usize, target_index: usize) {
+    pub fn show_workspace(&mut self, monitor_index: usize, target_index: usize) {
         let monitor = &mut self.monitors[monitor_index];
         if target_index == monitor.active_workspace_index {
             return;
@@ -171,14 +225,13 @@ impl Desktop {
         monitor.active_workspace_index = target_index;
         monitor.keep_workspaces_dynamic();
 
-        let shown_windows = monitor.active_workspace().windows_bottom_to_top.clone();
-        for window in &shown_windows {
-            self.map_window_on_monitor(window, monitor_index);
-        }
-        self.redraw_requested = true;
+        self.retile_monitor(monitor_index);
 
-        let window_to_focus = shown_windows
-            .last()
+        let top_shown_window = self.monitors[monitor_index]
+            .active_workspace()
+            .windows_bottom_to_top
+            .last();
+        let window_to_focus = top_shown_window
             .or_else(|| self.space.elements().last())
             .cloned();
         self.focus_window(window_to_focus.as_ref());
@@ -199,9 +252,8 @@ impl Desktop {
 
         self.space.unmap_elem(&window);
         monitor.active_workspace_mut().remove_window(&window);
-        monitor.workspaces[target_index]
-            .windows_bottom_to_top
-            .push(window);
+        set_tiling_mode(&window, TilingMode::Mosaic);
+        monitor.workspaces[target_index].add_window(window);
         self.show_workspace(monitor_index, target_index);
     }
 
@@ -220,14 +272,21 @@ impl Desktop {
             return;
         };
 
-        self.space.unmap_elem(&window);
-        self.monitors[source_index].forget_window(&window);
-        self.place_window_on_monitor(window.clone(), target_index);
-        if let Some(toplevel) = window.toplevel() {
-            set_maximized_pending_state(toplevel, self.monitor_size(target_index));
-        }
-        self.redraw_requested = true;
+        self.transfer_window_between_monitors(&window, source_index, target_index);
         self.focus_window(Some(&window));
+    }
+
+    pub fn transfer_window_between_monitors(
+        &mut self,
+        window: &Window,
+        source_index: usize,
+        target_index: usize,
+    ) {
+        self.space.unmap_elem(window);
+        self.monitors[source_index].forget_window(window);
+        set_tiling_mode(window, TilingMode::Mosaic);
+        self.retile_monitor(source_index);
+        self.place_window_on_monitor(window.clone(), target_index);
     }
 
     pub fn monitor_index_holding(&self, window: &Window) -> Option<usize> {

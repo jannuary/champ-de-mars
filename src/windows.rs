@@ -1,10 +1,7 @@
 use smithay::{
     desktop::{Window, WindowSurfaceType},
     input::pointer::MotionEvent,
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::protocol::wl_surface::WlSurface,
-    },
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, SERIAL_COUNTER, Size},
     wayland::{
         compositor::with_states,
@@ -12,21 +9,11 @@ use smithay::{
     },
 };
 
-use crate::state::Desktop;
+use crate::{state::Desktop, tiling::remember_preferred_size};
 
 pub struct WindowAwaitingFirstBuffer {
     pub window: Window,
     pub monitor_index: usize,
-}
-
-pub fn set_maximized_pending_state(
-    toplevel: &ToplevelSurface,
-    monitor_size: Option<Size<i32, Logical>>,
-) {
-    toplevel.with_pending_state(|pending_state| {
-        pending_state.size = monitor_size;
-        pending_state.states.set(xdg_toplevel::State::Maximized);
-    });
 }
 
 fn initial_configure_was_sent(surface: &WlSurface) -> bool {
@@ -52,7 +39,6 @@ impl Desktop {
 
     pub fn add_window(&mut self, toplevel: ToplevelSurface) {
         let monitor_index = self.monitor_index_under_pointer();
-        set_maximized_pending_state(&toplevel, self.monitor_size(monitor_index));
         self.windows_awaiting_first_buffer
             .push(WindowAwaitingFirstBuffer {
                 window: Window::new_wayland_window(toplevel),
@@ -72,10 +58,13 @@ impl Desktop {
             return;
         };
         self.space.unmap_elem(&closed_window);
+        let owning_monitor_index = self.monitor_index_holding(&closed_window);
         for monitor in &mut self.monitors {
             monitor.forget_window(&closed_window);
         }
-        self.redraw_requested = true;
+        if let Some(owning_monitor_index) = owning_monitor_index {
+            self.retile_monitor(owning_monitor_index);
+        }
 
         if self.focused_window.as_ref() != Some(&closed_window) {
             return;
@@ -84,22 +73,9 @@ impl Desktop {
         self.focus_window(topmost_window.as_ref());
     }
 
-    pub fn reconfigure_windows_for_monitor_sizes(&self) {
-        for (monitor_index, monitor) in self.monitors.iter().enumerate() {
-            let monitor_size = self.monitor_size(monitor_index);
-            let awaiting_windows = self
-                .windows_awaiting_first_buffer
-                .iter()
-                .filter(|awaiting| awaiting.monitor_index == monitor_index)
-                .map(|awaiting| &awaiting.window);
-            for toplevel in monitor
-                .all_windows()
-                .chain(awaiting_windows)
-                .filter_map(Window::toplevel)
-            {
-                set_maximized_pending_state(toplevel, monitor_size);
-                toplevel.send_pending_configure();
-            }
+    pub fn retile_every_monitor(&mut self) {
+        for monitor_index in 0..self.monitors.len() {
+            self.retile_monitor(monitor_index);
         }
     }
 
@@ -134,6 +110,7 @@ impl Desktop {
         }
 
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
+        remember_preferred_size(&awaiting.window);
         self.place_window_on_monitor(awaiting.window.clone(), awaiting.monitor_index);
         self.focus_window(Some(&awaiting.window));
     }
@@ -196,7 +173,7 @@ impl Desktop {
         Some((surface, (surface_location + window_location).to_f64()))
     }
 
-    fn refresh_pointer_focus(&mut self) {
+    pub fn refresh_pointer_focus(&mut self) {
         let pointer = self.seat.get_pointer().unwrap();
         let location = pointer.current_location();
         let motion_event = MotionEvent {

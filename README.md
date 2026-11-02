@@ -1,6 +1,6 @@
 # Champ de Mars
 
-A simple Wayland compositor built on [Smithay](https://github.com/Smithay/smithay). Every window is maximized, and every monitor has its own workspaces.
+A simple Wayland compositor built on [Smithay](https://github.com/Smithay/smithay). Windows tile themselves into a mosaic, as in [MosaicWM](https://github.com/CleoMenezesJr/MosaicWM), and every monitor has its own workspaces.
 
 ## Run it
 
@@ -28,12 +28,12 @@ Starting it with `--session` from a text console fails if that console's virtual
 
 ## Keys
 
-`Mod` is Super in a session and Alt in a window, so that the desktop around the window doesn't take the keys first.
+`Mod` is Super in a session and Alt in a window, so that the desktop around the window doesn't take the keys first. GNOME does take Ctrl+Alt+arrows for itself, so the swap keys only reach a nested window if you've unbound them there.
 
 | Key | Action |
 | --- | --- |
 | Mod+Return | Open a terminal (`$TERMINAL`, or Ptyxis) |
-| Mod+N | Bring the next window on the monitor under the pointer to the top |
+| Mod+N | Focus the next window on the monitor under the pointer |
 | Mod+Q | Close the focused window |
 | Mod+Page Up, Mod+Page Down | Switch workspace on the monitor under the pointer |
 | Mod+scroll | Switch workspace on the monitor under the pointer |
@@ -41,6 +41,9 @@ Starting it with `--session` from a text console fails if that console's virtual
 | Mod+Shift+Page Up, Mod+Shift+Page Down | Move the focused window one workspace over and follow it |
 | Mod+Shift+Home, Mod+Shift+End | Move the focused window to the first or last workspace and follow it |
 | Mod+Shift+Left, Mod+Shift+Right | Move the focused window to the next monitor |
+| Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or back to the mosaic |
+| Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it |
+| Super+Alt+arrows | Swap the focused window with its neighbour (Ctrl+Alt+arrows in a window) |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 
@@ -49,6 +52,13 @@ The keyboard layout comes from `/etc/X11/xorg.conf.d/00-keyboard.conf`, the file
 ## Workspaces
 
 Workspaces work like GNOME's dynamic ones, except each monitor has its own list. There's always an empty workspace at the end, and an empty workspace is removed once you leave it. New windows open on the monitor under the pointer.
+
+## Mosaic
+
+Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again. A window that still can't fit overflows to the next workspace, and you follow it.
+
+- Drag a window by its header bar onto another to swap them, or to the left or right screen edge to tile it to that half.
+- Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back.
 
 ## GNOME integration
 
@@ -59,7 +69,9 @@ The wallpaper is your GNOME one, zoomed to fill the display. It's read once at s
 ## Limitations
 
 - A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
-- Switching workspace is instant, with no slide animation or overview.
+- Switching workspace and retiling are instant, with no animation or overview.
+- From MosaicWM, there are no miniature thumbnails, quarter tiling, live drag previews or per-workspace toggles yet.
+- Windows can't be resized by hand or minimized.
 - There is no XWayland, so X11-only apps don't run.
 - Output scale is always 1.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
@@ -84,6 +96,10 @@ python3 tests/session_e2e.py
 ```
 
 Screenshots and the guest log end up in `target/e2e`.
+
+## Acknowledgments
+
+The mosaic follows the design of [MosaicWM](https://github.com/CleoMenezesJr/MosaicWM) by Cleo Menezes Jr., which is GPL-2.0-or-later.
 
 ## License
 

@@ -4,7 +4,7 @@ use smithay::{
     delegate_xwayland_shell,
     desktop::Window,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Rectangle},
+    utils::{Logical, Point, Rectangle, Size},
     wayland::{
         selection::{
             SelectionTarget,
@@ -61,7 +61,8 @@ impl Desktop {
                             client.clone(),
                         );
                         match wm {
-                            Ok(wm) => {
+                            Ok(mut wm) => {
+                                desktop.set_x11_root_cursor(&mut wm);
                                 desktop.xwm = Some(wm);
                                 desktop.x_display = Some(display_number);
                                 tracing::info!("Xwayland is ready on DISPLAY=:{display_number}");
@@ -78,6 +79,20 @@ impl Desktop {
         if let Err(insert_error) = inserted {
             tracing::warn!("X11 apps won't run: failed to watch Xwayland: {insert_error}");
             self.finish_startup();
+        }
+    }
+
+    fn set_x11_root_cursor(&self, wm: &mut X11Wm) {
+        let Some(image) = self.cursor_theme.default_image() else {
+            return;
+        };
+        let set_cursor = wm.set_cursor(
+            &image.pixels_rgba,
+            Size::from((image.width as u16, image.height as u16)),
+            Point::from((image.xhot as u16, image.yhot as u16)),
+        );
+        if let Err(cursor_error) = set_cursor {
+            tracing::warn!("failed to set the X11 cursor: {cursor_error}");
         }
     }
 

@@ -1,3 +1,4 @@
+mod cursor;
 mod focus;
 mod graphical_session;
 mod input;

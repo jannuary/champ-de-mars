@@ -1,6 +1,9 @@
 use std::{ffi::OsStr, process::Command};
 
-use crate::state::{CLIENT_CURRENT_DESKTOP, CLIENT_SESSION_TYPE};
+use crate::{
+    cursor::CursorTheme,
+    state::{CLIENT_CURRENT_DESKTOP, CLIENT_SESSION_TYPE},
+};
 
 const SESSION_TARGET: &str = "champ-de-mars-session.target";
 
@@ -12,7 +15,7 @@ fn run_session_command(program: &str, arguments: &[&str]) {
     }
 }
 
-pub fn start(socket_name: &OsStr, x_display: Option<u32>) {
+pub fn start(socket_name: &OsStr, x_display: Option<u32>, cursor_theme: &CursorTheme) {
     let wayland_display = format!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     let current_desktop = format!("XDG_CURRENT_DESKTOP={CLIENT_CURRENT_DESKTOP}");
     let session_type = format!("XDG_SESSION_TYPE={CLIENT_SESSION_TYPE}");
@@ -20,6 +23,8 @@ pub fn start(socket_name: &OsStr, x_display: Option<u32>) {
         "DISPLAY={}",
         x_display.map_or_else(String::new, |number| format!(":{number}"))
     );
+    let cursor_theme_name = format!("XCURSOR_THEME={}", cursor_theme.name);
+    let cursor_size = format!("XCURSOR_SIZE={}", cursor_theme.size);
     run_session_command(
         "dbus-update-activation-environment",
         &[
@@ -28,6 +33,8 @@ pub fn start(socket_name: &OsStr, x_display: Option<u32>) {
             &current_desktop,
             &session_type,
             &x11_display,
+            &cursor_theme_name,
+            &cursor_size,
         ],
     );
     run_session_command("systemctl", &["--user", "start", SESSION_TARGET]);

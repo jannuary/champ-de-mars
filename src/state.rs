@@ -6,7 +6,10 @@ use smithay::{
         session::libseat::LibSeatSession,
     },
     desktop::{PopupManager, Space, Window},
-    input::{Seat, SeatState, pointer::CursorImageStatus},
+    input::{
+        Seat, SeatState,
+        pointer::{CursorIcon, CursorImageStatus},
+    },
     reexports::{
         calloop::{
             EventLoop, Interest, LoopHandle, LoopSignal, Mode as CalloopMode, PostAction,
@@ -19,6 +22,7 @@ use smithay::{
     },
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
@@ -31,7 +35,7 @@ use smithay::{
 };
 
 use crate::{
-    graphical_session, input::CompositorModifier, keymap::SystemKeymap,
+    cursor::CursorTheme, graphical_session, input::CompositorModifier, keymap::SystemKeymap,
     render::new_fallback_cursor_buffer, wallpaper::Wallpaper, windows::WindowAwaitingFirstBuffer,
     workspaces::Monitor,
 };
@@ -78,6 +82,8 @@ pub struct Desktop {
     pub data_device_state: DataDeviceState,
     pub seat: Seat<Desktop>,
     pub cursor_status: CursorImageStatus,
+    pub grab_cursor_icon: Option<CursorIcon>,
+    pub cursor_theme: CursorTheme,
     pub fallback_cursor_buffer: SolidColorBuffer,
     pub wallpaper: Option<Wallpaper>,
     pub session: Option<LibSeatSession>,
@@ -104,6 +110,7 @@ impl Desktop {
         seat.add_pointer();
 
         OutputManagerState::new_with_xdg_output::<Desktop>(&display_handle);
+        CursorShapeManagerState::new::<Desktop>(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
 
@@ -134,6 +141,8 @@ impl Desktop {
             data_device_state: DataDeviceState::new::<Desktop>(&display_handle),
             seat,
             cursor_status: CursorImageStatus::default_named(),
+            grab_cursor_icon: None,
+            cursor_theme: CursorTheme::load_from_settings(),
             fallback_cursor_buffer: new_fallback_cursor_buffer(),
             wallpaper: Wallpaper::load_from_gnome_settings(),
             session: None,
@@ -148,7 +157,7 @@ impl Desktop {
             return;
         };
         if startup.starts_graphical_session {
-            graphical_session::start(&self.socket_name, self.x_display);
+            graphical_session::start(&self.socket_name, self.x_display, &self.cursor_theme);
         }
         self.spawn_command(&startup.command);
     }
@@ -176,7 +185,9 @@ impl Desktop {
             .args(arguments)
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .env("XDG_CURRENT_DESKTOP", CLIENT_CURRENT_DESKTOP)
-            .env("XDG_SESSION_TYPE", CLIENT_SESSION_TYPE);
+            .env("XDG_SESSION_TYPE", CLIENT_SESSION_TYPE)
+            .env("XCURSOR_THEME", &self.cursor_theme.name)
+            .env("XCURSOR_SIZE", self.cursor_theme.size.to_string());
         match self.x_display {
             Some(display_number) => command.env("DISPLAY", format!(":{display_number}")),
             None => command.env_remove("DISPLAY"),

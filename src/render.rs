@@ -17,9 +17,9 @@ use smithay::{
         },
     },
     desktop::{PopupManager, Window, utils::send_frames_surface_tree},
-    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
+    input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
     output::Output,
-    reexports::wayland_server::Resource,
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     render_elements,
     utils::{Logical, Physical, Point, Rectangle, Scale},
     wayland::{compositor::with_states, dmabuf::DmabufFeedbackBuilder, seat::WaylandFocus},
@@ -41,6 +41,7 @@ const NO_FRAME_CALLBACK_THROTTLE: Duration = Duration::ZERO;
 render_elements! {
     pub CursorElement<=GlesRenderer>;
     ClientSurface=WaylandSurfaceRenderElement<GlesRenderer>,
+    Themed=MemoryRenderBufferRenderElement<GlesRenderer>,
     FallbackSquare=SolidColorRenderElement,
 }
 
@@ -96,14 +97,29 @@ fn cursor_elements(
     let pointer_location =
         desktop.seat.get_pointer().unwrap().current_location() - output_origin.to_f64();
 
-    let CursorImageStatus::Surface(cursor_surface) = &desktop.cursor_status else {
-        return fallback_cursor_elements(desktop, pointer_location);
-    };
-    if !cursor_surface.is_alive() {
-        desktop.cursor_status = CursorImageStatus::default_named();
-        return fallback_cursor_elements(desktop, pointer_location);
+    if let Some(icon) = desktop.grab_cursor_icon {
+        return named_cursor_elements(desktop, icon, pointer_location, renderer);
     }
+    match desktop.cursor_status.clone() {
+        CursorImageStatus::Hidden => Vec::new(),
+        CursorImageStatus::Named(icon) => {
+            named_cursor_elements(desktop, icon, pointer_location, renderer)
+        }
+        CursorImageStatus::Surface(cursor_surface) if !cursor_surface.is_alive() => {
+            desktop.cursor_status = CursorImageStatus::default_named();
+            named_cursor_elements(desktop, CursorIcon::Default, pointer_location, renderer)
+        }
+        CursorImageStatus::Surface(cursor_surface) => {
+            client_cursor_elements(&cursor_surface, pointer_location, renderer)
+        }
+    }
+}
 
+fn client_cursor_elements(
+    cursor_surface: &WlSurface,
+    pointer_location: Point<f64, Logical>,
+    renderer: &mut GlesRenderer,
+) -> Vec<CursorElement> {
     let hotspot = with_states(cursor_surface, |surface_states| {
         surface_states
             .data_map
@@ -125,13 +141,43 @@ fn cursor_elements(
     )
 }
 
+fn named_cursor_elements(
+    desktop: &mut Desktop,
+    icon: CursorIcon,
+    pointer_location: Point<f64, Logical>,
+    renderer: &mut GlesRenderer,
+) -> Vec<CursorElement> {
+    if desktop.cursor_theme.is_animated(icon) {
+        desktop.redraw_requested = true;
+    }
+    let elapsed = desktop.start_time.elapsed();
+    let Some(frame) = desktop.cursor_theme.frame(icon, elapsed) else {
+        return fallback_cursor_elements(desktop, pointer_location);
+    };
+    let frame_location =
+        (pointer_location - frame.hotspot.to_f64()).to_physical(Scale::from(OUTPUT_SCALE));
+    let element = MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        frame_location,
+        &frame.buffer,
+        None,
+        None,
+        None,
+        Kind::Cursor,
+    );
+    match element {
+        Ok(element) => vec![CursorElement::Themed(element)],
+        Err(import_error) => {
+            tracing::warn!("failed to draw the cursor: {import_error}");
+            fallback_cursor_elements(desktop, pointer_location)
+        }
+    }
+}
+
 fn fallback_cursor_elements(
     desktop: &Desktop,
     pointer_location: Point<f64, Logical>,
 ) -> Vec<CursorElement> {
-    if matches!(desktop.cursor_status, CursorImageStatus::Hidden) {
-        return Vec::new();
-    }
     let scale = Scale::from(OUTPUT_SCALE);
     let cursor_location = pointer_location.to_physical(scale).to_i32_round();
     vec![CursorElement::FallbackSquare(

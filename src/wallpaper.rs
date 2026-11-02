@@ -15,7 +15,7 @@ use smithay::{
     utils::{Buffer, Logical, Rectangle, Size, Transform},
 };
 
-const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
+pub const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const BACKGROUND_SCHEMA: &str = "org.gnome.desktop.background";
 const COLOR_SCHEME_KEY: &str = "color-scheme";
 const DARK_COLOR_SCHEME: &str = "prefer-dark";
@@ -91,7 +91,7 @@ fn current_picture_path() -> Result<PathBuf, Box<dyn Error>> {
     Ok(PathBuf::from(OsStr::from_bytes(&decoded_path)))
 }
 
-fn read_gnome_setting(schema: &str, key: &str) -> Result<String, Box<dyn Error>> {
+pub fn read_gnome_setting(schema: &str, key: &str) -> Result<String, Box<dyn Error>> {
     let output = Command::new("gsettings")
         .args(["get", schema, key])
         .output()?;

@@ -2,8 +2,8 @@ use std::os::fd::OwnedFd;
 
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
-    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output, delegate_seat,
-    delegate_shm, delegate_xdg_shell,
+    delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
+    delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
         find_popup_root_surface, get_popup_toplevel_coords,
@@ -39,6 +39,7 @@ use smithay::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
         },
         shm::{ShmHandler, ShmState},
+        tablet_manager::TabletSeatHandler,
     },
 };
 
@@ -358,10 +359,13 @@ impl ServerDndGrabHandler for Desktop {}
 
 impl OutputHandler for Desktop {}
 
+impl TabletSeatHandler for Desktop {}
+
 delegate_compositor!(Desktop);
 delegate_shm!(Desktop);
 delegate_dmabuf!(Desktop);
 delegate_xdg_shell!(Desktop);
 delegate_seat!(Desktop);
+delegate_cursor_shape!(Desktop);
 delegate_data_device!(Desktop);
 delegate_output!(Desktop);

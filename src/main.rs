@@ -8,6 +8,7 @@ mod input;
 mod keymap;
 mod layer_shell;
 mod logind;
+mod monitor_config;
 mod mosaic;
 mod nested;
 mod output_scale;

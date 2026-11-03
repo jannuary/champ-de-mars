@@ -136,7 +136,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 
 ## Limitations
 
-- A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
+- A session uses the displays connected at startup on the primary GPU, and displays plugged in later are ignored. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1.
 - Retiling is instant except when swapping mosaic windows or opening one, when the other windows glide aside while the new one grows.
 - From MosaicWM, there are no per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
@@ -144,7 +144,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - Windows can't be minimized.
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
 - Screenshots work through wlr-screencopy, so `grim` does, but only into shared memory. GNOME's screenshot and screencast portals need Mutter's private interfaces, which aren't here.
-- Output scale is always 1.
+- On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
 - Going idle only draws black: the monitors stay powered on. GNOME's automatic suspend settings aren't followed, and apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.

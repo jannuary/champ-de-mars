@@ -14,7 +14,7 @@ use smithay::{
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{all_gpus, primary_gpu},
     },
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
     reexports::{
         calloop::{
             EventLoop, LoopHandle,
@@ -24,10 +24,11 @@ use smithay::{
         input::Libinput,
         rustix::fs::OFlags,
     },
-    utils::{DeviceFd, Transform},
+    utils::{DeviceFd, Logical, Point, Transform},
 };
 
 use crate::{
+    monitor_config::{ModeSetting, configuration_for, read_gnome_monitor_configurations},
     panel::refresh_panel_styles,
     render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
@@ -38,6 +39,7 @@ use crate::{
 
 const SCANOUT_COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
 const OUTPUT_ORIGIN: (i32, i32) = (0, 0);
+const UNSCALED: f64 = 1.0;
 const MILLIHERTZ_PER_HERTZ: f64 = 1000.0;
 const FALLBACK_REFRESH_MILLIHERTZ: f64 = 60_000.0;
 const NO_USER_DATA: () = ();
@@ -72,6 +74,9 @@ struct ConnectedDisplay {
     crtc: crtc::Handle,
     mode: Mode,
     drm_mode: smithay::reexports::drm::control::Mode,
+    location: Point<i32, Logical>,
+    scale: f64,
+    transform: Transform,
 }
 
 pub fn start(
@@ -101,7 +106,6 @@ pub fn start(
     advertise_dmabuf_support(desktop, &renderer);
 
     let mut displays = Vec::new();
-    let mut next_output_x = OUTPUT_ORIGIN.0;
     for connected_display in find_connected_displays(&drm_device_fd)? {
         let drm_surface = drm_device.create_surface(
             connected_display.crtc,
@@ -123,8 +127,7 @@ pub fn start(
                 .copied(),
         )?;
 
-        let output = create_output(desktop, &connected_display, next_output_x);
-        next_output_x += connected_display.mode.size.w;
+        let output = create_output(desktop, &connected_display);
         displays.push(SessionDisplay {
             crtc: connected_display.crtc,
             scanout_surface,
@@ -201,6 +204,40 @@ fn connector_name(connector: &connector::Info) -> String {
     )
 }
 
+fn mode_matching(
+    connector: &connector::Info,
+    wanted: Option<&ModeSetting>,
+) -> Option<smithay::reexports::drm::control::Mode> {
+    let modes = connector.modes();
+    let preferred = modes
+        .iter()
+        .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
+        .or_else(|| modes.first())
+        .copied();
+    let Some(wanted) = wanted else {
+        return preferred;
+    };
+    let refresh_hertz = |mode: &smithay::reexports::drm::control::Mode| {
+        Mode::from(*mode).refresh as f64 / MILLIHERTZ_PER_HERTZ
+    };
+    modes
+        .iter()
+        .filter(|mode| {
+            let (width, height) = mode.size();
+            width as i32 == wanted.width && height as i32 == wanted.height
+        })
+        .min_by(|first, second| {
+            let distance = |mode| (refresh_hertz(mode) - wanted.refresh_hertz).abs();
+            distance(first).total_cmp(&distance(second))
+        })
+        .copied()
+        .or(preferred)
+}
+
+fn logical_width(mode: Mode, transform: Transform, scale: f64) -> i32 {
+    (transform.transform_size(mode.size).w as f64 / scale).round() as i32
+}
+
 fn find_connected_displays(
     drm_device_fd: &DrmDeviceFd,
 ) -> Result<Vec<ConnectedDisplay>, Box<dyn Error>> {
@@ -213,16 +250,30 @@ fn find_connected_displays(
         .collect();
     connectors.sort_by_key(connector_name);
 
+    let names: Vec<String> = connectors.iter().map(connector_name).collect();
+    let name_references: Vec<&str> = names.iter().map(String::as_str).collect();
+    let saved_configurations = read_gnome_monitor_configurations();
+    let configuration = configuration_for(&saved_configurations, &name_references);
+    match configuration {
+        Some(_) => tracing::info!("arranging displays as GNOME saved them"),
+        None => tracing::info!(
+            "GNOME saved no arrangement for these displays; placing them left to right"
+        ),
+    }
+
     let mut displays: Vec<ConnectedDisplay> = Vec::new();
+    let mut next_unarranged_x = OUTPUT_ORIGIN.0;
     for connector in connectors {
         let name = connector_name(&connector);
-        let preferred_mode = connector
-            .modes()
-            .iter()
-            .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
-            .or_else(|| connector.modes().first())
-            .copied();
-        let Some(drm_mode) = preferred_mode else {
+        if configuration.is_some_and(|configuration| configuration.disables(&name)) {
+            tracing::info!("leaving {name} off, as GNOME's settings say");
+            continue;
+        }
+        let setting = configuration.and_then(|configuration| configuration.setting_for(&name));
+        let Some(drm_mode) = mode_matching(
+            &connector,
+            setting.and_then(|setting| setting.mode.as_ref()),
+        ) else {
             tracing::warn!("ignoring {name}: it reports no modes");
             continue;
         };
@@ -238,12 +289,24 @@ fn find_connected_displays(
             continue;
         };
 
+        let mode = Mode::from(drm_mode);
+        let (location, scale, transform) = match setting {
+            Some(setting) => (setting.location, setting.scale, setting.transform),
+            None => {
+                let location = Point::from((next_unarranged_x, OUTPUT_ORIGIN.1));
+                next_unarranged_x += logical_width(mode, Transform::Normal, UNSCALED);
+                (location, UNSCALED, Transform::Normal)
+            }
+        };
         displays.push(ConnectedDisplay {
             name,
             connector,
             crtc,
-            mode: Mode::from(drm_mode),
+            mode,
             drm_mode,
+            location,
+            scale,
+            transform,
         });
     }
 
@@ -266,11 +329,7 @@ fn is_key_change_of_one_device_only(input_event: &InputEvent<LibinputInputBacken
     }
 }
 
-fn create_output(
-    desktop: &mut Desktop,
-    connected_display: &ConnectedDisplay,
-    output_x: i32,
-) -> Output {
+fn create_output(desktop: &mut Desktop, connected_display: &ConnectedDisplay) -> Output {
     let connector = &connected_display.connector;
     let (width_millimeters, height_millimeters) = connector.size().unwrap_or((0, 0));
     let output = Output::new(
@@ -282,13 +341,13 @@ fn create_output(
             model: "session".to_string(),
         },
     );
-    let location = (output_x, OUTPUT_ORIGIN.1);
+    let location = connected_display.location;
     output.create_global::<Desktop>(&desktop.display_handle);
     output.change_current_state(
         Some(connected_display.mode),
-        Some(Transform::Normal),
-        None,
-        Some(location.into()),
+        Some(connected_display.transform),
+        Some(OutputScale::Fractional(connected_display.scale)),
+        Some(location),
     );
     output.set_preferred(connected_display.mode);
     desktop.add_monitor(&output, location);

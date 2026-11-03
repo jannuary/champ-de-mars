@@ -237,11 +237,25 @@ pub fn render_output_region(
     draws_cursor: bool,
     include_panel_pieces: bool,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
+    let output_size = desktop
+        .output_size(output)
+        .ok_or("the captured output is gone")?;
+    let rendered_rgba = render_output_rgba(desktop, renderer, output, draws_cursor, include_panel_pieces)?;
+    Ok(cropped_xrgb_pixels(&rendered_rgba, output_size, region))
+}
+
+pub fn render_output_rgba(
+    desktop: &mut Desktop,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+    draws_cursor: bool,
+    include_panel_pieces: bool,
+) -> Result<Vec<u8>, Box<dyn Error>> {
     if desktop.desktop_is_hidden() {
         return Err("the desktop is hidden".into());
     }
     let output_size = desktop
-        .output_size(&output)
+        .output_size(output)
         .ok_or("the captured output is gone")?;
     let elements: Vec<DesktopElement> = desktop_elements(desktop, &output, renderer, include_panel_pieces)
         .map_err(|render_error| format!("{render_error:?}"))?
@@ -267,12 +281,12 @@ pub fn render_output_region(
     let whole_output = Rectangle::<i32, Buffer>::from_size(buffer_size);
     let mapping = renderer.copy_framebuffer(&framebuffer, whole_output, Fourcc::Abgr8888)?;
     let rendered = renderer.map_texture(&mapping)?;
-    Ok(cropped_xrgb_pixels(rendered, output_size, region))
+    Ok(rendered.to_vec())
 }
 
 // Smithay's GlesMapping always reports itself as flipped, but rendering with
 // Transform::Normal already reads back with the top row of the output first.
-fn cropped_xrgb_pixels(
+pub fn crop_rgba(
     rendered_rgba: &[u8],
     output_size: Size<i32, Physical>,
     region: Rectangle<i32, Physical>,
@@ -288,8 +302,20 @@ fn cropped_xrgb_pixels(
         for rgba in
             rendered_rgba[row_start..row_start + region_row_length].chunks_exact(bytes_per_pixel)
         {
-            pixels.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
+            pixels.extend_from_slice(rgba);
         }
+    }
+    pixels
+}
+
+fn cropped_xrgb_pixels(
+    rendered_rgba: &[u8],
+    output_size: Size<i32, Physical>,
+    region: Rectangle<i32, Physical>,
+) -> Vec<u8> {
+    let mut pixels = crop_rgba(rendered_rgba, output_size, region);
+    for pixel in pixels.chunks_exact_mut(BYTES_PER_PIXEL as usize) {
+        pixel.swap(0, 2);
     }
     pixels
 }

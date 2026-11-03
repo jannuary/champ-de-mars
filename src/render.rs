@@ -8,7 +8,7 @@ use smithay::{
             damage::{Error as DamageError, OutputDamageTracker, RenderOutputResult},
             element::{
                 AsRenderElements, Kind,
-                memory::MemoryRenderBufferRenderElement,
+                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
                 utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
@@ -32,7 +32,10 @@ use crate::{
     layer_shell::{layers_above_windows, layers_below_windows},
     panel::{is_panel_piece, maximized_bar_element, style_for_piece},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
-    screenshot::selection_element,
+    screenshot::{
+        DIMMING_COLOR, dimming_rectangles, frozen_image_for, region_being_selected_on,
+        selection_element,
+    },
     state::Desktop,
     tiling::{miniature_region, tiling_mode},
     workspaces::WORKSPACE_SLIDE_DURATION,
@@ -70,7 +73,7 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
-    Wallpaper=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Image=MemoryRenderBufferRenderElement<GlesRenderer>,
     Solid=SolidColorRenderElement,
     Foreground=ForegroundElement<WaylandSurfaceRenderElement<GlesRenderer>>,
 }
@@ -489,6 +492,50 @@ fn lock_screen_elements(
         .collect()
 }
 
+fn frozen_screen_elements(
+    desktop: &mut Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+    frozen_image: MemoryRenderBuffer,
+) -> Result<Vec<DesktopElement>, GlesError> {
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Ok(Vec::new());
+    };
+    let cursors = cursor_elements(desktop, output, renderer);
+    let selection = region_being_selected_on(desktop, output)
+        .map(|region| Rectangle::new(region.loc - output_geometry.loc, region.size));
+    let dimming = dimming_rectangles(output_geometry.size, selection)
+        .into_iter()
+        .map(|rectangle| {
+            let buffer = SolidColorBuffer::new(rectangle.size, DIMMING_COLOR);
+            DesktopElement::Solid(SolidColorRenderElement::from_buffer(
+                &buffer,
+                rectangle
+                    .loc
+                    .to_physical_precise_round(Scale::from(OUTPUT_SCALE)),
+                Scale::from(OUTPUT_SCALE),
+                FULLY_OPAQUE,
+                Kind::Unspecified,
+            ))
+        });
+    let image = MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        Point::<f64, Physical>::default(),
+        &frozen_image,
+        None,
+        None,
+        None,
+        Kind::Unspecified,
+    )?;
+    Ok(cursors
+        .into_iter()
+        .map(DesktopElement::from)
+        .chain(selection_element(desktop, output).map(DesktopElement::Solid))
+        .chain(dimming)
+        .chain(std::iter::once(DesktopElement::Image(image)))
+        .collect())
+}
+
 pub fn desktop_elements(
     desktop: &mut Desktop,
     output: &Output,
@@ -497,6 +544,10 @@ pub fn desktop_elements(
 ) -> Result<Vec<DesktopElement>, DamageError<GlesError>> {
     if desktop.desktop_is_hidden() {
         return Ok(lock_screen_elements(desktop, output, renderer));
+    }
+    if let Some(frozen_image) = frozen_image_for(desktop, output) {
+        return frozen_screen_elements(desktop, output, renderer, frozen_image)
+            .map_err(DamageError::Rendering);
     }
     let cursor_elements = cursor_elements(desktop, output, renderer);
     let foreground = foreground_program(desktop, renderer);

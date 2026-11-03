@@ -15,7 +15,7 @@ use crate::{
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
     panel::refresh_panel_styles,
     workspace_protocol::sync_workspace_protocol,
-    screenshot::save_pending_screenshot,
+    screenshot::{freeze_screen_if_requested, save_pending_screenshot},
     state::{AfterDispatch, Desktop},
 };
 
@@ -71,6 +71,7 @@ pub fn start(
                     winit_backend.renderer(),
                     ScreencopyMoment::DisplayShowedNewFrame,
                 );
+                freeze_screen_if_requested(desktop, winit_backend.renderer());
                 save_pending_screenshot(desktop, winit_backend.renderer());
                 refresh_panel_styles(desktop, winit_backend.renderer());
                 sync_workspace_protocol(desktop);

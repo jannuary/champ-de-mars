@@ -6,10 +6,12 @@ use std::{
 
 use smithay::{
     backend::{
+        allocator::Fourcc,
         input::ButtonState,
         renderer::{
             element::{
                 Kind,
+                memory::MemoryRenderBuffer,
                 solid::{SolidColorBuffer, SolidColorRenderElement},
             },
             gles::GlesRenderer,
@@ -17,11 +19,13 @@ use smithay::{
     },
     input::pointer::CursorIcon,
     output::Output,
-    utils::{Logical, Physical, Point, Rectangle, Scale},
+    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 
 use crate::{
-    input::EVDEV_LEFT_BUTTON, render::OUTPUT_SCALE, screencopy::render_output_region,
+    input::EVDEV_LEFT_BUTTON,
+    render::OUTPUT_SCALE,
+    screencopy::{crop_rgba, render_output_rgba},
     state::Desktop,
 };
 
@@ -32,14 +36,22 @@ const SHELL_PROGRAM: &str = "sh";
 const SHELL_COMMAND_FLAG: &str = "-c";
 // Premultiplied, because the renderer blends solid colours with ONE, ONE_MINUS_SRC_ALPHA.
 const SELECTION_COLOR: [f32; 4] = [0.05, 0.1375, 0.25, 0.25];
+const DIMMING_OPACITY: f32 = 0.5;
+pub const DIMMING_COLOR: [f32; 4] = [0.0, 0.0, 0.0, DIMMING_OPACITY];
 const FULLY_OPAQUE: f32 = 1.0;
-const BYTES_PER_PIXEL: usize = 4;
-const OPAQUE_ALPHA: u8 = 255;
+const FROZEN_IMAGE_SCALE: i32 = 1;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum RegionSelection {
     Choosing,
     Dragging { anchor: Point<f64, Logical> },
+}
+
+pub struct FrozenOutput {
+    pub output: Output,
+    pub output_size: Size<i32, Physical>,
+    pub rgba_pixels: Vec<u8>,
+    pub image: MemoryRenderBuffer,
 }
 
 fn rectangle_between(
@@ -58,17 +70,108 @@ fn screenshot_directory() -> Result<PathBuf, Box<dyn Error>> {
     Ok(PathBuf::from(home).join(SCREENSHOT_DIRECTORY_FROM_HOME))
 }
 
+fn freeze_output(
+    desktop: &mut Desktop,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+) -> Result<FrozenOutput, Box<dyn Error>> {
+    let output_size = desktop
+        .output_size(output)
+        .ok_or("the output to freeze is gone")?;
+    let rgba_pixels = render_output_rgba(desktop, renderer, output, false, true)?;
+    let image = MemoryRenderBuffer::from_slice(
+        &rgba_pixels,
+        Fourcc::Abgr8888,
+        (output_size.w, output_size.h),
+        FROZEN_IMAGE_SCALE,
+        Transform::Normal,
+        None,
+    );
+    Ok(FrozenOutput {
+        output: output.clone(),
+        output_size,
+        rgba_pixels,
+        image,
+    })
+}
+
+pub fn freeze_screen_if_requested(desktop: &mut Desktop, renderer: &mut GlesRenderer) {
+    if !desktop.region_freeze_requested {
+        return;
+    }
+    desktop.region_freeze_requested = false;
+    desktop.frozen_outputs.clear();
+
+    let outputs: Vec<Output> = desktop
+        .monitors
+        .iter()
+        .map(|monitor| monitor.output.clone())
+        .collect();
+    let frozen_outputs: Result<Vec<FrozenOutput>, Box<dyn Error>> = outputs
+        .iter()
+        .map(|output| freeze_output(desktop, renderer, output))
+        .collect();
+    match frozen_outputs {
+        Ok(frozen_outputs) => desktop.frozen_outputs = frozen_outputs,
+        Err(freeze_error) => tracing::warn!("failed to freeze the screen: {freeze_error}"),
+    }
+}
+
+pub fn frozen_image_for(desktop: &Desktop, output: &Output) -> Option<MemoryRenderBuffer> {
+    desktop
+        .frozen_outputs
+        .iter()
+        .find(|frozen| frozen.output == *output)
+        .map(|frozen| frozen.image.clone())
+}
+
+pub fn dimming_rectangles(
+    output_size: Size<i32, Logical>,
+    selection: Option<Rectangle<i32, Logical>>,
+) -> Vec<Rectangle<i32, Logical>> {
+    let Some(selection) = selection else {
+        return vec![Rectangle::from_size(output_size)];
+    };
+    let selection_right = selection.loc.x + selection.size.w;
+    let selection_bottom = selection.loc.y + selection.size.h;
+    let rectangles = [
+        Rectangle::new((0, 0).into(), (output_size.w, selection.loc.y).into()),
+        Rectangle::new(
+            (0, selection_bottom).into(),
+            (output_size.w, output_size.h - selection_bottom).into(),
+        ),
+        Rectangle::new(
+            (0, selection.loc.y).into(),
+            (selection.loc.x, selection.size.h).into(),
+        ),
+        Rectangle::new(
+            (selection_right, selection.loc.y).into(),
+            (output_size.w - selection_right, selection.size.h).into(),
+        ),
+    ];
+    rectangles
+        .into_iter()
+        .filter(|rectangle| rectangle.size.w > 0 && rectangle.size.h > 0)
+        .collect()
+}
+
 fn capture_region_to_png(
     desktop: &mut Desktop,
     renderer: &mut GlesRenderer,
     output: &Output,
     region: Rectangle<i32, Physical>,
+    frozen_outputs: &[FrozenOutput],
 ) -> Result<PathBuf, Box<dyn Error>> {
-    let bgra_pixels = render_output_region(desktop, renderer, output, region, false, true)?;
-    let rgba_pixels: Vec<u8> = bgra_pixels
-        .chunks_exact(BYTES_PER_PIXEL)
-        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], OPAQUE_ALPHA])
-        .collect();
+    let rgba_pixels = match frozen_outputs.iter().find(|frozen| frozen.output == *output) {
+        Some(frozen) => crop_rgba(&frozen.rgba_pixels, frozen.output_size, region),
+        None => {
+            let output_size = desktop
+                .output_size(output)
+                .ok_or("the captured output is gone")?;
+            let whole_output = render_output_rgba(desktop, renderer, output, false, true)?;
+            crop_rgba(&whole_output, output_size, region)
+        }
+    };
     let image = image::RgbaImage::from_raw(region.size.w as u32, region.size.h as u32, rgba_pixels)
         .ok_or("the captured pixels don't fit the region")?;
 
@@ -85,14 +188,21 @@ impl Desktop {
         self.region_selection.is_some()
     }
 
+    pub fn region_is_frozen(&self) -> bool {
+        !self.frozen_outputs.is_empty()
+    }
+
     pub fn start_region_screenshot(&mut self) {
         self.region_selection = Some(RegionSelection::Choosing);
+        self.region_freeze_requested = true;
         self.grab_cursor_icon = Some(CursorIcon::Crosshair);
         self.redraw_requested = true;
     }
 
     pub fn cancel_region_screenshot(&mut self) {
         self.region_selection = None;
+        self.region_freeze_requested = false;
+        self.frozen_outputs.clear();
         self.grab_cursor_icon = None;
         self.redraw_requested = true;
     }
@@ -112,6 +222,9 @@ impl Desktop {
                 self.region_selection = None;
                 self.grab_cursor_icon = None;
                 self.pending_screenshot = self.selected_region(anchor, pointer_location);
+                if self.pending_screenshot.is_none() {
+                    self.frozen_outputs.clear();
+                }
             }
             _ => {}
         }
@@ -131,7 +244,10 @@ impl Desktop {
     }
 }
 
-pub fn selection_element(desktop: &Desktop, output: &Output) -> Option<SolidColorRenderElement> {
+pub fn region_being_selected_on(
+    desktop: &Desktop,
+    output: &Output,
+) -> Option<Rectangle<i32, Logical>> {
     let Some(RegionSelection::Dragging { anchor }) = desktop.region_selection else {
         return None;
     };
@@ -140,7 +256,12 @@ pub fn selection_element(desktop: &Desktop, output: &Output) -> Option<SolidColo
     }
     let output_geometry = desktop.space.output_geometry(output)?;
     let pointer_location = desktop.seat.get_pointer()?.current_location();
-    let region = rectangle_between(anchor, pointer_location).intersection(output_geometry)?;
+    rectangle_between(anchor, pointer_location).intersection(output_geometry)
+}
+
+pub fn selection_element(desktop: &Desktop, output: &Output) -> Option<SolidColorRenderElement> {
+    let output_geometry = desktop.space.output_geometry(output)?;
+    let region = region_being_selected_on(desktop, output)?;
     let location = region.loc - output_geometry.loc;
     let buffer = SolidColorBuffer::new((region.size.w, region.size.h), SELECTION_COLOR);
     Some(SolidColorRenderElement::from_buffer(
@@ -168,6 +289,7 @@ pub fn save_pending_screenshot(desktop: &mut Desktop, renderer: &mut GlesRendere
     let Some(region) = desktop.pending_screenshot.take() else {
         return;
     };
+    let frozen_outputs = std::mem::take(&mut desktop.frozen_outputs);
     let Some(output) = desktop
         .space
         .output_under(region.loc.to_f64())
@@ -184,7 +306,7 @@ pub fn save_pending_screenshot(desktop: &mut Desktop, renderer: &mut GlesRendere
         (location_on_output.x, location_on_output.y).into(),
         (region.size.w, region.size.h).into(),
     );
-    match capture_region_to_png(desktop, renderer, &output, region_on_output) {
+    match capture_region_to_png(desktop, renderer, &output, region_on_output, &frozen_outputs) {
         Ok(path) => {
             tracing::info!("saved screenshot to {}", path.display());
             copy_png_to_clipboard(desktop, &path);

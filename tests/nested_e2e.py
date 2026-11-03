@@ -87,6 +87,9 @@ DRAGGED_WINDOW_MARGIN = 30
 JUST_OUTSIDE_WINDOW_EDGE = 3
 EDITOR_MINIMUM_WIDTH_PIXELS = 360
 RUBBER_BAND_DRAG_WIDTH_PIXELS = 100
+RUBBER_BAND_RESISTANCE = 0.55
+FILLED_CONTENT_MINIMUM_CHANNEL = 200
+FILLED_CONTENT_SAMPLE_INSET_PIXELS = 20
 EDGE_FOLLOW_TOLERANCE_PIXELS = JUST_OUTSIDE_WINDOW_EDGE + CLIENT_RESIZE_DRAWING_OFFSET_PIXELS
 WALLPAPER_SPOT_ON_LEFT_MONITOR = (60, 60)
 GRIM_REGION_IN_RIGHT_MONITOR = (1250, 120, 1550, 620)
@@ -617,10 +620,17 @@ def check_drag_past_minimum_springs_back(scenario: Scenario) -> None:
     move_pointer(grab_point)
     send_pointer_button("PRESSED")
     move_pointer_in_steps(grab_point, (target_x - JUST_OUTSIDE_WINDOW_EDGE, center_y))
-    stretched = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
-    if stretched is None or not nearly_equal(size_of(stretched)[0], RUBBER_BAND_DRAG_WIDTH_PIXELS):
-        raise RuntimeError(f"dragging past the minimum should show the window at {RUBBER_BAND_DRAG_WIDTH_PIXELS} wide, not {stretched}")
-    print("ok: dragging past the minimum width shows the window narrower than it can be", flush=True)
+    stretched_screen = capture_screen(scenario.work_directory)
+    stretched = window_bounds(stretched_screen, RIGHT_MONITOR)
+    distance_past_minimum = EDITOR_MINIMUM_WIDTH_PIXELS - RUBBER_BAND_DRAG_WIDTH_PIXELS
+    expected_width = round(EDITOR_MINIMUM_WIDTH_PIXELS / (1 + distance_past_minimum * RUBBER_BAND_RESISTANCE / EDITOR_MINIMUM_WIDTH_PIXELS))
+    if stretched is None or not nearly_equal(size_of(stretched)[0], expected_width):
+        raise RuntimeError(f"dragging {distance_past_minimum}px past the minimum should show the window {expected_width} wide, not {stretched}")
+    print(f"ok: dragging past the minimum width resists, showing the window {expected_width} wide", flush=True)
+    filled_sample = (center_of(stretched)[0], stretched[3] - FILLED_CONTENT_SAMPLE_INSET_PIXELS)
+    if min(stretched_screen.getpixel(filled_sample)) < FILLED_CONTENT_MINIMUM_CHANNEL:
+        raise RuntimeError(f"the stretched window should fill its frame, but {filled_sample} is dark")
+    print("ok: the contents stretch to fill the window instead of leaving black bars", flush=True)
     send_pointer_button("RELEASED")
     move_pointer(LEFT_MONITOR_CENTER)
     scenario.wait_for_settled(

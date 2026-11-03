@@ -1,0 +1,12 @@
+[Unit]
+Description=Champ de Mars top panel
+PartOf=champ-de-mars-session.target
+After=champ-de-mars-session.target
+
+[Service]
+ExecStart=%h/Documents/champ-de-mars/panel/run.sh
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=champ-de-mars-session.target

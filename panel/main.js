@@ -9,7 +9,7 @@ import Gtk from 'gi://Gtk?version=4.0';
 
 const APPLICATION_ID = 'app.champdemars.panel';
 const PIECE_NAMESPACE_PREFIX = 'champ-de-mars-panel';
-const PIECE_TOP_MARGIN_PIXELS = 3;
+const PIECE_TOP_MARGIN_PIXELS = 0;
 const PIECE_SIDE_MARGIN_PIXELS = 6;
 const CLOCK_FORMAT = '%a %b %d %H:%M';
 const CLOCK_REFRESH_SECONDS = 1;
@@ -17,8 +17,12 @@ const VOLUME_REFRESH_SECONDS = 1;
 const SINK = '@DEFAULT_AUDIO_SINK@';
 const KEYBOARD_CONFIGURATION_PATH = '/etc/X11/xorg.conf.d/00-keyboard.conf';
 const ENGLISH_LAYOUT = 'us';
-const ACTIVE_WORKSPACE_MARK = '●';
-const INACTIVE_WORKSPACE_MARK = '○';
+const WORKSPACE_DOT_CLASS = 'workspace-dot';
+const WORKSPACE_DOT_DIAMETER_PIXELS = 6;
+const ACTIVE_WORKSPACE_WIDTH_PIXELS = 26;
+const WORKSPACE_INDICATOR_HEIGHT_PIXELS = 8;
+const WORKSPACE_INDICATOR_GAP_PIXELS = 6;
+const ACTIVE_WORKSPACE_DOT_CLASS = 'workspace-dot-active';
 const VOLUME_LOW_LEVEL = 0.33;
 const VOLUME_HIGH_LEVEL = 0.66;
 const WORKSPACE_HELPER = GLib.getenv('CHAMP_DE_MARS_WORKSPACES') ?? 'champ-de-mars-workspaces';
@@ -113,7 +117,7 @@ function bluetoothIcon() {
 }
 
 function workspaceBox(connector) {
-    const box = new Gtk.Box({ spacing: 4, css_classes: ['panel-workspaces'] });
+    const box = new Gtk.Box({ spacing: WORKSPACE_INDICATOR_GAP_PIXELS, valign: Gtk.Align.CENTER, css_classes: ['panel-workspaces'] });
     workspaceBoxesByConnector.set(connector, box);
     return box;
 }
@@ -124,14 +128,20 @@ function updateWorkspaces(connector, count, activeIndex) {
     for (let child = box.get_first_child(); child; child = box.get_first_child()) box.remove(child);
     for (let index = 0; index < count; index++) {
         const isActive = index === activeIndex;
-        const button = new Gtk.Button({
-            label: isActive ? ACTIVE_WORKSPACE_MARK : INACTIVE_WORKSPACE_MARK,
-            css_classes: ['panel-workspace', ...(isActive ? ['panel-workspace-active'] : [])],
+        const cell = new Gtk.Box({
+            css_classes: [WORKSPACE_DOT_CLASS, ...(isActive ? [ACTIVE_WORKSPACE_DOT_CLASS] : [])],
+            valign: Gtk.Align.CENTER,
         });
-        button.connect('clicked', () => {
+        cell.set_size_request(
+            isActive ? ACTIVE_WORKSPACE_WIDTH_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
+            isActive ? WORKSPACE_INDICATOR_HEIGHT_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
+        );
+        const click = new Gtk.GestureClick();
+        click.connect('pressed', () => {
             GLib.spawn_async(null, [WORKSPACE_HELPER, 'activate', connector, String(index)], null, GLib.SpawnFlags.SEARCH_PATH, null);
         });
-        box.append(button);
+        cell.add_controller(click);
+        box.append(cell);
     }
 }
 

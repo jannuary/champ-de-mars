@@ -4,12 +4,16 @@ import AstalNetwork from 'gi://AstalNetwork?version=0.1';
 import Gio from 'gi://Gio?version=2.0';
 import Gdk from 'gi://Gdk?version=4.0';
 import GdkPixbuf from 'gi://GdkPixbuf?version=2.0';
+import Graphene from 'gi://Graphene?version=1.0';
+import Gsk from 'gi://Gsk?version=4.0';
 import Soup from 'gi://Soup?version=3.0';
 import GLib from 'gi://GLib?version=2.0';
 import Gtk from 'gi://Gtk?version=4.0';
 
 const MENU_WIDTH_PIXELS = 390;
 const MENU_CLOSE_DELAY_MILLISECONDS = 350;
+const MENU_TRANSITION_MICROSECONDS = 180_000;
+const MENU_INITIAL_SCALE = 0.92;
 const MENU_TOP_MARGIN_PIXELS = 40;
 const MENU_SIDE_MARGIN_PIXELS = 6;
 const STATUS_HOVER_PADDING_PIXELS = 8;
@@ -108,11 +112,11 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     root.set_size_request(MENU_WIDTH_PIXELS, -1);
     const background = new Gtk.Box({ hexpand: true, vexpand: true });
     const overlay = new Gtk.Overlay({ child: background });
-    root.set_halign(Gtk.Align.END);
-    root.set_valign(Gtk.Align.START);
-    root.set_margin_top(MENU_TOP_MARGIN_PIXELS);
-    root.set_margin_end(MENU_SIDE_MARGIN_PIXELS);
-    overlay.add_overlay(root);
+    const animationContainer = new Gtk.Fixed({ halign: Gtk.Align.FILL, valign: Gtk.Align.START, hexpand: true });
+    animationContainer.set_margin_top(MENU_TOP_MARGIN_PIXELS);
+    animationContainer.set_overflow(Gtk.Overflow.VISIBLE);
+    animationContainer.put(root, 0, 0);
+    overlay.add_overlay(animationContainer);
     const menu = new Astal.Window({
         application,
         namespace: `champ-de-mars-quick-settings-${index}`,
@@ -123,14 +127,61 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         child: overlay,
     });
     let closeTimer = null;
+    let animationTick = null;
+    let animationProgress = 0;
+    let menuIsOpening = false;
     function cancelClose() {
         if (closeTimer === null) return;
         GLib.source_remove(closeTimer);
         closeTimer = null;
     }
+    function updateAnimation(progress) {
+        const scale = MENU_INITIAL_SCALE + (1 - MENU_INITIAL_SCALE) * progress;
+        const width = overlay.get_allocated_width() || monitor.get_geometry().width;
+        const menuWidth = root.get_allocated_width() || MENU_WIDTH_PIXELS;
+        const offset = new Graphene.Point({ x: width - MENU_SIDE_MARGIN_PIXELS - menuWidth * scale, y: 0 });
+        const transform = Gsk.Transform.new().translate(offset).scale(scale, scale);
+        animationContainer.set_child_transform(root, transform);
+        root.set_opacity(progress);
+    }
+    function animateMenu(opening) {
+        menuIsOpening = opening;
+        if (animationTick !== null) {
+            animationContainer.remove_tick_callback(animationTick);
+            animationTick = null;
+        }
+        if (opening && !menu.get_visible()) {
+            animationProgress = 0;
+            updateAnimation(animationProgress);
+            menu.present();
+        }
+        if (!menu.get_visible()) return;
+        const startProgress = animationProgress;
+        const targetProgress = opening ? 1 : 0;
+        const duration = MENU_TRANSITION_MICROSECONDS * Math.abs(targetProgress - startProgress);
+        if (duration === 0) {
+            if (!opening) menu.set_visible(false);
+            return;
+        }
+        const startedAt = GLib.get_monotonic_time();
+        animationTick = animationContainer.add_tick_callback(() => {
+            const elapsed = Math.min(1, (GLib.get_monotonic_time() - startedAt) / duration);
+            const eased = 1 - Math.pow(1 - elapsed, 3);
+            animationProgress = startProgress + (targetProgress - startProgress) * eased;
+            updateAnimation(animationProgress);
+            if (elapsed < 1) return GLib.SOURCE_CONTINUE;
+            animationTick = null;
+            if (!opening) menu.set_visible(false);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+    function openMenu() {
+        cancelClose();
+        if (!menuIsOpening || !menu.get_visible()) animateMenu(true);
+    }
     function closeMenu() {
         cancelClose();
-        menu.set_visible(false);
+        if (menuIsOpening) animateMenu(false);
     }
     function scheduleClose() {
         if (closeTimer !== null) return;
@@ -141,7 +192,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         });
     }
     const anchorMotion = new Gtk.EventControllerMotion();
-    anchorMotion.connect('enter', () => { cancelClose(); menu.present(); });
+    anchorMotion.connect('enter', openMenu);
     anchorMotion.connect('leave', scheduleClose);
     anchor.add_controller(anchorMotion);
     const overlayMotion = new Gtk.EventControllerMotion();
@@ -161,6 +212,12 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     const backgroundClick = new Gtk.GestureClick();
     backgroundClick.connect('pressed', closeMenu);
     background.add_controller(backgroundClick);
+    const outsideMenuClick = new Gtk.GestureClick();
+    outsideMenuClick.connect('pressed', (_gesture, _pressCount, x, y) => {
+        const menuLeft = overlay.get_allocated_width() - MENU_SIDE_MARGIN_PIXELS - root.get_allocated_width();
+        if (x < menuLeft || y >= root.get_allocated_height()) closeMenu();
+    });
+    animationContainer.add_controller(outsideMenuClick);
 
     const header = new Gtk.Box({ spacing: 8, css_classes: ['quick-header'] });
     const batteryLabel = new Gtk.Label({ label: '', css_classes: ['battery-label'], xalign: 0 });
@@ -527,5 +584,10 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     menu.connect('notify::visible', refresh);
     refresh();
     GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_SECONDS, refresh);
-    return menu;
+    return {
+        toggle() {
+            if (menuIsOpening) closeMenu();
+            else openMenu();
+        },
+    };
 }

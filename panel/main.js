@@ -281,10 +281,7 @@ application.connect('activate', () => {
         status.append(clockLabel());
         const statusButton = new Gtk.Button({ child: status, css_classes: ['panel-status-button'] });
         const menu = createQuickSettings(application, gdkMonitor, index, statusButton, notifications, network, bluetooth, battery);
-        statusButton.connect('clicked', () => {
-            if (menu.get_visible()) menu.set_visible(false);
-            else menu.present();
-        });
+        statusButton.connect('clicked', () => menu.toggle());
         pieceWindow(gdkMonitor, `right-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT, [statusButton]);
     });
     watchWorkspaces();

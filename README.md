@@ -52,7 +52,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+Shift+S | Freeze and dim the screen, then select a region with the left mouse button. The region is saved to `~/Pictures/Screenshots` and copied to the clipboard; Escape cancels |
 | Mod+Shift+Space | Switch to the next keyboard layout |
 | Mod+L | Lock the screen (see below) |
-| Mod+O, or Super on its own | Open or close the overview, where every workspace shows as a scaled copy of its layout |
+| Mod+O, or Super on its own | Open or close the overview, where every workspace shows as a scaled copy of its layout. Pushing the pointer into a monitor's top-left corner or against its bottom edge does the same |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 

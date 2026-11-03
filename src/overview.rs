@@ -32,7 +32,70 @@ impl OverviewTransition {
     }
 }
 
+const HOT_SPOT_DEPTH: f64 = 1.0;
+const HOT_SPOT_REARM_DISTANCE: f64 = 50.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum HotSpotNearness {
+    Inside,
+    Near,
+    Away,
+}
+
+/// How close a point is to the monitor's top-left corner or its bottom edge,
+/// the places that open and close the overview.
+fn hot_spot_nearness(
+    location: Point<f64, Logical>,
+    monitor: Rectangle<i32, Logical>,
+) -> HotSpotNearness {
+    let monitor = monitor.to_f64();
+    let from_left = location.x - monitor.loc.x;
+    let from_top = location.y - monitor.loc.y;
+    let from_bottom = monitor.loc.y + monitor.size.h - 1.0 - location.y;
+    let in_corner = from_left < HOT_SPOT_DEPTH && from_top < HOT_SPOT_DEPTH;
+    let on_bottom_edge = from_bottom < HOT_SPOT_DEPTH;
+    if in_corner || on_bottom_edge {
+        return HotSpotNearness::Inside;
+    }
+    let near_corner = from_left < HOT_SPOT_REARM_DISTANCE && from_top < HOT_SPOT_REARM_DISTANCE;
+    let near_bottom_edge = from_bottom < HOT_SPOT_REARM_DISTANCE;
+    match near_corner || near_bottom_edge {
+        true => HotSpotNearness::Near,
+        false => HotSpotNearness::Away,
+    }
+}
+
 impl Desktop {
+    /// Toggles the overview when the pointer pushes into a hot spot. It fires
+    /// once, and again only after the pointer has moved well away.
+    pub fn check_hot_spots(&mut self, location: Point<f64, Logical>) {
+        let Some(monitor_index) = self.monitor_index_at(location) else {
+            return;
+        };
+        let Some(monitor) = self
+            .space
+            .output_geometry(&self.monitors[monitor_index].output)
+        else {
+            return;
+        };
+        match hot_spot_nearness(location, monitor) {
+            HotSpotNearness::Away => self.hot_spots_are_armed = true,
+            HotSpotNearness::Near => {}
+            HotSpotNearness::Inside => {
+                let is_busy = self.seat.get_pointer().unwrap().is_grabbed()
+                    || self.session_is_locked()
+                    || self.is_selecting_region()
+                    || self.monitors[monitor_index]
+                        .active_workspace()
+                        .is_fullscreen();
+                if self.hot_spots_are_armed && !is_busy {
+                    self.hot_spots_are_armed = false;
+                    self.set_overview_open(!self.overview_is_open);
+                }
+            }
+        }
+    }
+
     pub fn overview_progress(&self) -> f64 {
         self.overview_transition.as_ref().map_or(
             if self.overview_is_open { 1.0 } else { 0.0 },
@@ -331,4 +394,38 @@ pub fn icon_location(
         (region.loc.y - output_location.y + (region.size.h - ICON_SIZE) / 2) as f64,
     )
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor() -> Rectangle<i32, Logical> {
+        Rectangle::new((1600, 0).into(), (1600, 900).into())
+    }
+
+    fn nearness(x: f64, y: f64) -> HotSpotNearness {
+        hot_spot_nearness(Point::from((x, y)), monitor())
+    }
+
+    #[test]
+    fn the_top_left_corner_and_the_bottom_edge_are_hot() {
+        assert!(nearness(1600.0, 0.0) == HotSpotNearness::Inside);
+        assert!(nearness(2400.0, 899.0) == HotSpotNearness::Inside);
+        assert!(nearness(3199.0, 899.0) == HotSpotNearness::Inside);
+    }
+
+    #[test]
+    fn other_edges_are_not_hot() {
+        assert!(nearness(1600.0, 450.0) == HotSpotNearness::Away);
+        assert!(nearness(2400.0, 0.0) == HotSpotNearness::Away);
+        assert!(nearness(3199.0, 0.0) == HotSpotNearness::Away);
+    }
+
+    #[test]
+    fn leaving_a_hot_spot_takes_some_distance() {
+        assert!(nearness(1620.0, 20.0) == HotSpotNearness::Near);
+        assert!(nearness(2400.0, 870.0) == HotSpotNearness::Near);
+        assert!(nearness(2400.0, 800.0) == HotSpotNearness::Away);
+    }
 }

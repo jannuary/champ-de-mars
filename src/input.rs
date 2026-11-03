@@ -316,6 +316,7 @@ impl Desktop {
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
         self.apply_window_resize();
+        self.check_hot_spots(location);
         if self.is_selecting_region() {
             self.redraw_requested = true;
         }
@@ -344,6 +345,7 @@ impl Desktop {
         pointer.motion(self, under, &motion_event);
         pointer.frame(self);
         self.apply_window_resize();
+        self.check_hot_spots(location);
         if self.is_selecting_region() {
             self.redraw_requested = true;
         }

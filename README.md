@@ -51,6 +51,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Super+Alt+arrows | Swap the focused window with its neighbour (Ctrl+Alt+arrows in a window) |
 | Mod+Shift+S | Select a region with the left mouse button, save it to `~/Pictures/Screenshots` and copy it to the clipboard; Escape cancels |
 | Mod+Shift+Space | Switch to the next keyboard layout |
+| Mod+L | Lock the screen (see below) |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 
@@ -97,7 +98,33 @@ Workspaces are published with the `ext-workspace` protocol. `champ-de-mars-works
 
 The Astal libraries need to be built into `~/.local` (or set `ASTAL_PREFIX`). The menu uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl` for its controls. Album artwork comes from the media player, or from local audio files when `ffmpeg` is available. The panel provides the desktop notification service when no other notification daemon owns it; notifications are kept until dismissed or the panel exits. Start the panel with `panel/run.sh`.
 
-Panels, docks, wallpaper tools, launchers and notification popups that use the wlr layer-shell protocol work, such as Waybar, swaybg, fuzzel and mako. A panel's reserved space is taken off the monitor, so the mosaic, halves, quarters and maximized windows stay clear of it, while fullscreen windows still cover the whole monitor and hide the panels on the top layer. A launcher or lock screen that asks for the keyboard gets it while it's open, and focus goes back to the window when it closes. Nothing starts them for you yet; start them from a terminal, or have systemd start them with `graphical-session.target`.
+Panels, docks, wallpaper tools, launchers and notification popups that use the wlr layer-shell protocol work, such as Waybar, swaybg, fuzzel and mako. A panel's reserved space is taken off the monitor, so the mosaic, halves, quarters and maximized windows stay clear of it, while fullscreen windows still cover the whole monitor and hide the panels on the top layer. A launcher that asks for the keyboard gets it while it's open, and focus goes back to the window when it closes. Nothing starts them for you yet; start them from a terminal, or have systemd start them with `graphical-session.target`.
+
+## Lock screen
+
+Mod+L, `loginctl lock-session`, going idle and suspending all lock the session with `swaylock`, which needs to be installed. It asks for your login password and reads `~/.config/swaylock/config`. Any other locker using the `ext-session-lock` protocol works if you start it yourself. If `swaylock` can't be started, the session doesn't lock and the log says so, because nothing could unlock it.
+
+While locked:
+
+- Every monitor shows only the locker, on black. Windows, panels and notifications aren't drawn, and clients aren't told they're locked until a blank frame is on every display.
+- Only the locker gets input. Shortcuts do nothing except Mod+Shift+Space, so you can switch to the layout your password is in, and Ctrl+Alt+F1 to F12.
+- `grim` and other screen capture clients get a failure.
+- If the locker crashes, the session stays locked and a new locker starts within a couple of seconds. Only the client holding the lock can unlock. If no locker can run at all, switch to a text console and log in there to end the session.
+
+Idle follows GNOME's settings and picks up changes straight away:
+
+| Setting | Effect |
+| --- | --- |
+| `org.gnome.desktop.session idle-delay` | Seconds without input before the screen goes black. 0 means never. |
+| `org.gnome.desktop.screensaver lock-enabled` | Whether going idle or suspending locks. |
+| `org.gnome.desktop.screensaver lock-delay` | Seconds between the screen going black and locking. Input in between cancels the lock. |
+| `org.gnome.desktop.lockdown disable-lock-screen` | Stops all locking. |
+
+An app that uses the Wayland `idle-inhibit` protocol, such as a video player, keeps the session awake while its window is on a shown workspace. Suspending waits for the screen to go black, using a logind delay inhibitor.
+
+## Sandboxed apps
+
+Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces or `security-context` itself, so a sandboxed app can't read the screen, draw over everything or take the lock.
 
 ## X11 apps
 
@@ -116,19 +143,20 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
 - Screenshots work through wlr-screencopy, so `grim` does, but only into shared memory. GNOME's screenshot and screencast portals need Mutter's private interfaces, which aren't here.
 - Output scale is always 1.
+- Going idle only draws black: the monitors stay powered on. GNOME's automatic suspend settings aren't followed, and apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.
 
 ## Test
 
-`tests/nested_e2e.py` is the quick one. It runs `--window --monitors 2` inside a private headless GNOME Shell, with its own D-Bus, home and runtime directory so it leaves your desktop alone, and uses real apps to go through workspaces, dragging, resizing and screenshots on both monitors. It needs Pillow, `grim`, `gnome-calculator` and `gnome-text-editor`.
+`tests/nested_e2e.py` is the quick one. It runs `--window --monitors 2` inside a private headless GNOME Shell, with its own D-Bus, home and runtime directory so it leaves your desktop alone, and uses real apps to go through workspaces, dragging, resizing, screenshots and locking on both monitors. It needs Pillow, `grim`, `swaylock`, `gnome-calculator` and `gnome-text-editor`.
 
 ```sh
 cargo build --release
 python3 tests/nested_e2e.py
 ```
 
-Screenshots and logs end up in `target/nested-e2e`.
+Screenshots and logs end up in `target/nested-e2e`. It unlocks by sending `swaylock` the signal it has for that. To go through your real password too, including one failed attempt, set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file holding it.
 
 `tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
 

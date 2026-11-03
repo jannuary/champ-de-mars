@@ -2,6 +2,7 @@
 import os
 import re
 import shutil
+import signal
 import site
 import subprocess
 import sys
@@ -14,6 +15,7 @@ sys.dont_write_bytecode = True
 from PIL import Image, ImageChops
 
 from session_e2e import BACKGROUND_PIXEL, write_wallpaper_wider_than_display
+from wayland_wire import PRIVILEGED_INTERFACES, WaylandConnection, globals_of_a_sandboxed_client, try_to_unlock_with_a_refused_lock
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 COMPOSITOR_BINARY = REPOSITORY_ROOT / "target" / "release" / "champ-de-mars"
@@ -116,6 +118,28 @@ KEY_E = 18
 KEY_PAGE_UP = 104
 KEY_RIGHT = 106
 KEY_PAGE_DOWN = 109
+KEY_L = 38
+KEY_X = 45
+KEY_1 = 2
+PASSWORD_FILE_VARIABLE = "CHAMP_DE_MARS_E2E_PASSWORD_FILE"
+LOCKER_PROGRAM = "swaylock"
+HIDDEN_DESKTOP_MAXIMUM_CHANNEL = 8
+HIDDEN_DESKTOP_MINIMUM_RATIO = 0.98
+LOCK_HOLD_CHECK_SECONDS = 1.5
+FAILED_PASSWORD_SETTLE_SECONDS = 5.0
+IDLE_DELAY_FOR_TEST_SECONDS = 2
+NEVER_IDLE_SECONDS = 0
+LOCK_DELAY_FOR_TEST_SECONDS = 2
+WRONG_PASSWORD = "definitely-not-the-password"
+US_UNSHIFTED_KEYS = {
+    **{character: 2 + offset for offset, character in enumerate("1234567890-=")},
+    **{character: 16 + offset for offset, character in enumerate("qwertyuiop[]")},
+    **{character: 30 + offset for offset, character in enumerate("asdfghjkl;'`")},
+    "\\": 43,
+    **{character: 44 + offset for offset, character in enumerate("zxcvbnm,./")},
+    " ": 57,
+}
+US_SHIFTED_CHARACTERS = dict(zip('!@#$%^&*()_+{}:"~|<>?', "1234567890-=[];'`\\,./"))
 
 
 def call_shell(object_path: str, method: str, *arguments: str) -> str:
@@ -169,6 +193,14 @@ def press_keys(*key_codes: int) -> None:
         send_key(key_code, "PRESSED")
     for key_code in reversed(key_codes):
         send_key(key_code, "RELEASED")
+
+
+def type_text(text: str) -> None:
+    for character in text:
+        unshifted = US_SHIFTED_CHARACTERS.get(character, character.lower())
+        needs_shift = character in US_SHIFTED_CHARACTERS or character.isupper()
+        keys = [KEY_LEFT_SHIFT, US_UNSHIFTED_KEYS[unshifted]] if needs_shift else [US_UNSHIFTED_KEYS[unshifted]]
+        press_keys(*keys)
 
 
 def scroll_with_alt_held(direction: str) -> None:
@@ -838,6 +870,190 @@ def check_resize_from_the_window_edge(scenario: Scenario) -> None:
     )
 
 
+def desktop_is_hidden(screen: Image.Image) -> bool:
+    darkest_channels = screen.convert("L").histogram()[: HIDDEN_DESKTOP_MAXIMUM_CHANNEL + 1]
+    return sum(darkest_channels) / (screen.width * screen.height) >= HIDDEN_DESKTOP_MINIMUM_RATIO
+
+
+def compositor_environment() -> dict[str, str]:
+    return os.environ | {"WAYLAND_DISPLAY": compositor_socket_name()}
+
+
+def compositor_socket_path() -> Path:
+    return Path(os.environ["XDG_RUNTIME_DIR"]) / compositor_socket_name()
+
+
+def screen_capture_succeeds() -> bool:
+    return subprocess.run(["grim", "-"], env=compositor_environment(), capture_output=True, timeout=STEP_TIMEOUT_SECONDS).returncode == 0
+
+
+def running_lockers(compositor: subprocess.Popen) -> list[int]:
+    found = subprocess.run(["pgrep", "-x", "-P", str(compositor.pid), LOCKER_PROGRAM], capture_output=True, text=True)
+    return [int(process_id) for process_id in found.stdout.split()]
+
+
+def wait_for_locker(compositor: subprocess.Popen, description: str, excluding: int | None = None) -> int:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        lockers = [locker for locker in running_lockers(compositor) if locker != excluding]
+        if lockers:
+            print(f"ok: {description}", flush=True)
+            return lockers[0]
+        time.sleep(POLL_INTERVAL_SECONDS)
+    raise TimeoutError(f"no locker: {description}")
+
+
+def expect_lock_holds(scenario: Scenario, compositor: subprocess.Popen, description: str) -> None:
+    time.sleep(LOCK_HOLD_CHECK_SECONDS)
+    if not desktop_is_hidden(capture_screen(scenario.work_directory)):
+        raise RuntimeError(f"the desktop is showing: {description}")
+    if screen_capture_succeeds():
+        raise RuntimeError(f"a client captured the screen: {description}")
+    if compositor.poll() is not None:
+        raise RuntimeError(f"the compositor exited: {description}")
+    print(f"ok: {description}", flush=True)
+
+
+def unlock_with_signal(compositor: subprocess.Popen) -> None:
+    for locker in running_lockers(compositor):
+        os.kill(locker, signal.SIGUSR1)
+
+
+def set_setting(schema: str, key: str, value: str) -> None:
+    subprocess.run(["gsettings", "set", schema, key, value], check=True, timeout=STEP_TIMEOUT_SECONDS)
+
+
+def check_shortcuts_and_pointer_do_nothing_while_locked(scenario: Scenario, compositor: subprocess.Popen) -> None:
+    locked_screen = capture_screen(scenario.work_directory)
+    press_keys(KEY_X)
+    press_keys(KEY_1)
+    scenario.wait_until(
+        "typing reaches the locker, which draws its indicator",
+        lambda screen: difference_ratio(locked_screen, screen) > 0,
+    )
+    press_keys(KEY_LEFT_ALT, KEY_RETURN)
+    press_keys(KEY_LEFT_ALT, KEY_Q)
+    press_keys(KEY_LEFT_ALT, KEY_PAGE_DOWN)
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_S)
+    drag_pointer(LEFT_MONITOR_CENTER, RIGHT_MONITOR_CENTER)
+    scroll_with_alt_held("DOWN")
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_E)
+    move_pointer(LEFT_MONITOR_CENTER)
+    expect_lock_holds(scenario, compositor, "shortcuts, dragging and quitting do nothing while locked")
+
+
+def check_refused_client_cannot_unlock(scenario: Scenario, compositor: subprocess.Popen, locker: int) -> None:
+    try_to_unlock_with_a_refused_lock(compositor_socket_path())
+    expect_lock_holds(scenario, compositor, "a second client is refused the lock and can't unlock with it")
+    if locker not in running_lockers(compositor):
+        raise RuntimeError("the second client killed the real locker")
+    print("ok: the second client leaves the real locker running", flush=True)
+
+
+def check_locker_crash_stays_locked(scenario: Scenario, compositor: subprocess.Popen, locker: int) -> int:
+    os.kill(locker, signal.SIGKILL)
+    if not desktop_is_hidden(capture_screen(scenario.work_directory)):
+        raise RuntimeError("the desktop showed the moment the locker died")
+    replacement = wait_for_locker(compositor, "a new locker starts after the old one crashes", excluding=locker)
+    expect_lock_holds(scenario, compositor, "the session stays locked through the crash")
+    if replacement not in running_lockers(compositor):
+        raise RuntimeError("the replacement locker was rejected")
+    print("ok: the replacement locker keeps running", flush=True)
+    return replacement
+
+
+def unlock_and_expect_desktop(scenario: Scenario, compositor: subprocess.Popen, before: Image.Image) -> None:
+    password_file = os.environ.get(PASSWORD_FILE_VARIABLE)
+    if password_file:
+        type_text(WRONG_PASSWORD)
+        press_keys(KEY_RETURN)
+        time.sleep(FAILED_PASSWORD_SETTLE_SECONDS)
+        expect_lock_holds(scenario, compositor, "a wrong password does not unlock")
+        type_text(Path(password_file).read_text().rstrip("\n"))
+        press_keys(KEY_RETURN)
+    else:
+        unlock_with_signal(compositor)
+    scenario.wait_for_settled(
+        "the right password brings the desktop back unchanged" if password_file else "unlocking brings the desktop back unchanged",
+        lambda screen: monitor_matches(before, screen, LEFT_MONITOR) and monitor_matches(before, screen, RIGHT_MONITOR),
+    )
+    if not screen_capture_succeeds():
+        raise RuntimeError("screen capture stayed off after unlocking")
+    print("ok: screen capture works again after unlocking", flush=True)
+
+
+def check_idle_locks_as_gnome_says(scenario: Scenario, compositor: subprocess.Popen, before: Image.Image) -> None:
+    restored = lambda screen: monitor_matches(before, screen, LEFT_MONITOR) and monitor_matches(before, screen, RIGHT_MONITOR)
+    set_setting("org.gnome.desktop.session", "idle-delay", f"uint32 {IDLE_DELAY_FOR_TEST_SECONDS}")
+    scenario.wait_until("GNOME's idle-delay hides the desktop", desktop_is_hidden)
+    wait_for_locker(compositor, "going idle starts the locker")
+    expect_lock_holds(scenario, compositor, "going idle locks the session")
+    unlock_with_signal(compositor)
+    set_setting("org.gnome.desktop.session", "idle-delay", f"uint32 {NEVER_IDLE_SECONDS}")
+    scenario.wait_for_settled("unlocking after going idle restores the desktop", restored)
+
+    set_setting("org.gnome.desktop.screensaver", "lock-enabled", "false")
+    set_setting("org.gnome.desktop.session", "idle-delay", f"uint32 {IDLE_DELAY_FOR_TEST_SECONDS}")
+    scenario.wait_until("with lock-enabled off, going idle still blanks", desktop_is_hidden)
+    if running_lockers(compositor):
+        raise RuntimeError("the session locked although lock-enabled is off")
+    print("ok: with lock-enabled off, no locker starts", flush=True)
+    set_setting("org.gnome.desktop.session", "idle-delay", f"uint32 {NEVER_IDLE_SECONDS}")
+    press_keys(KEY_LEFT_SHIFT)
+    scenario.wait_for_settled("a key wakes a blank screen that isn't locked", restored)
+    set_setting("org.gnome.desktop.screensaver", "lock-enabled", "true")
+
+    set_setting("org.gnome.desktop.screensaver", "lock-delay", f"uint32 {LOCK_DELAY_FOR_TEST_SECONDS}")
+    set_setting("org.gnome.desktop.session", "idle-delay", f"uint32 {IDLE_DELAY_FOR_TEST_SECONDS}")
+    scenario.wait_until("with a lock-delay, the screen blanks first", desktop_is_hidden)
+    if running_lockers(compositor):
+        raise RuntimeError("the session locked before lock-delay passed")
+    wait_for_locker(compositor, "the locker starts once lock-delay has passed")
+    set_setting("org.gnome.desktop.session", "idle-delay", f"uint32 {NEVER_IDLE_SECONDS}")
+    set_setting("org.gnome.desktop.screensaver", "lock-delay", f"uint32 {NEVER_IDLE_SECONDS}")
+    unlock_with_signal(compositor)
+    scenario.wait_for_settled("unlocking after lock-delay restores the desktop", restored)
+
+    set_setting("org.gnome.desktop.lockdown", "disable-lock-screen", "true")
+    time.sleep(LOCK_HOLD_CHECK_SECONDS)
+    press_keys(KEY_LEFT_ALT, KEY_L)
+    time.sleep(LOCK_HOLD_CHECK_SECONDS)
+    if running_lockers(compositor) or not restored(capture_screen(scenario.work_directory)):
+        raise RuntimeError("Mod+L locked although disable-lock-screen is on")
+    print("ok: GNOME's disable-lock-screen stops Mod+L", flush=True)
+    set_setting("org.gnome.desktop.lockdown", "disable-lock-screen", "false")
+    time.sleep(LOCK_HOLD_CHECK_SECONDS)
+
+
+def check_sandboxed_clients_are_denied() -> None:
+    socket_path = compositor_socket_path()
+    unsandboxed = WaylandConnection(socket_path)
+    missing_outside_sandbox = PRIVILEGED_INTERFACES - set(unsandboxed.globals)
+    unsandboxed.close()
+    if missing_outside_sandbox:
+        raise RuntimeError(f"not offered to ordinary clients: {missing_outside_sandbox}")
+    sandboxed_globals = globals_of_a_sandboxed_client(socket_path)
+    offered_to_sandbox = PRIVILEGED_INTERFACES & sandboxed_globals
+    if offered_to_sandbox or "wl_compositor" not in sandboxed_globals:
+        raise RuntimeError(f"a sandboxed client was offered {offered_to_sandbox}")
+    print("ok: a sandboxed client can't see screen capture, layer shell, session lock or workspaces", flush=True)
+
+
+def check_session_lock(scenario: Scenario, compositor: subprocess.Popen) -> None:
+    move_pointer(LEFT_MONITOR_CENTER)
+    before = scenario.wait_for_settled("the desktop is still before locking", lambda screen: True)
+    press_keys(KEY_LEFT_ALT, KEY_L)
+    scenario.wait_until("Mod+L hides every monitor", desktop_is_hidden)
+    locker = wait_for_locker(compositor, "Mod+L starts the locker")
+    expect_lock_holds(scenario, compositor, "grim gets nothing while locked")
+    check_shortcuts_and_pointer_do_nothing_while_locked(scenario, compositor)
+    check_refused_client_cannot_unlock(scenario, compositor, locker)
+    check_locker_crash_stays_locked(scenario, compositor, locker)
+    unlock_and_expect_desktop(scenario, compositor, before)
+    check_idle_locks_as_gnome_says(scenario, compositor, before)
+    check_sandboxed_clients_are_denied()
+
+
 def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     fill_host_with_compositor_window()
 
@@ -1003,6 +1219,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_dragging_the_divider_of_tiled_windows(scenario, side_by_side)
     check_modifier_resize(scenario)
     check_resize_from_the_window_edge(scenario)
+    check_session_lock(scenario, compositor)
     move_pointer(LEFT_MONITOR_CENTER)
 
     press_keys(KEY_LEFT_ALT, KEY_Q)
@@ -1103,6 +1320,7 @@ switch-to-workspace-down=@as []
                     "TERMINAL": EDITOR_COMMAND,
                     "XKB_DEFAULT_LAYOUT": "us,ru",
                     "GDK_DEBUG": "no-portals",
+                    "XDG_SESSION_ID": "",
                 },
                 stdout=compositor_log,
                 stderr=compositor_log,

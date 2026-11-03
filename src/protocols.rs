@@ -86,7 +86,6 @@ impl CompositorHandler for Desktop {
         }
         if let Some(window) = self.window_for_surface(&root_surface) {
             window.on_commit();
-            self.keep_resized_window_anchored(&window);
         }
     }
 }

@@ -179,34 +179,6 @@ fn set_window_is_resizing(window: &Window, is_resizing: bool) {
     toplevel.send_pending_configure();
 }
 
-fn request_window_size(window: &Window, region: Rectangle<i32, Logical>) {
-    if let Some(toplevel) = window.toplevel() {
-        toplevel.with_pending_state(|pending_state| pending_state.size = Some(region.size));
-        toplevel.send_pending_configure();
-    }
-    if let Some(surface) = window.x11_surface()
-        && let Err(configure_error) = surface.configure(region)
-    {
-        tracing::warn!("failed to resize an X11 window: {configure_error}");
-    }
-}
-
-fn location_keeping_far_edges_still(
-    geometry_start: Rectangle<i32, Logical>,
-    edges: ResizeEdges,
-    size: Size<i32, Logical>,
-) -> Point<i32, Logical> {
-    let x = match edges.horizontal {
-        Some(Side::Left) => geometry_start.loc.x + geometry_start.size.w - size.w,
-        _ => geometry_start.loc.x,
-    };
-    let y = match edges.vertical {
-        Some(Half::Top) => geometry_start.loc.y + geometry_start.size.h - size.h,
-        _ => geometry_start.loc.y,
-    };
-    (x, y).into()
-}
-
 impl Desktop {
     pub fn start_window_resize(
         &mut self,
@@ -347,56 +319,27 @@ impl Desktop {
 
         let start = resize.geometry_start;
         let offset = (pointer_location - resize.pointer_start).to_i32_round::<i32>();
-        let (requested_width, room_across) = match resize.edges.horizontal {
-            Some(Side::Left) => (
-                start.size.w - offset.x,
-                start.loc.x + start.size.w - area.loc.x,
-            ),
-            Some(Side::Right) => (
-                start.size.w + offset.x,
-                area.loc.x + area.size.w - start.loc.x,
-            ),
-            None => (start.size.w, start.size.w),
+        let requested_width = match resize.edges.horizontal {
+            Some(Side::Left) => start.size.w - offset.x,
+            Some(Side::Right) => start.size.w + offset.x,
+            None => start.size.w,
         };
-        let (requested_height, room_down) = match resize.edges.vertical {
-            Some(Half::Top) => (
-                start.size.h - offset.y,
-                start.loc.y + start.size.h - area.loc.y,
-            ),
-            Some(Half::Bottom) => (
-                start.size.h + offset.y,
-                area.loc.y + area.size.h - start.loc.y,
-            ),
-            None => (start.size.h, start.size.h),
+        let requested_height = match resize.edges.vertical {
+            Some(Half::Top) => start.size.h - offset.y,
+            Some(Half::Bottom) => start.size.h + offset.y,
+            None => start.size.h,
         };
         let size = Size::from((
-            length_within_limits(requested_width, minimum.w, maximum.w, room_across),
-            length_within_limits(requested_height, minimum.h, maximum.h, room_down),
+            length_within_limits(requested_width, minimum.w, maximum.w, area.size.w),
+            length_within_limits(requested_height, minimum.h, maximum.h, area.size.h),
         ));
         if resize.requested_size == Some(size) {
             return;
         }
         resize.requested_size = Some(size);
 
-        let location = location_keeping_far_edges_still(start, resize.edges, size);
-        request_window_size(window, Rectangle::new(location, size));
-        self.keep_resized_window_anchored(window);
-        self.redraw_requested = true;
-    }
-
-    pub fn keep_resized_window_anchored(&mut self, window: &Window) {
-        let Some(resize) = self.window_resize.as_ref() else {
-            return;
-        };
-        if resize.window != *window || tiling_mode(window) != TilingMode::Mosaic {
-            return;
-        }
-        let location = location_keeping_far_edges_still(
-            resize.geometry_start,
-            resize.edges,
-            window.geometry().size,
-        );
-        self.space.map_element(window.clone(), location, false);
+        set_preferred_size(window, size);
+        self.retile_monitor(monitor_index);
     }
 
     fn move_edge_splits(&mut self, window: &Window) {

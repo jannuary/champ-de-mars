@@ -102,10 +102,14 @@ pub fn read_gnome_setting(schema: &str, key: &str) -> Result<String, Box<dyn Err
         )
         .into());
     }
-    Ok(String::from_utf8(output.stdout)?
-        .trim()
-        .trim_matches(GVARIANT_STRING_QUOTES)
-        .to_string())
+    Ok(without_gvariant_quotes(String::from_utf8(output.stdout)?.trim()).to_string())
+}
+
+fn without_gvariant_quotes(value: &str) -> &str {
+    GVARIANT_STRING_QUOTES
+        .iter()
+        .find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote))
+        .unwrap_or(value)
 }
 
 fn centered_crop_filling_output(

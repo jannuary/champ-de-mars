@@ -66,6 +66,10 @@ WINDOW_MAXIMUM_WALLPAPER_RATIO = 0.05
 SAME_WINDOW_ALLOWING_DIMMED_HEADER_MAXIMUM_DIFFERENCE_RATIO = 0.10
 SETTLED_ALLOWING_TEXT_CURSOR_BLINK_MAXIMUM_DIFFERENCE_RATIO = 0.001
 
+MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
+CUSTOM_SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/e2e/"
+CUSTOM_SHORTCUT_MARKER_NAME = "custom-shortcut-ran"
+
 STEP_TIMEOUT_SECONDS = 20
 POLL_INTERVAL_SECONDS = 0.2
 NO_WORKSPACE_CHANGE_SETTLE_SECONDS = 1.0
@@ -81,6 +85,7 @@ CLUTTER_PRIMARY_BUTTON = 1
 CLUTTER_SECONDARY_BUTTON = 3
 KEY_LEFT_SHIFT = 42
 KEY_LEFT_ALT = 56
+KEY_SPACE = 57
 KEY_Q = 16
 KEY_E = 18
 KEY_PAGE_UP = 104
@@ -380,6 +385,29 @@ def capture_with_grim(work_directory: Path, *grim_arguments: str) -> Image.Image
     )
     with Image.open(capture_path) as capture:
         return capture.convert("RGB")
+
+
+def bind_custom_shortcut(marker_path: Path) -> None:
+    # Alt is Mod in a window, and the host would take Alt+Space for its window menu.
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.wm.keybindings", "activate-window-menu", "[]"], check=True)
+    subprocess.run(
+        ["gsettings", "set", MEDIA_KEYS_SCHEMA, "custom-keybindings", f"['{CUSTOM_SHORTCUT_PATH}']"],
+        check=True,
+    )
+    shortcut_schema = f"{MEDIA_KEYS_SCHEMA}.custom-keybinding:{CUSTOM_SHORTCUT_PATH}"
+    subprocess.run(["gsettings", "set", shortcut_schema, "binding", "<Super>space"], check=True)
+    subprocess.run(["gsettings", "set", shortcut_schema, "command", f"touch '{marker_path}'"], check=True)
+
+
+def check_custom_shortcut(scenario: Scenario) -> None:
+    marker_path = scenario.work_directory / CUSTOM_SHORTCUT_MARKER_NAME
+    press_keys(KEY_LEFT_ALT, KEY_SPACE)
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while not marker_path.exists():
+        if time.monotonic() > deadline:
+            raise RuntimeError("Mod+Space didn't run the custom shortcut from GNOME's settings")
+        time.sleep(POLL_INTERVAL_SECONDS)
+    print("ok: Mod+Space runs the custom shortcut from GNOME's settings", flush=True)
 
 
 def check_screen_capture(scenario: Scenario) -> None:
@@ -739,6 +767,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     )
 
     check_theme_cursor(scenario)
+    check_custom_shortcut(scenario)
     check_screen_capture(scenario)
     check_modifier_drag(scenario, side_by_side)
     check_dragging_between_workspaces(scenario, side_by_side)
@@ -814,6 +843,7 @@ switch-to-workspace-up=@as []
 switch-to-workspace-down=@as []
 """)
 
+    bind_custom_shortcut(work_directory / CUSTOM_SHORTCUT_MARKER_NAME)
     isolated_environment = dict(os.environ)
     with (ARTIFACTS_DIRECTORY / "host-shell.log").open("w") as host_log, (
         ARTIFACTS_DIRECTORY / "compositor.log"

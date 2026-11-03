@@ -37,6 +37,7 @@ use smithay::{
 
 use crate::{
     cursor::CursorTheme,
+    custom_shortcuts::{CustomShortcut, load_custom_shortcuts},
     graphical_session,
     input::CompositorModifier,
     keymap::SystemKeymap,
@@ -95,6 +96,7 @@ pub struct Desktop {
     pub cursor_status: CursorImageStatus,
     pub grab_cursor_icon: Option<CursorIcon>,
     pub cursor_theme: CursorTheme,
+    pub custom_shortcuts: Vec<CustomShortcut>,
     pub fallback_cursor_buffer: SolidColorBuffer,
     pub wallpaper: Option<Wallpaper>,
     pub session: Option<LibSeatSession>,
@@ -159,6 +161,7 @@ impl Desktop {
             cursor_status: CursorImageStatus::default_named(),
             grab_cursor_icon: None,
             cursor_theme: CursorTheme::load_from_settings(),
+            custom_shortcuts: load_custom_shortcuts(),
             fallback_cursor_buffer: new_fallback_cursor_buffer(),
             wallpaper: Wallpaper::load_from_gnome_settings(),
             session: None,

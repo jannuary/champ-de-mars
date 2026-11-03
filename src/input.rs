@@ -54,6 +54,7 @@ impl CompositorModifier {
 
 enum CompositorAction {
     SpawnTerminal,
+    RunCustomShortcut(String),
     FocusNextWindow,
     CloseFocusedWindow,
     Quit,
@@ -151,7 +152,7 @@ impl Desktop {
             event.state(),
             SERIAL_COUNTER.next_serial(),
             event.time_msec(),
-            |_, modifiers, keysym_handle| {
+            |desktop, modifiers, keysym_handle| {
                 if event.state() != KeyState::Pressed {
                     return FilterResult::Forward;
                 }
@@ -165,7 +166,14 @@ impl Desktop {
                     return FilterResult::Forward;
                 }
                 let swap_modifier_is_held = compositor_modifier.swap_modifier_is_held(modifiers);
+                let has_extra_modifier = modifiers.ctrl || swap_modifier_is_held;
                 compositor_action_for_keysym(keysym, modifiers.shift, swap_modifier_is_held)
+                    .or_else(|| {
+                        desktop
+                            .custom_shortcut_command(&keysym_handle, modifiers.shift)
+                            .filter(|_| !has_extra_modifier)
+                            .map(CompositorAction::RunCustomShortcut)
+                    })
                     .map_or(FilterResult::Forward, FilterResult::Intercept)
             },
         );
@@ -178,6 +186,7 @@ impl Desktop {
     fn run_compositor_action(&mut self, compositor_action: CompositorAction) {
         match compositor_action {
             CompositorAction::SpawnTerminal => self.spawn_terminal(),
+            CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
             CompositorAction::Quit => self.loop_signal.stop(),

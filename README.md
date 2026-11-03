@@ -30,9 +30,12 @@ Starting it with `--session` from a text console fails if that console's virtual
 
 `Mod` is Super in a session and Alt in a window, so that the desktop around the window doesn't take the keys first. GNOME does take Ctrl+Alt+arrows for itself, so the swap keys only reach a nested window if you've unbound them there.
 
+Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize Shortcuts, Custom Shortcuts. Those using Super, with or without Shift, plus one key work here, with Super meaning `Mod`. The keys in the table win if a shortcut uses the same one. They're read once at startup.
+
 | Key | Action |
 | --- | --- |
 | Mod+Return | Open a terminal (`$TERMINAL`, or Ptyxis) |
+| Your own | Run a command, from GNOME's custom shortcuts (see below) |
 | Mod+N | Focus the next window on the monitor under the pointer |
 | Mod+Q | Close the focused window |
 | Mod+Page Up, Mod+Page Down | Switch workspace on the monitor under the pointer |

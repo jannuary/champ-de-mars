@@ -1,4 +1,5 @@
 mod cursor;
+mod custom_shortcuts;
 mod focus;
 mod graphical_session;
 mod input;

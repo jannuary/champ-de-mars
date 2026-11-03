@@ -375,10 +375,10 @@ pub fn rubber_band_frame(window: &Window) -> Option<Rectangle<i32, Logical>> {
     })
 }
 
-const SPAWN_SPRING_FREQUENCY_PER_SECOND: f64 = 2.0;
+const SPAWN_SPRING_FREQUENCY_PER_SECOND: f64 = 3.5;
 const SPAWN_SPRING_DAMPING_RATIO: f64 = 0.75;
-const SPAWN_FADE_DURATION: Duration = Duration::from_millis(250);
-const SPAWN_ANIMATION_DURATION: Duration = Duration::from_millis(800);
+const SPAWN_FADE_DURATION: Duration = Duration::from_millis(150);
+const SPAWN_ANIMATION_DURATION: Duration = Duration::from_millis(380);
 
 pub struct SpawnAppearance {
     pub scale: f64,

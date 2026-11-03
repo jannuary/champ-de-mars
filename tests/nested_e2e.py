@@ -85,6 +85,8 @@ WINDOW_SPACING = 8
 CARRIED_DRAG_DISTANCE = 100
 DRAGGED_WINDOW_MARGIN = 30
 JUST_OUTSIDE_WINDOW_EDGE = 3
+EDITOR_MINIMUM_WIDTH_PIXELS = 360
+RUBBER_BAND_DRAG_WIDTH_PIXELS = 100
 EDGE_FOLLOW_TOLERANCE_PIXELS = JUST_OUTSIDE_WINDOW_EDGE + CLIENT_RESIZE_DRAWING_OFFSET_PIXELS
 WALLPAPER_SPOT_ON_LEFT_MONITOR = (60, 60)
 GRIM_REGION_IN_RIGHT_MONITOR = (1250, 120, 1550, 620)
@@ -603,6 +605,28 @@ def wait_for_edges_to_follow(
         if time.monotonic() > deadline:
             raise RuntimeError(f"the window is {bounds}; its dragged edge should be at {expected_edge} and its far edge at {far_edge}")
         time.sleep(POLL_INTERVAL_SECONDS)
+
+
+def check_drag_past_minimum_springs_back(scenario: Scenario) -> None:
+    start = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+    if start is None:
+        raise RuntimeError("no window on the right monitor to resize")
+    center_y = center_of(start)[1]
+    grab_point = (start[0] - JUST_OUTSIDE_WINDOW_EDGE, center_y)
+    target_x = start[2] - RUBBER_BAND_DRAG_WIDTH_PIXELS
+    move_pointer(grab_point)
+    send_pointer_button("PRESSED")
+    move_pointer_in_steps(grab_point, (target_x - JUST_OUTSIDE_WINDOW_EDGE, center_y))
+    stretched = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+    if stretched is None or not nearly_equal(size_of(stretched)[0], RUBBER_BAND_DRAG_WIDTH_PIXELS):
+        raise RuntimeError(f"dragging past the minimum should show the window at {RUBBER_BAND_DRAG_WIDTH_PIXELS} wide, not {stretched}")
+    print("ok: dragging past the minimum width shows the window narrower than it can be", flush=True)
+    send_pointer_button("RELEASED")
+    move_pointer(LEFT_MONITOR_CENTER)
+    scenario.wait_for_settled(
+        "letting go springs the window back to its minimum width",
+        lambda screen: nearly_equal(size_of(window_bounds(screen, RIGHT_MONITOR))[0], EDITOR_MINIMUM_WIDTH_PIXELS),
+    )
 
 
 def has_followed(edge: int, expected_edge: int, is_final_step: bool) -> bool:
@@ -1309,6 +1333,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     scenario.wait_for_settled("a new editor opens alone on the right monitor", lambda screen: shows_window(screen, RIGHT_MONITOR))
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=True)
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=False)
+    check_drag_past_minimum_springs_back(scenario)
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled("closing the new editor leaves the right monitor empty", lambda screen: shows_wallpaper(screen, RIGHT_MONITOR))
 

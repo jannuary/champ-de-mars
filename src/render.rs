@@ -23,7 +23,7 @@ use smithay::{
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     render_elements,
-    utils::{Logical, Physical, Point, Rectangle, Scale, Size},
+    utils::{Logical, Physical, Point, Rectangle, Scale},
     wayland::{compositor::with_states, dmabuf::DmabufFeedbackBuilder, seat::WaylandFocus},
 };
 
@@ -52,7 +52,6 @@ const DRAG_PREVIEW_BORDER_WIDTH: i32 = 2;
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const FALLBACK_CURSOR_SIZE: (i32, i32) = (8, 8);
 const FULLY_OPAQUE: f32 = 1.0;
-const RUBBER_BAND_BACKGROUND_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 pub const OUTPUT_SCALE: f64 = 1.0;
 const NO_FRAME_CALLBACK_THROTTLE: Duration = Duration::ZERO;
 
@@ -279,12 +278,6 @@ fn popup_elements(
         .collect()
 }
 
-fn rubber_band_scale(frame_size: Size<i32, Logical>, geometry_size: Size<i32, Logical>) -> f64 {
-    let width_ratio = frame_size.w as f64 / geometry_size.w.max(1) as f64;
-    let height_ratio = frame_size.h as f64 / geometry_size.h.max(1) as f64;
-    width_ratio.min(height_ratio)
-}
-
 fn rubber_band_surface_elements(
     renderer: &mut GlesRenderer,
     window: &Window,
@@ -293,19 +286,16 @@ fn rubber_band_surface_elements(
     output_origin: Point<i32, Logical>,
 ) -> Vec<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> {
     let geometry = window.geometry();
-    let scale_factor = rubber_band_scale(frame.size, geometry.size);
-    let content_size = geometry.size.to_f64().upscale(scale_factor);
-    let content_origin = Point::<f64, Logical>::from((
-        frame.loc.x as f64 + (frame.size.w as f64 - content_size.w) / 2.0
-            - geometry.loc.x as f64 * scale_factor
-            - output_origin.x as f64,
-        frame.loc.y as f64 + (frame.size.h as f64 - content_size.h) / 2.0
-            - geometry.loc.y as f64 * scale_factor
-            - output_origin.y as f64,
-    ));
-    let origin = content_origin
-        .to_physical(Scale::from(OUTPUT_SCALE))
-        .to_i32_round();
+    let stretch = Scale {
+        x: frame.size.w as f64 / geometry.size.w.max(1) as f64,
+        y: frame.size.h as f64 / geometry.size.h.max(1) as f64,
+    };
+    let origin = Point::<f64, Logical>::from((
+        frame.loc.x as f64 - geometry.loc.x as f64 * stretch.x - output_origin.x as f64,
+        frame.loc.y as f64 - geometry.loc.y as f64 * stretch.y - output_origin.y as f64,
+    ))
+    .to_physical(Scale::from(OUTPUT_SCALE))
+    .to_i32_round();
     render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
         renderer,
         surface,
@@ -315,23 +305,8 @@ fn rubber_band_surface_elements(
         Kind::Unspecified,
     )
     .into_iter()
-    .map(|element| RescaleRenderElement::from_element(element, origin, scale_factor))
+    .map(|element| RescaleRenderElement::from_element(element, origin, stretch))
     .collect()
-}
-
-fn rubber_band_box_element(
-    frame: Rectangle<i32, Logical>,
-    output_origin: Point<i32, Logical>,
-) -> DesktopElement {
-    let location = (frame.loc - output_origin).to_physical_precise_round(Scale::from(OUTPUT_SCALE));
-    let buffer = SolidColorBuffer::new(frame.size, RUBBER_BAND_BACKGROUND_COLOR);
-    DesktopElement::Solid(SolidColorRenderElement::from_buffer(
-        &buffer,
-        location,
-        Scale::from(OUTPUT_SCALE),
-        FULLY_OPAQUE,
-        Kind::Unspecified,
-    ))
 }
 
 fn window_elements(
@@ -734,12 +709,6 @@ pub fn desktop_elements(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let rubber_band_boxes: Vec<DesktopElement> = monitor
-        .into_iter()
-        .flat_map(|monitor| monitor.active_workspace().windows_bottom_to_top.iter())
-        .filter_map(rubber_band_frame)
-        .map(|frame| rubber_band_box_element(frame, output_geometry.loc))
-        .collect();
     let rubber_band_is_moving = monitor
         .into_iter()
         .flat_map(|monitor| monitor.active_workspace().windows_bottom_to_top.iter())
@@ -863,7 +832,6 @@ pub fn desktop_elements(
         .chain(layers_above)
         .chain(maximized_bar_element(desktop, output).map(DesktopElement::Solid))
         .chain(workspace_elements)
-        .chain(rubber_band_boxes)
         .chain(preview_elements)
         .chain(layers_below)
         .chain(wallpaper_element.map(DesktopElement::from))

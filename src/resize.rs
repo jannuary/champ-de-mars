@@ -159,9 +159,18 @@ impl ResizeEdges {
     }
 }
 
+const RUBBER_BAND_RESISTANCE: f64 = 0.55;
+
 fn rubber_length(requested: i32, clamped: i32, minimum: i32) -> i32 {
-    match requested < minimum {
-        true => requested.max(MINIMUM_LENGTH_WITHOUT_CLIENT_LIMIT),
+    let below_minimum = minimum > 0 && requested < minimum;
+    match below_minimum {
+        true => {
+            let distance_past_minimum = (minimum - requested) as f64;
+            let minimum_length = minimum as f64;
+            let resisted_length =
+                minimum_length / (1.0 + distance_past_minimum * RUBBER_BAND_RESISTANCE / minimum_length);
+            (resisted_length.round() as i32).max(MINIMUM_LENGTH_WITHOUT_CLIENT_LIMIT)
+        }
         false => clamped,
     }
 }

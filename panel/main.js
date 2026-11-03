@@ -6,6 +6,7 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio?version=2.0';
 import GLib from 'gi://GLib?version=2.0';
 import Gtk from 'gi://Gtk?version=4.0';
+import Pango from 'gi://Pango?version=1.0';
 
 import { Notifications } from './notifications.js';
 import { createQuickSettings } from './quick-settings.js';
@@ -14,7 +15,7 @@ const APPLICATION_ID = 'app.champdemars.panel';
 const PIECE_NAMESPACE_PREFIX = 'champ-de-mars-panel';
 const PIECE_TOP_MARGIN_PIXELS = 0;
 const PIECE_SIDE_MARGIN_PIXELS = 6;
-const CLOCK_FORMAT = '%a %b %d %H:%M';
+const CLOCK_FORMAT = '%a %b %-d %H:%M';
 const CLOCK_REFRESH_SECONDS = 1;
 const VOLUME_REFRESH_SECONDS = 1;
 const SINK = '@DEFAULT_AUDIO_SINK@';
@@ -44,6 +45,9 @@ const keyboardLayoutMonitors = [];
 
 function clockLabel() {
     const label = new Gtk.Label({ css_classes: ['panel-text'] });
+    const attributes = new Pango.AttrList();
+    attributes.insert(Pango.attr_font_features_new('tnum=1'));
+    label.set_attributes(attributes);
     const refresh = () => label.set_label(GLib.DateTime.new_now_local().format(CLOCK_FORMAT));
     refresh();
     GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CLOCK_REFRESH_SECONDS, () => {

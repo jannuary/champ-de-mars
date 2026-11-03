@@ -22,10 +22,8 @@ use crate::{
 
 pub const PANEL_BAR_HEIGHT: i32 = 32;
 const MAXIMIZED_BAR_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-const SCRIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
 const PANEL_PIECE_NAMESPACE_PREFIX: &str = "champ-de-mars-panel";
 const PANEL_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
-const NOISY_BACKDROP_DEVIATION: f64 = 0.12;
 const LIGHT_BACKDROP_LUMINANCE: f64 = 0.6;
 const RED_LUMINANCE_WEIGHT: f64 = 0.2126;
 const GREEN_LUMINANCE_WEIGHT: f64 = 0.7152;
@@ -52,14 +50,12 @@ impl Foreground {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PanelStyle {
     pub foreground: Foreground,
-    pub scrim: bool,
 }
 
 impl Default for PanelStyle {
     fn default() -> Self {
         Self {
             foreground: Foreground::White,
-            scrim: false,
         }
     }
 }
@@ -110,23 +106,6 @@ pub fn panel_pieces_on(output: &Output) -> Vec<(LayerSurface, Rectangle<i32, Log
         .collect()
 }
 
-pub fn panel_scrim_elements(desktop: &Desktop, output: &Output) -> Vec<SolidColorRenderElement> {
-    panel_pieces_on(output)
-        .into_iter()
-        .filter(|(layer, _)| style_for_piece(desktop, output, layer.namespace()).scrim)
-        .map(|(_, geometry)| {
-            let buffer = SolidColorBuffer::new((geometry.size.w, geometry.size.h), SCRIM_COLOR);
-            SolidColorRenderElement::from_buffer(
-                &buffer,
-                (geometry.loc.x, geometry.loc.y),
-                Scale::from(OUTPUT_SCALE),
-                FULLY_OPAQUE,
-                Kind::Unspecified,
-            )
-        })
-        .collect()
-}
-
 pub fn maximized_bar_element(desktop: &Desktop, output: &Output) -> Option<SolidColorRenderElement> {
     if !desktop.shows_maximized_window(output) {
         return None;
@@ -160,7 +139,6 @@ fn style_for_backdrop(
 ) -> PanelStyle {
     let mut count = 0.0_f64;
     let mut sum = 0.0_f64;
-    let mut sum_of_squares = 0.0_f64;
     for row in region.loc.y..region.loc.y + region.size.h {
         for column in region.loc.x..region.loc.x + region.size.w {
             let offset =
@@ -168,20 +146,17 @@ fn style_for_backdrop(
             let luminance = luminance_of(&bgra_pixels[offset..offset + BYTES_PER_PIXEL]);
             count += 1.0;
             sum += luminance;
-            sum_of_squares += luminance * luminance;
         }
     }
     if count == 0.0 {
         return PanelStyle::default();
     }
     let mean = sum / count;
-    let deviation = (sum_of_squares / count - mean * mean).max(0.0).sqrt();
     PanelStyle {
         foreground: match mean > LIGHT_BACKDROP_LUMINANCE {
             true => Foreground::Black,
             false => Foreground::White,
         },
-        scrim: deviation > NOISY_BACKDROP_DEVIATION,
     }
 }
 

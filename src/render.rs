@@ -30,7 +30,7 @@ use smithay::{
 use crate::{
     layer_shell::{layers_above_windows, layers_below_windows},
     foreground::{ForegroundElement, compile_foreground},
-    panel::{is_panel_piece, maximized_bar_element, panel_scrim_elements, style_for_piece},
+    panel::{is_panel_piece, maximized_bar_element, style_for_piece},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
     screenshot::selection_element,
     state::Desktop,
@@ -463,10 +463,6 @@ pub fn desktop_elements(
         layers_above_list,
         foreground.as_ref(),
     );
-    let panel_scrims = match include_panel_pieces {
-        true => panel_scrim_elements(desktop, output),
-        false => Vec::new(),
-    };
     let layers_below_list =
         without_panel_pieces_unless(layers_below_windows(output), include_panel_pieces);
     let layers_below = layer_elements(
@@ -618,7 +614,6 @@ pub fn desktop_elements(
         .into_iter()
         .chain(cursor_elements.into_iter().map(DesktopElement::from))
         .chain(layers_above)
-        .chain(panel_scrims.into_iter().map(DesktopElement::Solid))
         .chain(maximized_bar_element(desktop, output).map(DesktopElement::Solid))
         .chain(workspace_elements)
         .chain(layers_below)

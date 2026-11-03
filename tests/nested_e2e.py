@@ -89,6 +89,8 @@ EDITOR_MINIMUM_WIDTH_PIXELS = 360
 RUBBER_BAND_DRAG_WIDTH_PIXELS = 100
 RUBBER_BAND_RESISTANCE = 0.55
 SPAWN_SAMPLE_SECONDS = 1.2
+CANCELLED_DRAG_DISTANCE_PIXELS = 120
+CANCELLED_DRAG_SAMPLE_COUNT = 6
 SPAWN_SMALLEST_FRACTION_OF_FINAL_WIDTH = 0.5
 FILLED_CONTENT_MINIMUM_CHANNEL = 200
 FILLED_CONTENT_SAMPLE_INSET_PIXELS = 20
@@ -655,6 +657,29 @@ def check_new_window_grows_out_of_nothing(scenario: Scenario) -> None:
     if smallest_width > final_width * SPAWN_SMALLEST_FRACTION_OF_FINAL_WIDTH:
         raise RuntimeError(f"a new window should start small and grow, but its widths were {widths}")
     print(f"ok: a new window scales out from {smallest_width} px wide to {final_width} px", flush=True)
+
+
+def check_cancelled_drag_glides_back(scenario: Scenario) -> None:
+    start = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+    if start is None:
+        raise RuntimeError("no window on the right monitor to drag")
+    header = (center_of(start)[0], start[1] + EDITOR_HEADER_HEIGHT_PIXELS // 2)
+    drop = (header[0] + CANCELLED_DRAG_DISTANCE_PIXELS, header[1])
+    drag_pointer(header, drop)
+    move_pointer(LEFT_MONITOR_CENTER)
+    lefts = []
+    for _ in range(CANCELLED_DRAG_SAMPLE_COUNT):
+        bounds = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+        if bounds:
+            lefts.append(bounds[0])
+    in_between = [left for left in lefts if start[0] + JUST_OUTSIDE_WINDOW_EDGE < left < start[0] + CANCELLED_DRAG_DISTANCE_PIXELS - JUST_OUTSIDE_WINDOW_EDGE]
+    if not in_between:
+        raise RuntimeError(f"a cancelled drag should glide back, but the window's left edges were {lefts} from {start[0]}")
+    print(f"ok: a drag that lands on nothing glides back through {in_between}", flush=True)
+    scenario.wait_for_settled(
+        "the window settles back into its mosaic place",
+        lambda screen: nearly_equal(window_bounds(screen, RIGHT_MONITOR)[0], start[0]),
+    )
 
 
 def has_followed(edge: int, expected_edge: int, is_final_step: bool) -> bool:
@@ -1373,6 +1398,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     press_keys(KEY_LEFT_ALT, KEY_RETURN)
     check_new_window_grows_out_of_nothing(scenario)
     scenario.wait_for_settled("a new editor opens alone on the right monitor", lambda screen: shows_window(screen, RIGHT_MONITOR))
+    check_cancelled_drag_glides_back(scenario)
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=True)
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=False)
     check_drag_past_minimum_springs_back(scenario)

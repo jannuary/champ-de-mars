@@ -30,7 +30,8 @@ const CLIPBOARD_COPY_PROGRAM: &str = "wl-copy";
 const SCREENSHOT_MIME_TYPE: &str = "image/png";
 const SHELL_PROGRAM: &str = "sh";
 const SHELL_COMMAND_FLAG: &str = "-c";
-const SELECTION_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.25];
+// Premultiplied, because the renderer blends solid colours with ONE, ONE_MINUS_SRC_ALPHA.
+const SELECTION_COLOR: [f32; 4] = [0.05, 0.1375, 0.25, 0.25];
 const FULLY_OPAQUE: f32 = 1.0;
 const BYTES_PER_PIXEL: usize = 4;
 const OPAQUE_ALPHA: u8 = 255;

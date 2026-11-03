@@ -9,7 +9,8 @@ use smithay::{
 use crate::{
     state::Desktop,
     tiling::{
-        EdgeSplits, TilingMode, set_tiling_mode, start_carrying_window, tiling_mode,
+        EdgeSplits, TilingMode, return_to_mosaic_unless_floating, start_carrying_window,
+        tiling_mode,
     },
 };
 
@@ -327,7 +328,7 @@ impl Desktop {
 
         self.space.unmap_elem(&window);
         monitor.active_workspace_mut().remove_window(&window);
-        set_tiling_mode(&window, TilingMode::Mosaic);
+        return_to_mosaic_unless_floating(&window);
         monitor.workspaces[target_index].add_window(window);
         self.show_workspace(monitor_index, target_index);
     }
@@ -359,7 +360,7 @@ impl Desktop {
     ) {
         self.space.unmap_elem(window);
         self.monitors[source_index].forget_window(window);
-        set_tiling_mode(window, TilingMode::Mosaic);
+        return_to_mosaic_unless_floating(window);
         self.retile_monitor(source_index);
         self.place_window_on_monitor(window.clone(), target_index);
     }

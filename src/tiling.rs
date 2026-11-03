@@ -38,6 +38,7 @@ pub enum TilingMode {
     EdgeQuarter(Side, Half),
     Maximized,
     Fullscreen,
+    Dialog,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +56,15 @@ struct WindowTiling {
     last_used: u64,
     miniature_region: Option<Rectangle<i32, Logical>>,
     is_carried: bool,
+    floating_offset: Option<Point<i32, Logical>>,
+}
+
+impl WindowTiling {
+    fn return_to_mosaic_unless_floating(&mut self) {
+        if self.mode != TilingMode::Dialog {
+            self.mode = TilingMode::Mosaic;
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -214,6 +224,7 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             last_used: 0,
             miniature_region: None,
             is_carried: false,
+            floating_offset: None,
         })
     });
     read(&mut tiling.borrow_mut())
@@ -225,6 +236,10 @@ pub fn tiling_mode(window: &Window) -> TilingMode {
 
 pub fn set_tiling_mode(window: &Window, mode: TilingMode) {
     with_tiling(window, |tiling| tiling.mode = mode);
+}
+
+pub fn return_to_mosaic_unless_floating(window: &Window) {
+    with_tiling(window, WindowTiling::return_to_mosaic_unless_floating);
 }
 
 pub fn mark_recently_used(window: &Window) {
@@ -241,13 +256,17 @@ pub fn remember_preferred_size(window: &Window) {
     with_tiling(window, |tiling| tiling.preferred_size = natural_size);
 }
 
+fn preferred_size_of(window: &Window) -> Size<i32, Logical> {
+    with_tiling(window, |tiling| tiling.preferred_size)
+}
+
 pub fn set_preferred_size(window: &Window, size: Size<i32, Logical>) {
     with_tiling(window, |tiling| tiling.preferred_size = size);
 }
 
 pub fn start_carrying_window(window: &Window) {
     with_tiling(window, |tiling| {
-        tiling.mode = TilingMode::Mosaic;
+        tiling.return_to_mosaic_unless_floating();
         tiling.moved_out_to_be_alone = false;
         tiling.is_carried = true;
     });
@@ -424,6 +443,10 @@ fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<V
             )),
             TilingMode::Maximized => regions.push(Placement::window(window, areas.usable)),
             TilingMode::Fullscreen => regions.push(Placement::window(window, areas.whole)),
+            TilingMode::Dialog => regions.push(Placement::window(
+                window,
+                floating_region(window, areas.usable),
+            )),
         }
     }
 
@@ -452,6 +475,27 @@ fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<V
             }),
     );
     Some(regions)
+}
+
+fn floating_region(window: &Window, area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    let preferred_size = preferred_size_of(window);
+    let size: Size<i32, Logical> = (
+        preferred_size.w.min(area.size.w),
+        preferred_size.h.min(area.size.h),
+    )
+        .into();
+    let centered_offset: Point<i32, Logical> = (
+        (area.size.w - size.w) / 2,
+        (area.size.h - size.h) / 2,
+    )
+        .into();
+    let offset = with_tiling(window, |tiling| tiling.floating_offset).unwrap_or(centered_offset);
+    let offset_within_area: Point<i32, Logical> = (
+        offset.x.clamp(0, area.size.w - size.w),
+        offset.y.clamp(0, area.size.h - size.h),
+    )
+        .into();
+    Rectangle::new(area.loc + offset_within_area, size)
 }
 
 pub fn workspace_fits(workspace: &Workspace, areas: MonitorAreas) -> bool {
@@ -551,6 +595,21 @@ impl Desktop {
             whole: self.space.output_geometry(output)?,
             usable: self.usable_area(output)?,
         })
+    }
+
+    pub fn remember_dialog_location(&self, window: &Window, monitor_index: usize) {
+        let (Some(areas), Some(location)) = (
+            self.monitor_areas(monitor_index),
+            self.space.element_location(window),
+        ) else {
+            return;
+        };
+        let offset: Point<i32, Logical> = (
+            location.x - areas.usable.loc.x,
+            location.y - areas.usable.loc.y,
+        )
+            .into();
+        with_tiling(window, |tiling| tiling.floating_offset = Some(offset));
     }
 
     pub fn retile_monitor(&mut self, monitor_index: usize) {

@@ -13,12 +13,24 @@ use smithay::{
 use crate::{
     focus::KeyboardFocusTarget,
     state::Desktop,
-    tiling::{mark_recently_used, miniature_region, remember_preferred_size},
+    tiling::{
+        TilingMode, mark_recently_used, miniature_region, remember_preferred_size, set_tiling_mode,
+    },
 };
 
 pub struct WindowAwaitingFirstBuffer {
     pub window: Window,
     pub monitor_index: usize,
+}
+
+fn toplevel_is_dialog(toplevel: &ToplevelSurface) -> bool {
+    toplevel.parent().is_some()
+        || with_states(toplevel.wl_surface(), |surface_states| {
+            surface_states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .is_some_and(|toplevel_data| toplevel_data.lock().unwrap().modal)
+        })
 }
 
 fn initial_configure_was_sent(surface: &WlSurface) -> bool {
@@ -142,6 +154,9 @@ impl Desktop {
         }
 
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
+        if awaiting.window.toplevel().is_some_and(toplevel_is_dialog) {
+            set_tiling_mode(&awaiting.window, TilingMode::Dialog);
+        }
         remember_preferred_size(&awaiting.window);
         mark_recently_used(&awaiting.window);
         self.place_window_on_monitor(awaiting.window.clone(), awaiting.monitor_index);

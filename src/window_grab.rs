@@ -288,6 +288,10 @@ impl Desktop {
             return;
         };
         let was_carried = stop_carrying_window(window);
+        let is_floating = tiling_mode(window) == TilingMode::Dialog;
+        if is_floating {
+            self.remember_dialog_location(window, source_index);
+        }
         if source_index != target_index {
             self.transfer_window_between_monitors(window, source_index, target_index);
         } else if was_carried {
@@ -298,6 +302,10 @@ impl Desktop {
         }
         if tiling_mode(window).needs_whole_workspace() {
             self.return_window_to_mosaic(window);
+        }
+        if is_floating {
+            self.retile_monitor(target_index);
+            return;
         }
 
         let Some(monitor_geometry) = self

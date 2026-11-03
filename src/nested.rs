@@ -123,7 +123,7 @@ fn split_window_between_monitors(desktop: &mut Desktop, window_size: Size<i32, P
         let location = (monitor_position as i32 * monitor_width, OUTPUT_ORIGIN.1);
         output.change_current_state(
             Some(mode),
-            Some(WINDOW_TRANSFORM),
+            Some(Transform::Normal),
             None,
             Some(location.into()),
         );

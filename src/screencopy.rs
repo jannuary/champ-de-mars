@@ -8,7 +8,7 @@ use smithay::{
     backend::{
         allocator::Fourcc,
         renderer::{
-            Bind, ExportMem, Offscreen, TextureMapping,
+            Bind, ExportMem, Offscreen,
             damage::OutputDamageTracker,
             gles::{GlesRenderer, GlesTexture},
         },
@@ -256,21 +256,16 @@ fn render_output_to_pixels(
 
     let whole_output = Rectangle::<i32, Buffer>::from_size(buffer_size);
     let mapping = renderer.copy_framebuffer(&framebuffer, whole_output, Fourcc::Abgr8888)?;
-    let rows_are_flipped = mapping.flipped();
     let rendered = renderer.map_texture(&mapping)?;
-    Ok(cropped_xrgb_pixels(
-        rendered,
-        output_size,
-        copy.region,
-        rows_are_flipped,
-    ))
+    Ok(cropped_xrgb_pixels(rendered, output_size, copy.region))
 }
 
+// Smithay's GlesMapping always reports itself as flipped, but rendering with
+// Transform::Normal already reads back with the top row of the output first.
 fn cropped_xrgb_pixels(
     rendered_rgba: &[u8],
     output_size: Size<i32, Physical>,
     region: Rectangle<i32, Physical>,
-    rows_are_flipped: bool,
 ) -> Vec<u8> {
     let bytes_per_pixel = BYTES_PER_PIXEL as usize;
     let output_row_length = output_size.w as usize * bytes_per_pixel;
@@ -278,12 +273,8 @@ fn cropped_xrgb_pixels(
     let region_row_start = region.loc.x as usize * bytes_per_pixel;
 
     let mut pixels = Vec::with_capacity(region_row_length * region.size.h as usize);
-    for region_row in region.loc.y..region.loc.y + region.size.h {
-        let source_row = match rows_are_flipped {
-            true => output_size.h - 1 - region_row,
-            false => region_row,
-        } as usize;
-        let row_start = source_row * output_row_length + region_row_start;
+    for row in region.loc.y..region.loc.y + region.size.h {
+        let row_start = row as usize * output_row_length + region_row_start;
         for rgba in
             rendered_rgba[row_start..row_start + region_row_length].chunks_exact(bytes_per_pixel)
         {

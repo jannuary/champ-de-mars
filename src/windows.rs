@@ -156,6 +156,13 @@ impl Desktop {
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
         if awaiting.window.toplevel().is_some_and(toplevel_is_dialog) {
             set_tiling_mode(&awaiting.window, TilingMode::Dialog);
+            if let Some(parent) = awaiting
+                .window
+                .toplevel()
+                .and_then(|toplevel| toplevel.parent())
+            {
+                self.center_dialog_over_parent(&awaiting.window, &parent, awaiting.monitor_index);
+            }
         }
         remember_preferred_size(&awaiting.window);
         mark_recently_used(&awaiting.window);

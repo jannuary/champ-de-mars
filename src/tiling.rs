@@ -5,7 +5,10 @@ use std::{
 
 use smithay::{
     desktop::Window,
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
         compositor::with_states,
@@ -484,11 +487,8 @@ fn floating_region(window: &Window, area: Rectangle<i32, Logical>) -> Rectangle<
         preferred_size.h.min(area.size.h),
     )
         .into();
-    let centered_offset: Point<i32, Logical> = (
-        (area.size.w - size.w) / 2,
-        (area.size.h - size.h) / 2,
-    )
-        .into();
+    let centered_offset: Point<i32, Logical> =
+        ((area.size.w - size.w) / 2, (area.size.h - size.h) / 2).into();
     let offset = with_tiling(window, |tiling| tiling.floating_offset).unwrap_or(centered_offset);
     let offset_within_area: Point<i32, Logical> = (
         offset.x.clamp(0, area.size.w - size.w),
@@ -610,6 +610,36 @@ impl Desktop {
         )
             .into();
         with_tiling(window, |tiling| tiling.floating_offset = Some(offset));
+    }
+
+    pub fn center_dialog_over_parent(
+        &self,
+        dialog: &Window,
+        parent: &WlSurface,
+        monitor_index: usize,
+    ) {
+        let Some(parent_window) = self.placed_windows().find(|window| {
+            window
+                .toplevel()
+                .is_some_and(|toplevel| toplevel.wl_surface() == parent)
+        }) else {
+            return;
+        };
+        let (Some(areas), Some(parent_geometry)) = (
+            self.monitor_areas(monitor_index),
+            self.space.element_geometry(parent_window),
+        ) else {
+            return;
+        };
+        let dialog_size = dialog.geometry().size;
+        let offset: Point<i32, Logical> = (
+            parent_geometry.loc.x + (parent_geometry.size.w - dialog_size.w) / 2
+                - areas.usable.loc.x,
+            parent_geometry.loc.y + (parent_geometry.size.h - dialog_size.h) / 2
+                - areas.usable.loc.y,
+        )
+            .into();
+        with_tiling(dialog, |tiling| tiling.floating_offset = Some(offset));
     }
 
     pub fn retile_monitor(&mut self, monitor_index: usize) {

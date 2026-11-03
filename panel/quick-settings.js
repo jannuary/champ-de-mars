@@ -200,6 +200,7 @@ export function createQuickSettings(application, monitor, index, notifications, 
     const media = new Gtk.Box({ spacing: 10, css_classes: ['media-card'] });
     const albumArt = new Gtk.Stack({ css_classes: ['album-art'], valign: Gtk.Align.CENTER });
     albumArt.set_size_request(ALBUM_ART_SIZE_PIXELS, ALBUM_ART_SIZE_PIXELS);
+    albumArt.set_overflow(Gtk.Overflow.HIDDEN);
     const albumFallback = image('audio-x-generic-symbolic');
     albumFallback.set_halign(Gtk.Align.CENTER);
     albumFallback.set_valign(Gtk.Align.CENTER);

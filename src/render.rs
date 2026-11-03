@@ -29,8 +29,9 @@ use smithay::{
 
 use crate::{
     layer_shell::{layers_above_windows, layers_below_windows},
+    foreground::{ForegroundElement, compile_foreground},
+    panel::{is_panel_piece, maximized_bar_element, panel_scrim_elements, style_for_piece},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
-    panel::maximized_bar_element,
     screenshot::selection_element,
     state::Desktop,
     tiling::{miniature_region, tiling_mode},
@@ -67,6 +68,7 @@ render_elements! {
     Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Wallpaper=MemoryRenderBufferRenderElement<GlesRenderer>,
     Solid=SolidColorRenderElement,
+    Foreground=ForegroundElement<WaylandSurfaceRenderElement<GlesRenderer>>,
 }
 
 pub fn advertise_dmabuf_support(desktop: &mut Desktop, renderer: &GlesRenderer) {
@@ -386,21 +388,34 @@ fn miniature_elements(
 }
 
 fn layer_elements(
+    desktop: &Desktop,
+    output: &Output,
     renderer: &mut GlesRenderer,
     layers: Vec<(LayerSurface, Rectangle<i32, Logical>)>,
+    foreground_program: Option<&GlesTexProgram>,
 ) -> Vec<DesktopElement> {
     let scale = Scale::from(OUTPUT_SCALE);
     layers
         .into_iter()
         .flat_map(|(layer, geometry)| {
-            layer.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-                renderer,
-                geometry.loc.to_physical_precise_round(scale),
-                scale,
-                FULLY_OPAQUE,
-            )
+            let piece_foreground = is_panel_piece(&layer)
+                .then(|| style_for_piece(desktop, output, layer.namespace()).foreground);
+            layer
+                .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+                    renderer,
+                    geometry.loc.to_physical_precise_round(scale),
+                    scale,
+                    FULLY_OPAQUE,
+                )
+                .into_iter()
+                .map(move |surface| match (piece_foreground, foreground_program) {
+                    (Some(foreground), Some(program)) => DesktopElement::Foreground(
+                        ForegroundElement::new(surface, program.clone(), foreground.rgb()),
+                    ),
+                    _ => DesktopElement::Surface(surface),
+                })
+                .collect::<Vec<_>>()
         })
-        .map(DesktopElement::Surface)
         .collect()
 }
 
@@ -412,17 +427,55 @@ fn top_layer_is_shown(desktop: &Desktop, output: &Output) -> bool {
         .is_some_and(|monitor| monitor.active_workspace().is_fullscreen())
 }
 
+fn foreground_program(desktop: &mut Desktop, renderer: &mut GlesRenderer) -> Option<GlesTexProgram> {
+    desktop
+        .foreground_program
+        .get_or_insert_with(|| compile_foreground(renderer))
+        .clone()
+}
+
+fn without_panel_pieces_unless(
+    layers: Vec<(LayerSurface, Rectangle<i32, Logical>)>,
+    include_panel_pieces: bool,
+) -> Vec<(LayerSurface, Rectangle<i32, Logical>)> {
+    layers
+        .into_iter()
+        .filter(|(layer, _)| include_panel_pieces || !is_panel_piece(layer))
+        .collect()
+}
+
 pub fn desktop_elements(
     desktop: &mut Desktop,
     output: &Output,
     renderer: &mut GlesRenderer,
+    include_panel_pieces: bool,
 ) -> Result<Vec<DesktopElement>, DamageError<GlesError>> {
     let cursor_elements = cursor_elements(desktop, output, renderer);
-    let layers_above = layer_elements(
-        renderer,
+    let foreground = foreground_program(desktop, renderer);
+    let layers_above_list = without_panel_pieces_unless(
         layers_above_windows(output, top_layer_is_shown(desktop, output)),
+        include_panel_pieces,
     );
-    let layers_below = layer_elements(renderer, layers_below_windows(output));
+    let layers_above = layer_elements(
+        desktop,
+        output,
+        renderer,
+        layers_above_list,
+        foreground.as_ref(),
+    );
+    let panel_scrims = match include_panel_pieces {
+        true => panel_scrim_elements(desktop, output),
+        false => Vec::new(),
+    };
+    let layers_below_list =
+        without_panel_pieces_unless(layers_below_windows(output), include_panel_pieces);
+    let layers_below = layer_elements(
+        desktop,
+        output,
+        renderer,
+        layers_below_list,
+        foreground.as_ref(),
+    );
     let rounded_corners = rounded_corners_program(desktop, renderer);
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Ok(Vec::new());
@@ -565,6 +618,7 @@ pub fn desktop_elements(
         .into_iter()
         .chain(cursor_elements.into_iter().map(DesktopElement::from))
         .chain(layers_above)
+        .chain(panel_scrims.into_iter().map(DesktopElement::Solid))
         .chain(maximized_bar_element(desktop, output).map(DesktopElement::Solid))
         .chain(workspace_elements)
         .chain(layers_below)
@@ -580,7 +634,7 @@ pub fn render_desktop<'tracker>(
     buffer_age: usize,
     damage_tracker: &'tracker mut OutputDamageTracker,
 ) -> Result<RenderOutputResult<'tracker>, DamageError<GlesError>> {
-    let elements_front_to_back = desktop_elements(desktop, output, renderer)?;
+    let elements_front_to_back = desktop_elements(desktop, output, renderer, true)?;
     damage_tracker.render_output(
         renderer,
         framebuffer,
@@ -610,7 +664,7 @@ pub fn render_monitors_side_by_side<'tracker>(
             continue;
         };
         let output_origin = output_geometry.loc.to_physical(OUTPUT_SCALE as i32);
-        let monitor_elements = desktop_elements(desktop, output, renderer)?;
+        let monitor_elements = desktop_elements(desktop, output, renderer, true)?;
         for element in monitor_elements {
             let is_cursor = matches!(element, DesktopElement::Cursor(_));
             let relocated =

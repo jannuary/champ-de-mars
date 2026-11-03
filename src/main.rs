@@ -1,6 +1,7 @@
 mod cursor;
 mod custom_shortcuts;
 mod focus;
+mod foreground;
 mod graphical_session;
 mod input;
 mod keymap;

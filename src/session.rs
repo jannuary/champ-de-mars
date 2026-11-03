@@ -30,6 +30,7 @@ use smithay::{
 use crate::{
     render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
+    panel::refresh_panel_styles,
     screenshot::save_pending_screenshot,
     state::{AfterDispatch, Desktop},
 };
@@ -336,6 +337,7 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
         ScreencopyMoment::ClientAsked,
     );
     save_pending_screenshot(desktop, &mut backend_ref.renderer);
+    refresh_panel_styles(desktop, &mut backend_ref.renderer);
 
     for display_index in 0..backend_ref.displays.len() {
         let display = &mut backend_ref.displays[display_index];

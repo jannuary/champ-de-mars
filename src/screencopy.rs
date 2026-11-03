@@ -231,11 +231,12 @@ pub fn render_output_region(
     output: &Output,
     region: Rectangle<i32, Physical>,
     draws_cursor: bool,
+    include_panel_pieces: bool,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     let output_size = desktop
         .output_size(&output)
         .ok_or("the captured output is gone")?;
-    let elements: Vec<DesktopElement> = desktop_elements(desktop, &output, renderer)
+    let elements: Vec<DesktopElement> = desktop_elements(desktop, &output, renderer, include_panel_pieces)
         .map_err(|render_error| format!("{render_error:?}"))?
         .into_iter()
         .filter(|element| draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
@@ -318,7 +319,7 @@ pub fn complete_pending_screencopies(
     desktop.pending_screencopies = waiting;
 
     for copy in ready {
-        let copied = render_output_region(desktop, renderer, &copy.output, copy.region, copy.draws_cursor)
+        let copied = render_output_region(desktop, renderer, &copy.output, copy.region, copy.draws_cursor, true)
             .and_then(|pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size));
         match copied {
             Ok(()) => report_copied(&copy),

@@ -59,7 +59,7 @@ fn capture_region_to_png(
     output: &Output,
     region: Rectangle<i32, Physical>,
 ) -> Result<PathBuf, Box<dyn Error>> {
-    let bgra_pixels = render_output_region(desktop, renderer, output, region, false)?;
+    let bgra_pixels = render_output_region(desktop, renderer, output, region, false, true)?;
     let rgba_pixels: Vec<u8> = bgra_pixels
         .chunks_exact(BYTES_PER_PIXEL)
         .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], OPAQUE_ALPHA])

@@ -1,4 +1,4 @@
-use std::{error::Error, ffi::OsString, process::Command, sync::Arc, time::Instant};
+use std::{collections::HashMap, error::Error, ffi::OsString, process::Command, sync::Arc, time::Instant};
 
 use smithay::{
     backend::{
@@ -43,6 +43,7 @@ use crate::{
     graphical_session,
     input::CompositorModifier,
     keymap::SystemKeymap,
+    panel::PanelStyle,
     render::new_fallback_cursor_buffer,
     resize::WindowResize,
     screenshot::RegionSelection,
@@ -93,6 +94,9 @@ pub struct Desktop {
     pub x_display: Option<u32>,
     pub pending_startup: Option<PendingStartup>,
     pub rounded_corners: Option<Option<GlesTexProgram>>,
+    pub foreground_program: Option<Option<GlesTexProgram>>,
+    pub panel_styles: HashMap<String, PanelStyle>,
+    pub last_panel_sample: Option<Instant>,
     pub shm_state: ShmState,
     pub dmabuf_state: DmabufState,
     pub seat_state: SeatState<Desktop>,
@@ -162,6 +166,9 @@ impl Desktop {
             x_display: None,
             pending_startup: None,
             rounded_corners: None,
+            foreground_program: None,
+            panel_styles: HashMap::new(),
+            last_panel_sample: None,
             shm_state: ShmState::new::<Desktop>(&display_handle, Vec::new()),
             dmabuf_state: DmabufState::new(),
             seat_state,

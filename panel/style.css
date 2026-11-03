@@ -127,6 +127,10 @@ window {
   padding: 14px;
 }
 
+.media-card {
+  padding: 6px 10px 6px 6px;
+}
+
 .notification-card {
   background: #505050;
 }

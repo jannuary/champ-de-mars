@@ -159,11 +159,12 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for RoundedElem
 
         let pixels_per_texel_x = dst.size.w as f64 / src.size.w;
         let pixels_per_texel_y = dst.size.h as f64 / src.size.h;
+        let element_source = self.inner.src();
         let texture_to_pixels = UniformValue::_4f(
             (self.texture_size.w * pixels_per_texel_x) as f32,
             (self.texture_size.h * pixels_per_texel_y) as f32,
-            (-src.loc.x * pixels_per_texel_x) as f32,
-            (-src.loc.y * pixels_per_texel_y) as f32,
+            (-element_source.loc.x * pixels_per_texel_x) as f32,
+            (-element_source.loc.y * pixels_per_texel_y) as f32,
         );
         let origin = self.inner.geometry(Scale::from(UNSCALED)).loc.to_f64();
         let window = rounding.window_rectangle;

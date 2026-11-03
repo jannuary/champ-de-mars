@@ -15,7 +15,7 @@ use crate::{
     state::Desktop,
     tiling::{
         dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
-        remember_preferred_size,
+        remember_preferred_size, start_spawn_animation,
     },
 };
 
@@ -178,6 +178,7 @@ impl Desktop {
         }
         remember_preferred_size(&awaiting.window);
         mark_recently_used(&awaiting.window);
+        start_spawn_animation(&awaiting.window);
         self.place_window_on_monitor(awaiting.window.clone(), monitor_index);
         self.focus_window(Some(&awaiting.window));
     }

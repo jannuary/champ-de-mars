@@ -78,6 +78,7 @@ When even that isn't enough, the window you used longest ago becomes a miniature
 - When one of two quarters leaves, the other grows back to the whole half.
 - Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back.
 - Windows have 12 px rounded corners in a squircle shape, the curve x⁴ + y⁴ = r⁴, except while maximized or fullscreen. Miniatures get the same corners scaled down with them.
+- A new window scales out of nothing with a gentle spring and fades in over a quarter of a second, then settles.
 
 ## GNOME integration
 

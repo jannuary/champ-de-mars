@@ -64,6 +64,7 @@ struct WindowTiling {
     resize_location: Option<Point<i32, Logical>>,
     rubber_frame: Option<Rectangle<i32, Logical>>,
     rubber_spring: Option<RubberSpring>,
+    spawned_at: Option<Instant>,
 }
 
 impl WindowTiling {
@@ -237,6 +238,7 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             resize_location: None,
             rubber_frame: None,
             rubber_spring: None,
+            spawned_at: None,
         })
     });
     read(&mut tiling.borrow_mut())
@@ -370,6 +372,54 @@ pub fn rubber_band_frame(window: &Window) -> Option<Rectangle<i32, Logical>> {
             Some(spring) => Some(spring.frame_now()),
             None => tiling.rubber_frame,
         }
+    })
+}
+
+const SPAWN_SPRING_FREQUENCY_PER_SECOND: f64 = 2.0;
+const SPAWN_SPRING_DAMPING_RATIO: f64 = 0.75;
+const SPAWN_FADE_DURATION: Duration = Duration::from_millis(250);
+const SPAWN_ANIMATION_DURATION: Duration = Duration::from_millis(800);
+
+pub struct SpawnAppearance {
+    pub scale: f64,
+    pub alpha: f32,
+}
+
+fn spawn_spring_scale(elapsed_seconds: f64) -> f64 {
+    let angular_frequency = std::f64::consts::TAU * SPAWN_SPRING_FREQUENCY_PER_SECOND;
+    let damping = SPAWN_SPRING_DAMPING_RATIO;
+    let damped_frequency = angular_frequency * (1.0 - damping * damping).sqrt();
+    let decay = (-damping * angular_frequency * elapsed_seconds).exp();
+    let oscillation = (damped_frequency * elapsed_seconds).cos()
+        + (damping * angular_frequency / damped_frequency) * (damped_frequency * elapsed_seconds).sin();
+    1.0 - decay * oscillation
+}
+
+pub fn start_spawn_animation(window: &Window) {
+    with_tiling(window, |tiling| tiling.spawned_at = Some(Instant::now()));
+}
+
+pub fn spawn_appearance(window: &Window) -> Option<SpawnAppearance> {
+    with_tiling(window, |tiling| {
+        let started_at = tiling.spawned_at?;
+        let elapsed = started_at.elapsed();
+        if elapsed >= SPAWN_ANIMATION_DURATION {
+            tiling.spawned_at = None;
+            return None;
+        }
+        let fade_progress = (elapsed.as_secs_f64() / SPAWN_FADE_DURATION.as_secs_f64()).min(1.0);
+        Some(SpawnAppearance {
+            scale: spawn_spring_scale(elapsed.as_secs_f64()).max(0.0),
+            alpha: (1.0 - (1.0 - fade_progress).powi(2)) as f32,
+        })
+    })
+}
+
+pub fn spawn_animation_is_running(window: &Window) -> bool {
+    with_tiling(window, |tiling| {
+        tiling
+            .spawned_at
+            .is_some_and(|started_at| started_at.elapsed() < SPAWN_ANIMATION_DURATION)
     })
 }
 

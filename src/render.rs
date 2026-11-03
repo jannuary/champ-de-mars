@@ -23,7 +23,7 @@ use smithay::{
     output::Output,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     render_elements,
-    utils::{Logical, Physical, Point, Rectangle, Scale},
+    utils::{Logical, Physical, Point, Rectangle, Scale, Size},
     wayland::{compositor::with_states, dmabuf::DmabufFeedbackBuilder, seat::WaylandFocus},
 };
 
@@ -38,8 +38,8 @@ use crate::{
     },
     state::Desktop,
     tiling::{
-        miniature_region, rubber_band_frame, rubber_band_is_moving,
-        tiling_mode,
+        miniature_region, rubber_band_frame, rubber_band_is_moving, spawn_animation_is_running,
+        spawn_appearance, SpawnAppearance, tiling_mode,
     },
     workspaces::WORKSPACE_SLIDE_DURATION,
 };
@@ -66,7 +66,7 @@ render_elements! {
     pub WorkspaceElement<=GlesRenderer>;
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
-    Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
+    Scaled=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Rubber=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
 }
 
@@ -309,6 +309,64 @@ fn rubber_band_surface_elements(
     .collect()
 }
 
+fn spawning_window_elements(
+    window: &Window,
+    surface: &WlSurface,
+    location: Point<i32, Logical>,
+    output_geometry: Rectangle<i32, Logical>,
+    appearance: SpawnAppearance,
+    renderer: &mut GlesRenderer,
+    rounded_corners: Option<&GlesTexProgram>,
+) -> Vec<WorkspaceElement> {
+    let scale = Scale::from(OUTPUT_SCALE);
+    let geometry = window.geometry();
+    let render_location =
+        (location - geometry.loc - output_geometry.loc).to_physical_precise_round(scale);
+    let window_rectangle = Rectangle::new(
+        (location - output_geometry.loc).to_f64().to_physical(scale),
+        geometry.size.to_f64().to_physical(scale),
+    );
+    let center = Point::<f64, Physical>::from((
+        window_rectangle.loc.x + window_rectangle.size.w / 2.0,
+        window_rectangle.loc.y + window_rectangle.size.h / 2.0,
+    ));
+    let scaled_rectangle = Rectangle::new(
+        Point::from((
+            center.x + (window_rectangle.loc.x - center.x) * appearance.scale,
+            center.y + (window_rectangle.loc.y - center.y) * appearance.scale,
+        )),
+        Size::from((
+            window_rectangle.size.w * appearance.scale,
+            window_rectangle.size.h * appearance.scale,
+        )),
+    );
+    let surface_elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
+        renderer,
+        surface,
+        render_location,
+        scale,
+        appearance.alpha,
+        Kind::Unspecified,
+    );
+    surface_elements
+        .into_iter()
+        .map(|surface_element| {
+            let size = texture_size(&surface_element);
+            let rounding = rounded_corners.map(|program| Rounding {
+                program: program.clone(),
+                window_rectangle: scaled_rectangle,
+                corner_radius: CORNER_RADIUS * appearance.scale * OUTPUT_SCALE,
+            });
+            let scaled = RescaleRenderElement::from_element(
+                surface_element,
+                center.to_i32_round(),
+                appearance.scale,
+            );
+            WorkspaceElement::Scaled(RoundedElement::new(scaled, size, rounding))
+        })
+        .collect()
+}
+
 fn window_elements(
     desktop: &Desktop,
     windows_front_to_back: Vec<(Window, Point<i32, Logical>)>,
@@ -334,6 +392,20 @@ fn window_elements(
                 output_geometry.loc,
             );
             elements.extend(rubber_elements.into_iter().map(WorkspaceElement::Rubber));
+            continue;
+        }
+        if let Some(appearance) = spawn_appearance(&window) {
+            let rounded_corners =
+                rounded_corners.filter(|_| window_has_rounded_corners(desktop, &window));
+            elements.extend(spawning_window_elements(
+                &window,
+                &surface,
+                location,
+                output_geometry,
+                appearance,
+                renderer,
+                rounded_corners,
+            ));
             continue;
         }
         let geometry = window.geometry();
@@ -709,10 +781,10 @@ pub fn desktop_elements(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let rubber_band_is_moving = monitor
+    let window_is_animating = monitor
         .into_iter()
         .flat_map(|monitor| monitor.active_workspace().windows_bottom_to_top.iter())
-        .any(rubber_band_is_moving);
+        .any(|window| rubber_band_is_moving(window) || spawn_animation_is_running(window));
     let swap_animation_active = monitor
         .and_then(|monitor| monitor.window_swap_animation.as_ref())
         .is_some_and(|animation| !animation.is_finished());
@@ -754,7 +826,7 @@ pub fn desktop_elements(
             rounded_corners.as_ref(),
         )
         .into_iter()
-        .map(WorkspaceElement::Miniature),
+        .map(WorkspaceElement::Scaled),
     );
     let crop = Rectangle::from_size(output_geometry.size.to_physical(OUTPUT_SCALE as i32));
     let wrap = |element, offset| {
@@ -796,7 +868,7 @@ pub fn desktop_elements(
                 rounded_corners.as_ref(),
             )
             .into_iter()
-            .map(WorkspaceElement::Miniature),
+            .map(WorkspaceElement::Scaled),
         );
         workspace_elements.extend(
             outgoing
@@ -805,7 +877,7 @@ pub fn desktop_elements(
         );
         desktop.redraw_requested = true;
     }
-    if swap_animation_active || drag_animation_active || rubber_band_is_moving {
+    if swap_animation_active || drag_animation_active || window_is_animating {
         desktop.redraw_requested = true;
     }
     if progress >= 1.0 || !swap_animation_active {

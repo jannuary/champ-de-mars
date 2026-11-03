@@ -240,7 +240,9 @@ function watchWorkspaces() {
 }
 
 function pieceWindow(gdkMonitor, namespace, anchor, children) {
-    const box = new Gtk.Box({ spacing: 12, css_classes: ['panel-piece'] });
+    const pieceClasses = ['panel-piece'];
+    if (anchor & Astal.WindowAnchor.RIGHT) pieceClasses.push('panel-piece-right');
+    const box = new Gtk.Box({ spacing: 12, css_classes: pieceClasses });
     children.forEach((child) => box.append(child));
     const window = new Astal.Window({
         application: application,
@@ -251,7 +253,7 @@ function pieceWindow(gdkMonitor, namespace, anchor, children) {
         layer: Astal.Layer.TOP,
         margin_top: PIECE_TOP_MARGIN_PIXELS,
         margin_left: anchor & Astal.WindowAnchor.LEFT ? PIECE_SIDE_MARGIN_PIXELS : 0,
-        margin_right: anchor & Astal.WindowAnchor.RIGHT ? PIECE_SIDE_MARGIN_PIXELS : 0,
+        margin_right: 0,
         child: box,
     });
     window.present();

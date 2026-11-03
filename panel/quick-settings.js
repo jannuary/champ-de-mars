@@ -12,7 +12,7 @@ const MENU_WIDTH_PIXELS = 390;
 const MENU_CLOSE_DELAY_MILLISECONDS = 350;
 const MENU_TOP_MARGIN_PIXELS = 40;
 const MENU_SIDE_MARGIN_PIXELS = 6;
-const PANEL_HORIZONTAL_PADDING_PIXELS = 12;
+const STATUS_HOVER_PADDING_PIXELS = 8;
 const REFRESH_SECONDS = 2;
 const PERCENTAGE_MULTIPLIER = 100;
 const AUDIO_SINK = '@DEFAULT_AUDIO_SINK@';
@@ -149,7 +149,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         const width = overlay.get_allocated_width();
         const overMenu = x >= width - MENU_SIDE_MARGIN_PIXELS - root.get_allocated_width()
             && y >= MENU_TOP_MARGIN_PIXELS && y < MENU_TOP_MARGIN_PIXELS + root.get_allocated_height();
-        const overAnchor = x >= width - MENU_SIDE_MARGIN_PIXELS - PANEL_HORIZONTAL_PADDING_PIXELS - anchor.get_allocated_width()
+        const overAnchor = x >= width - anchor.get_allocated_width() - STATUS_HOVER_PADDING_PIXELS * 2
             && y < MENU_TOP_MARGIN_PIXELS;
         if (overMenu || overAnchor) cancelClose();
         else scheduleClose();

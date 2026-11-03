@@ -56,6 +56,7 @@ enum CompositorAction {
     SpawnTerminal,
     StartRegionScreenshot,
     CancelRegionScreenshot,
+    CycleKeyboardLayout,
     RunCustomShortcut(String),
     FocusNextWindow,
     CloseFocusedWindow,
@@ -126,6 +127,7 @@ fn compositor_action_for_keysym(
         Keysym::n => Some(CompositorAction::FocusNextWindow),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
         Keysym::S if shift_is_held => Some(CompositorAction::StartRegionScreenshot),
+        Keysym::space if shift_is_held => Some(CompositorAction::CycleKeyboardLayout),
         Keysym::E => Some(CompositorAction::Quit),
         _ => None,
     }
@@ -187,6 +189,7 @@ impl Desktop {
         if let Some(compositor_action) = compositor_action {
             self.run_compositor_action(compositor_action);
         }
+        self.publish_keyboard_layout();
     }
 
     fn run_compositor_action(&mut self, compositor_action: CompositorAction) {
@@ -194,6 +197,7 @@ impl Desktop {
             CompositorAction::SpawnTerminal => self.spawn_terminal(),
             CompositorAction::StartRegionScreenshot => self.start_region_screenshot(),
             CompositorAction::CancelRegionScreenshot => self.cancel_region_screenshot(),
+            CompositorAction::CycleKeyboardLayout => self.cycle_keyboard_layout(),
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),

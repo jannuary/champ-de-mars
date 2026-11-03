@@ -96,6 +96,7 @@ pub struct Desktop {
     pub pending_startup: Option<PendingStartup>,
     pub rounded_corners: Option<Option<GlesTexProgram>>,
     pub foreground_program: Option<Option<GlesTexProgram>>,
+    pub published_keyboard_layout: Option<u32>,
     pub workspace_protocol: WorkspaceProtocolState,
     pub panel_styles: HashMap<String, PanelStyle>,
     pub last_panel_sample: Option<Instant>,
@@ -170,6 +171,7 @@ impl Desktop {
             pending_startup: None,
             rounded_corners: None,
             foreground_program: None,
+            published_keyboard_layout: None,
             workspace_protocol: WorkspaceProtocolState::default(),
             panel_styles: HashMap::new(),
             last_panel_sample: None,
@@ -195,6 +197,7 @@ impl Desktop {
     }
 
     pub fn finish_startup(&mut self) {
+        self.publish_keyboard_layout();
         let Some(startup) = self.pending_startup.take() else {
             return;
         };

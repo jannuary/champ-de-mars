@@ -19,6 +19,10 @@ const CLOCK_REFRESH_SECONDS = 1;
 const VOLUME_REFRESH_SECONDS = 1;
 const SINK = '@DEFAULT_AUDIO_SINK@';
 const KEYBOARD_CONFIGURATION_PATH = '/etc/X11/xorg.conf.d/00-keyboard.conf';
+const KEYBOARD_LAYOUT_STATE_PATH = GLib.build_filenamev([
+    GLib.get_user_runtime_dir(),
+    `champ-de-mars-${GLib.getenv('WAYLAND_DISPLAY')}.keyboard-layout`,
+]);
 const ENGLISH_LAYOUT = 'us';
 const WORKSPACE_DOT_CLASS = 'workspace-dot';
 const WORKSPACE_DOT_DIAMETER_PIXELS = 6;
@@ -36,6 +40,7 @@ const network = AstalNetwork.get_default();
 const battery = AstalBattery.get_default();
 const bluetooth = AstalBluetooth.get_default();
 const workspaceBoxesByConnector = new Map();
+const keyboardLayoutMonitors = [];
 
 function clockLabel() {
     const label = new Gtk.Label({ css_classes: ['panel-text'] });
@@ -48,12 +53,26 @@ function clockLabel() {
     return label;
 }
 
+function fileText(path) {
+    try {
+        return new TextDecoder().decode(Gio.File.new_for_path(path).load_contents(null)[1]);
+    } catch {
+        return '';
+    }
+}
+
 function keyboardLayoutLabel() {
-    const configuration = new TextDecoder().decode(Gio.File.new_for_path(KEYBOARD_CONFIGURATION_PATH).load_contents(null)[1]);
-    const layouts = configuration.match(/"XkbLayout"\s+"([^"]+)"/)?.[1].split(',') ?? [ENGLISH_LAYOUT];
-    const layout = layouts[0];
-    const text = layout === ENGLISH_LAYOUT ? 'EN' : layout.toUpperCase();
-    return new Gtk.Label({ label: text, css_classes: ['panel-text'] });
+    const layouts = fileText(KEYBOARD_CONFIGURATION_PATH).match(/"XkbLayout"\s+"([^"]+)"/)?.[1].split(',') ?? [ENGLISH_LAYOUT];
+    const label = new Gtk.Label({ css_classes: ['panel-text'] });
+    const refresh = () => {
+        const layout = layouts[parseInt(fileText(KEYBOARD_LAYOUT_STATE_PATH)) || 0] ?? ENGLISH_LAYOUT;
+        label.set_label(layout === ENGLISH_LAYOUT ? 'EN' : layout.toUpperCase());
+    };
+    refresh();
+    const monitor = Gio.File.new_for_path(KEYBOARD_LAYOUT_STATE_PATH).monitor_file(Gio.FileMonitorFlags.NONE, null);
+    monitor.connect('changed', refresh);
+    keyboardLayoutMonitors.push(monitor);
+    return label;
 }
 
 function commandOutput(commandLine) {

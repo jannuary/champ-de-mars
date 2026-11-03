@@ -60,6 +60,10 @@ DIALOG_RESIZE_DISTANCE_PIXELS = 40
 SELECTION_COLOR_TOLERANCE = 3
 PREMULTIPLIED_SELECTION_COLOR = (0.05, 0.1375, 0.25, 0.25)
 SCREENSHOT_DIMMING_OPACITY = 0.5
+LIVE_RESIZE_DISTANCE_PIXELS = 40
+# While it is being resized, the client draws about 6 pixels above and left of the geometry
+# the compositor places, so the measured edge sits that far from the pointer's edge.
+CLIENT_RESIZE_DRAWING_OFFSET_PIXELS = 6
 COLOR_CHANNEL_MAXIMUM = 255
 DIALOG_REACTION_SETTLE_SECONDS = 1.0
 DOUBLE_CLICK_PRESS_COUNT = 2
@@ -81,6 +85,7 @@ WINDOW_SPACING = 8
 CARRIED_DRAG_DISTANCE = 100
 DRAGGED_WINDOW_MARGIN = 30
 JUST_OUTSIDE_WINDOW_EDGE = 3
+EDGE_FOLLOW_TOLERANCE_PIXELS = JUST_OUTSIDE_WINDOW_EDGE + CLIENT_RESIZE_DRAWING_OFFSET_PIXELS
 WALLPAPER_SPOT_ON_LEFT_MONITOR = (60, 60)
 GRIM_REGION_IN_RIGHT_MONITOR = (1250, 120, 1550, 620)
 GRIM_CAPTURE_MAXIMUM_DIFFERENCE_RATIO = 0.01
@@ -557,6 +562,55 @@ def check_outside_selection_is_dimmed(scenario: Scenario, outside_point: tuple[i
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
+def check_resize_moves_the_grabbed_edge_live(scenario: Scenario, dragged_from_the_left: bool) -> None:
+    start = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+    if start is None:
+        raise RuntimeError("no window on the right monitor to resize")
+    grabbed_index = 0 if dragged_from_the_left else 1
+    far_index = grabbed_index + 2
+    center_x, center_y = center_of(start)
+    grab_point = (
+        (start[0] - JUST_OUTSIDE_WINDOW_EDGE, center_y)
+        if dragged_from_the_left
+        else (center_x, start[1] - JUST_OUTSIDE_WINDOW_EDGE)
+    )
+    move_pointer(grab_point)
+    send_pointer_button("PRESSED")
+    for step in range(1, DRAG_STEP_COUNT + 1):
+        distance = LIVE_RESIZE_DISTANCE_PIXELS * step // DRAG_STEP_COUNT
+        pointer = (
+            (grab_point[0] - distance, grab_point[1])
+            if dragged_from_the_left
+            else (grab_point[0], grab_point[1] - distance)
+        )
+        shell_eval(f"e2ePointer.notify_absolute_motion(e2eClutter.CURRENT_TIME, {pointer[0]}, {pointer[1]})")
+        expected_edge = pointer[grabbed_index] + JUST_OUTSIDE_WINDOW_EDGE
+        wait_for_edges_to_follow(scenario, grabbed_index, expected_edge, far_index, start[far_index], step == DRAG_STEP_COUNT)
+    send_pointer_button("RELEASED")
+    scenario.wait_for_settled("the window settles into the mosaic after letting go", lambda screen: True)
+    edge = "left" if dragged_from_the_left else "top"
+    print(f"ok: dragging the {edge} edge moves that edge with the pointer while the opposite edge stays", flush=True)
+
+
+def wait_for_edges_to_follow(
+    scenario: Scenario, grabbed_index: int, expected_edge: int, far_index: int, far_edge: int, is_final_step: bool
+) -> None:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while True:
+        bounds = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+        if bounds and has_followed(bounds[grabbed_index], expected_edge, is_final_step) and nearly_equal(bounds[far_index], far_edge):
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the window is {bounds}; its dragged edge should be at {expected_edge} and its far edge at {far_edge}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+
+
+def has_followed(edge: int, expected_edge: int, is_final_step: bool) -> bool:
+    if is_final_step:
+        return abs(edge - expected_edge) <= EDGE_FOLLOW_TOLERANCE_PIXELS
+    return edge <= expected_edge + EDGE_FOLLOW_TOLERANCE_PIXELS
+
+
 def check_keyboard_layout_switch() -> None:
     state_path = Path(os.environ["XDG_RUNTIME_DIR"]) / f"champ-de-mars-{compositor_socket_name()}.keyboard-layout"
 
@@ -845,16 +899,16 @@ def check_modifier_resize(scenario: Scenario) -> None:
     send_pointer_button("PRESSED", CLUTTER_SECONDARY_BUTTON)
     move_pointer_in_steps(lower_right_corner_area, resized_to)
 
-    def grew_and_stayed_centered(screen: Image.Image) -> bool:
+    def grew_from_its_top_left_corner(screen: Image.Image) -> bool:
         bounds = window_bounds(screen, LEFT_MONITOR)
         return (
             nearly_equal(size_of(bounds)[0], start_width + MODIFIER_RESIZE_GROWTH[0])
             and nearly_equal(size_of(bounds)[1], start_height + MODIFIER_RESIZE_GROWTH[1])
-            and nearly_equal(center_of(bounds)[0], MONITOR_WIDTH // 2)
-            and nearly_equal(center_of(bounds)[1], HOST_HEIGHT // 2)
+            and nearly_equal(bounds[0], start_bounds[0])
+            and nearly_equal(bounds[1], start_bounds[1])
         )
 
-    screen = scenario.wait_for_settled("the resize button grows the window live, and the mosaic keeps it centred", grew_and_stayed_centered)
+    screen = scenario.wait_for_settled("the resize button grows the window live, keeping its top-left corner", grew_from_its_top_left_corner)
     save_cursor_artifact(cursor_crop(screen, resized_to), "resize")
     send_pointer_button("RELEASED", CLUTTER_SECONDARY_BUTTON)
     send_key(KEY_LEFT_ALT, "RELEASED")
@@ -1249,6 +1303,14 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
         "both monitors show the wallpaper once every window is closed",
         lambda screen: shows_wallpaper(screen, LEFT_MONITOR) and shows_wallpaper(screen, RIGHT_MONITOR),
     )
+
+    move_pointer(RIGHT_MONITOR_CENTER)
+    press_keys(KEY_LEFT_ALT, KEY_RETURN)
+    scenario.wait_for_settled("a new editor opens alone on the right monitor", lambda screen: shows_window(screen, RIGHT_MONITOR))
+    check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=True)
+    check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=False)
+    press_keys(KEY_LEFT_ALT, KEY_Q)
+    scenario.wait_for_settled("closing the new editor leaves the right monitor empty", lambda screen: shows_wallpaper(screen, RIGHT_MONITOR))
 
     press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_E)
     exit_status = compositor.wait(timeout=STEP_TIMEOUT_SECONDS)

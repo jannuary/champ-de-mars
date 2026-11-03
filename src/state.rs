@@ -50,6 +50,7 @@ use crate::{
     screencopy::{PendingScreencopy, advertise_screencopy},
     wallpaper::Wallpaper,
     windows::WindowAwaitingFirstBuffer,
+    workspace_protocol::{WorkspaceProtocolState, advertise_workspace_protocol},
     workspaces::Monitor,
 };
 
@@ -95,6 +96,7 @@ pub struct Desktop {
     pub pending_startup: Option<PendingStartup>,
     pub rounded_corners: Option<Option<GlesTexProgram>>,
     pub foreground_program: Option<Option<GlesTexProgram>>,
+    pub workspace_protocol: WorkspaceProtocolState,
     pub panel_styles: HashMap<String, PanelStyle>,
     pub last_panel_sample: Option<Instant>,
     pub shm_state: ShmState,
@@ -137,6 +139,7 @@ impl Desktop {
         OutputManagerState::new_with_xdg_output::<Desktop>(&display_handle);
         CursorShapeManagerState::new::<Desktop>(&display_handle);
         advertise_screencopy(&display_handle);
+        advertise_workspace_protocol(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
 
@@ -167,6 +170,7 @@ impl Desktop {
             pending_startup: None,
             rounded_corners: None,
             foreground_program: None,
+            workspace_protocol: WorkspaceProtocolState::default(),
             panel_styles: HashMap::new(),
             last_panel_sample: None,
             shm_state: ShmState::new::<Desktop>(&display_handle, Vec::new()),

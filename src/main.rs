@@ -20,6 +20,7 @@ mod state;
 mod tiling;
 mod wallpaper;
 mod window_grab;
+mod workspace_protocol;
 mod windows;
 mod workspaces;
 mod xwayland;

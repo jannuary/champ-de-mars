@@ -49,6 +49,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or to a quarter if a window is already there, or back to the mosaic if it's on that side already |
 | Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it. In a quarter, move it to the other quarter on its side |
 | Super+Alt+arrows | Swap the focused window with its neighbour (Ctrl+Alt+arrows in a window) |
+| Mod+Shift+S | Select a region with the left mouse button and save it to `~/Pictures/Screenshots`; Escape cancels |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 

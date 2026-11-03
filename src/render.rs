@@ -31,6 +31,7 @@ use crate::{
     layer_shell::{layers_above_windows, layers_below_windows},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
     state::Desktop,
+    screenshot::selection_element,
     tiling::{miniature_region, tiling_mode},
     workspaces::WORKSPACE_SLIDE_DURATION,
 };
@@ -64,6 +65,7 @@ render_elements! {
     Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Wallpaper=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Selection=SolidColorRenderElement,
 }
 
 pub fn advertise_dmabuf_support(desktop: &mut Desktop, renderer: &GlesRenderer) {
@@ -543,9 +545,10 @@ pub fn desktop_elements(
     let wallpaper_element =
         wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
 
-    Ok(cursor_elements
+    Ok(selection_element(desktop, output)
+        .map(DesktopElement::Selection)
         .into_iter()
-        .map(DesktopElement::from)
+        .chain(cursor_elements.into_iter().map(DesktopElement::from))
         .chain(layers_above)
         .chain(workspace_elements)
         .chain(layers_below)

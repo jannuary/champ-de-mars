@@ -32,6 +32,7 @@ use smithay::{
         socket::ListeningSocketSource,
         xwayland_shell::XWaylandShellState,
     },
+    utils::{Logical, Rectangle},
     xwayland::{X11Wm, XWaylandClientData},
 };
 
@@ -43,6 +44,7 @@ use crate::{
     keymap::SystemKeymap,
     render::new_fallback_cursor_buffer,
     resize::WindowResize,
+    screenshot::RegionSelection,
     screencopy::{PendingScreencopy, advertise_screencopy},
     wallpaper::Wallpaper,
     windows::WindowAwaitingFirstBuffer,
@@ -103,6 +105,8 @@ pub struct Desktop {
     pub compositor_modifier: CompositorModifier,
     pub redraw_requested: bool,
     pub pending_screencopies: Vec<PendingScreencopy>,
+    pub region_selection: Option<RegionSelection>,
+    pub pending_screenshot: Option<Rectangle<i32, Logical>>,
 }
 
 impl Desktop {
@@ -168,6 +172,8 @@ impl Desktop {
             compositor_modifier,
             redraw_requested: true,
             pending_screencopies: Vec::new(),
+            region_selection: None,
+            pending_screenshot: None,
             display_handle,
         })
     }

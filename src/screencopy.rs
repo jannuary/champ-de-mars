@@ -225,18 +225,20 @@ fn write_pixels_to_buffer(
     Ok(())
 }
 
-fn render_output_to_pixels(
+pub fn render_output_region(
     desktop: &mut Desktop,
     renderer: &mut GlesRenderer,
-    copy: &PendingScreencopy,
+    output: &Output,
+    region: Rectangle<i32, Physical>,
+    draws_cursor: bool,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     let output_size = desktop
-        .output_size(&copy.output)
+        .output_size(&output)
         .ok_or("the captured output is gone")?;
-    let elements: Vec<DesktopElement> = desktop_elements(desktop, &copy.output, renderer)
+    let elements: Vec<DesktopElement> = desktop_elements(desktop, &output, renderer)
         .map_err(|render_error| format!("{render_error:?}"))?
         .into_iter()
-        .filter(|element| copy.draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
+        .filter(|element| draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
         .collect();
 
     let buffer_size: Size<i32, Buffer> = (output_size.w, output_size.h).into();
@@ -257,7 +259,7 @@ fn render_output_to_pixels(
     let whole_output = Rectangle::<i32, Buffer>::from_size(buffer_size);
     let mapping = renderer.copy_framebuffer(&framebuffer, whole_output, Fourcc::Abgr8888)?;
     let rendered = renderer.map_texture(&mapping)?;
-    Ok(cropped_xrgb_pixels(rendered, output_size, copy.region))
+    Ok(cropped_xrgb_pixels(rendered, output_size, region))
 }
 
 // Smithay's GlesMapping always reports itself as flipped, but rendering with
@@ -316,7 +318,7 @@ pub fn complete_pending_screencopies(
     desktop.pending_screencopies = waiting;
 
     for copy in ready {
-        let copied = render_output_to_pixels(desktop, renderer, &copy)
+        let copied = render_output_region(desktop, renderer, &copy.output, copy.region, copy.draws_cursor)
             .and_then(|pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size));
         match copied {
             Ok(()) => report_copied(&copy),

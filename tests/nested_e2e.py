@@ -42,6 +42,11 @@ DRAG_STEP_COUNT = 8
 WALLPAPER_COLOR_TOLERANCE = 1
 WINDOW_BODY_DIFFERENCE_FROM_WALLPAPER = 40
 SAME_LENGTH_TOLERANCE_PIXELS = 6
+EDITOR_BODY_STRIP_INSET_PIXELS = 20
+REGION_SCREENSHOT_ON_RIGHT_MONITOR = (MONITOR_WIDTH + 20, 690, MONITOR_WIDTH + 220, 790)
+EDITOR_BODY_STRIP_TOP_PIXELS = 480
+EDITOR_BODY_STRIP_HEIGHT_PIXELS = 20
+FLOATING_DIALOG_MAXIMUM_EDITOR_CHANGE_RATIO = 0.01
 CURSOR_CROP_RADIUS = 28
 CURSOR_DARK_CHANNEL_MAXIMUM = 40
 CURSOR_LIGHT_CHANNEL_MINIMUM = 215
@@ -86,6 +91,9 @@ CLUTTER_SECONDARY_BUTTON = 3
 KEY_LEFT_SHIFT = 42
 KEY_LEFT_ALT = 56
 KEY_SPACE = 57
+KEY_O = 24
+KEY_S = 31
+KEY_ESCAPE = 1
 KEY_Q = 16
 KEY_E = 18
 KEY_PAGE_UP = 104
@@ -364,6 +372,61 @@ def calculator_bounds_in_mosaic(screen: Image.Image) -> tuple[int, int, int, int
     return window_bounds(screen, RIGHT_MONITOR_RIGHT_HALF)
 
 
+def check_file_dialog_floats(scenario: Scenario, editor: Image.Image) -> None:
+    editor_bounds = window_bounds(editor, RIGHT_MONITOR)
+    editor_body_strip = (
+        editor_bounds[0] + EDITOR_BODY_STRIP_INSET_PIXELS,
+        editor_bounds[1] + EDITOR_BODY_STRIP_TOP_PIXELS,
+        editor_bounds[2] - EDITOR_BODY_STRIP_INSET_PIXELS,
+        editor_bounds[1] + EDITOR_BODY_STRIP_TOP_PIXELS + EDITOR_BODY_STRIP_HEIGHT_PIXELS,
+    )
+    press_keys(KEY_LEFT_CTRL, KEY_O)
+    dialog_screen = scenario.wait_for_settled(
+        "the file dialog opens over the editor",
+        lambda screen: not monitor_matches(editor, screen, RIGHT_MONITOR),
+    )
+    if visible_difference_ratio(dialog_screen.crop(editor_body_strip), editor.crop(editor_body_strip)) > FLOATING_DIALOG_MAXIMUM_EDITOR_CHANGE_RATIO:
+        raise RuntimeError("the file dialog pushed the editor out of its place in the mosaic")
+    print("ok: the file dialog floats and leaves the editor in the mosaic", flush=True)
+
+    press_keys(KEY_ESCAPE)
+    scenario.wait_for_settled(
+        "closing the file dialog gives the editor its place back",
+        lambda screen: monitor_matches(editor, screen, RIGHT_MONITOR),
+    )
+
+
+def check_region_screenshot(scenario: Scenario) -> None:
+    region = REGION_SCREENSHOT_ON_RIGHT_MONITOR
+    screenshot_directory = scenario.work_directory / "home" / "Pictures" / "Screenshots"
+    screen = capture_screen(scenario.work_directory)
+
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_S)
+    move_pointer((region[0], region[1]))
+    send_pointer_button("PRESSED")
+    move_pointer_in_steps((region[0], region[1]), (region[2], region[3]))
+    send_pointer_button("RELEASED")
+
+    saved_path = wait_for_saved_screenshot(screenshot_directory)
+    with Image.open(saved_path) as saved_capture:
+        saved = saved_capture.convert("RGB")
+    expected = screen.crop(region)
+    if saved.size != expected.size or visible_difference_ratio(saved, expected) > GRIM_CAPTURE_MAXIMUM_DIFFERENCE_RATIO:
+        raise RuntimeError(f"the saved screenshot {saved_path} doesn't show the selected region")
+    print("ok: Mod+Shift+S saves the selected region to Pictures/Screenshots", flush=True)
+
+
+def wait_for_saved_screenshot(screenshot_directory: Path) -> Path:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while True:
+        saved_files = sorted(screenshot_directory.glob("Screenshot-*.png"))
+        if saved_files:
+            return saved_files[-1]
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"no screenshot was saved in {screenshot_directory}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+
+
 def check_theme_cursor(scenario: Scenario) -> None:
     move_pointer(WALLPAPER_SPOT_ON_LEFT_MONITOR)
     screen = scenario.wait_until(
@@ -632,6 +695,9 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     )
     editor = both_monitors
 
+    check_file_dialog_floats(scenario, editor)
+    check_region_screenshot(scenario)
+
     press_keys(KEY_LEFT_ALT, KEY_PAGE_DOWN)
     scenario.wait_for_settled(
         "switching workspace only empties the right monitor",
@@ -873,6 +939,7 @@ switch-to-workspace-down=@as []
                     "GTK_A11Y": "none",
                     "TERMINAL": EDITOR_COMMAND,
                     "XKB_DEFAULT_LAYOUT": "us",
+                    "GDK_DEBUG": "no-portals",
                 },
                 stdout=compositor_log,
                 stderr=compositor_log,

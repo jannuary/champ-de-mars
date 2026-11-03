@@ -27,7 +27,7 @@ const V120_UNITS_PER_STEP: f64 = 120.0;
 const LAST_PIXEL_OFFSET: f64 = 1.0;
 const TOUCHPAD_PIXELS_PER_WORKSPACE: f64 = 60.0;
 const SCROLL_AMOUNT_PER_WORKSPACE: f64 = 1.0;
-const EVDEV_LEFT_BUTTON: u32 = 0x110;
+pub const EVDEV_LEFT_BUTTON: u32 = 0x110;
 const EVDEV_RIGHT_BUTTON: u32 = 0x111;
 
 #[derive(Clone, Copy)]
@@ -54,6 +54,8 @@ impl CompositorModifier {
 
 enum CompositorAction {
     SpawnTerminal,
+    StartRegionScreenshot,
+    CancelRegionScreenshot,
     RunCustomShortcut(String),
     FocusNextWindow,
     CloseFocusedWindow,
@@ -123,6 +125,7 @@ fn compositor_action_for_keysym(
         Keysym::Return => Some(CompositorAction::SpawnTerminal),
         Keysym::n => Some(CompositorAction::FocusNextWindow),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
+        Keysym::S if shift_is_held => Some(CompositorAction::StartRegionScreenshot),
         Keysym::E => Some(CompositorAction::Quit),
         _ => None,
     }
@@ -157,6 +160,9 @@ impl Desktop {
                     return FilterResult::Forward;
                 }
                 let keysym = keysym_handle.modified_sym();
+                if desktop.is_selecting_region() && keysym == Keysym::Escape {
+                    return FilterResult::Intercept(CompositorAction::CancelRegionScreenshot);
+                }
                 if let Some(virtual_terminal) = virtual_terminal_for_keysym(keysym) {
                     return FilterResult::Intercept(CompositorAction::SwitchVirtualTerminal(
                         virtual_terminal,
@@ -186,6 +192,8 @@ impl Desktop {
     fn run_compositor_action(&mut self, compositor_action: CompositorAction) {
         match compositor_action {
             CompositorAction::SpawnTerminal => self.spawn_terminal(),
+            CompositorAction::StartRegionScreenshot => self.start_region_screenshot(),
+            CompositorAction::CancelRegionScreenshot => self.cancel_region_screenshot(),
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
@@ -241,6 +249,9 @@ impl Desktop {
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
         self.apply_window_resize();
+        if self.is_selecting_region() {
+            self.redraw_requested = true;
+        }
     }
 
     fn process_absolute_motion<Backend: InputBackend>(
@@ -261,6 +272,9 @@ impl Desktop {
         pointer.motion(self, self.surface_under(location), &motion_event);
         pointer.frame(self);
         self.apply_window_resize();
+        if self.is_selecting_region() {
+            self.redraw_requested = true;
+        }
     }
 
     fn process_pointer_button<Backend: InputBackend>(
@@ -272,6 +286,10 @@ impl Desktop {
         let button = event.button_code();
         let serial = SERIAL_COUNTER.next_serial();
 
+        if self.is_selecting_region() {
+            self.handle_region_selection_button(button, button_state);
+            return;
+        }
         if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {
             self.swallowed_pointer_button = None;
             return;

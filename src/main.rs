@@ -12,6 +12,7 @@ mod render;
 mod resize;
 mod rounded;
 mod screencopy;
+mod screenshot;
 mod session;
 mod state;
 mod tiling;

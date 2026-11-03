@@ -3,9 +3,11 @@ mod custom_shortcuts;
 mod focus;
 mod foreground;
 mod graphical_session;
+mod idle;
 mod input;
 mod keymap;
 mod layer_shell;
+mod logind;
 mod mosaic;
 mod nested;
 mod panel;
@@ -128,6 +130,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     event_loop.run(None, &mut desktop, |desktop| {
         after_dispatch(desktop);
+    let loop_handle = event_loop.handle();
+    idle::watch_idle_settings(&loop_handle);
+    idle::watch_for_idle_and_dead_lockers(&loop_handle);
+    logind::watch_logind(&loop_handle, &mut desktop);
         desktop.space.refresh();
         desktop.popups.cleanup();
         if let Err(flush_error) = desktop.display_handle.flush_clients() {

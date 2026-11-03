@@ -137,6 +137,13 @@ impl Desktop {
     pub fn process_input_event<Backend: InputBackend>(&mut self, event: InputEvent<Backend>) {
         self.redraw_requested = true;
         match event {
+        let comes_from_the_user = !matches!(
+            event,
+            InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
+        );
+        if comes_from_the_user {
+            self.note_user_activity();
+        }
             InputEvent::Keyboard { event } => self.process_key::<Backend>(event),
             InputEvent::PointerMotion { event } => self.process_relative_motion::<Backend>(event),
             InputEvent::PointerMotionAbsolute { event } => {

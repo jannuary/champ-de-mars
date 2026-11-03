@@ -1,4 +1,11 @@
-use std::{collections::HashMap, error::Error, ffi::OsString, process::Command, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    error::Error,
+    ffi::OsString,
+    process::{Child, Command},
+    sync::Arc,
+    time::Instant,
+};
 
 use smithay::{
     backend::{
@@ -18,12 +25,14 @@ use smithay::{
         wayland_server::{
             Client, Display, DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
+            protocol::wl_surface::WlSurface,
         },
     },
     wayland::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
         dmabuf::DmabufState,
+        idle_inhibit::IdleInhibitManagerState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
         shell::wlr_layer::WlrLayerShellState,
@@ -43,6 +52,7 @@ use crate::{
     custom_shortcuts::{CustomShortcut, load_custom_shortcuts},
     graphical_session,
     input::CompositorModifier,
+    idle::IdleSettings,
     keymap::SystemKeymap,
     panel::PanelStyle,
     render::new_fallback_cursor_buffer,
@@ -120,6 +130,15 @@ pub struct Desktop {
     pub pending_screenshot: Option<Rectangle<i32, Logical>>,
 }
 
+    pub session_lock_state: SessionLockManagerState,
+    pub active_lock: Option<ActiveLock>,
+    pub idle_settings: IdleSettings,
+    pub last_user_activity: Instant,
+    pub screen_is_blanked_by_idle: bool,
+    pub idle_lock_was_attempted: bool,
+    pub idle_inhibiting_surfaces: Vec<WlSurface>,
+    pub sleep_inhibitor: Option<Child>,
+    pub is_preparing_for_sleep: bool,
 impl Desktop {
     pub fn new(
         display: Display<Desktop>,
@@ -144,6 +163,8 @@ impl Desktop {
         advertise_workspace_protocol(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
+        SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);
+        IdleInhibitManagerState::new::<Desktop>(&display_handle);
 
         Ok(Self {
             start_time: Instant::now(),
@@ -163,8 +184,6 @@ impl Desktop {
             popups: PopupManager::default(),
             compositor_state: CompositorState::new::<Desktop>(&display_handle),
             xdg_shell_state: XdgShellState::new::<Desktop>(&display_handle),
-        SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);
-        IdleInhibitManagerState::new::<Desktop>(&display_handle);
             xdg_foreign_state: XdgForeignState::new::<Desktop>(&display_handle),
             xdg_dialog_state: XdgDialogState::new::<Desktop>(&display_handle),
             xwayland_shell_state: XWaylandShellState::new::<Desktop>(&display_handle),
@@ -200,6 +219,18 @@ impl Desktop {
             pending_screenshot: None,
             display_handle,
         })
+            session_lock_state: SessionLockManagerState::new::<Desktop, _>(
+                &display_handle,
+                client_is_outside_any_sandbox,
+            ),
+            active_lock: None,
+            idle_settings: IdleSettings::default(),
+            last_user_activity: Instant::now(),
+            screen_is_blanked_by_idle: false,
+            idle_lock_was_attempted: false,
+            idle_inhibiting_surfaces: Vec::new(),
+            sleep_inhibitor: None,
+            is_preparing_for_sleep: false,
     }
 
     pub fn finish_startup(&mut self) {
@@ -219,18 +250,6 @@ impl Desktop {
         };
         self.spawn_client(program, arguments);
     }
-            session_lock_state: SessionLockManagerState::new::<Desktop, _>(
-                &display_handle,
-                client_is_outside_any_sandbox,
-            ),
-            active_lock: None,
-            idle_settings: IdleSettings::default(),
-            last_user_activity: Instant::now(),
-            screen_is_blanked_by_idle: false,
-            idle_lock_was_attempted: false,
-            idle_inhibiting_surfaces: Vec::new(),
-            sleep_inhibitor: None,
-            is_preparing_for_sleep: false,
 
     pub fn spawn_terminal(&self) {
         let terminal_command =

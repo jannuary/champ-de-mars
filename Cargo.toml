@@ -9,6 +9,7 @@ name = "champ-de-mars-workspaces"
 path = "src/bin/workspace_status.rs"
 
 [dependencies]
+libc = "0.2"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 percent-encoding = "2.3.2"
 wayland-protocols = { version = "0.32", features = ["client", "server", "staging"] }

@@ -122,8 +122,14 @@ def wait_for_host_shell() -> None:
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
     while True:
         try:
-            shell_eval("Main.overview.hide()")
-            break
+            # Hiding the overview during the startup animation stops it from finishing,
+            # which leaves the shell's invisible input-blocking cover over the whole stage.
+            if shell_eval("!Main.layoutManager._startingUp").endswith("'true')\n"):
+                shell_eval("Main.overview.hide()")
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError("the host shell never finished starting up")
+            time.sleep(POLL_INTERVAL_SECONDS)
         except RuntimeError:
             if time.monotonic() > deadline:
                 raise

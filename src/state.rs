@@ -92,6 +92,7 @@ pub struct Desktop {
     pub unmanaged_windows: Vec<Window>,
     pub focused_window: Option<Window>,
     pub overview_is_open: bool,
+    pub overview_transition: Option<crate::overview::OverviewTransition>,
     pub overview_super_pressed: bool,
     pub overview_icon_requests:
         HashMap<String, std::sync::mpsc::Receiver<Option<crate::overview::IconPixels>>>,
@@ -186,6 +187,7 @@ impl Desktop {
             unmanaged_windows: Vec::new(),
             focused_window: None,
             overview_is_open: false,
+            overview_transition: None,
             overview_super_pressed: false,
             overview_icons: HashMap::new(),
             overview_icon_requests: HashMap::new(),

@@ -8,10 +8,141 @@ use smithay::{
 use crate::state::Desktop;
 
 pub const MAXIMUM_THUMBNAIL_SCALE: f64 = 0.85;
-const OVERVIEW_SIDE_MARGIN: i32 = 80;
-const OVERVIEW_TOP_MARGIN: i32 = 100;
-const OVERVIEW_BOTTOM_MARGIN: i32 = 100;
-const OVERVIEW_WINDOW_GAP: i32 = 32;
+const OVERVIEW_SIDE_MARGIN: i32 = 24;
+const OVERVIEW_TOP_MARGIN: i32 = 70;
+const OVERVIEW_BOTTOM_MARGIN: i32 = 70;
+const OVERVIEW_WINDOW_GAP: i32 = 24;
+const WORKSPACE_GAP: i32 = 32;
+const WORKSPACE_WIDTH_FRACTION: f64 = 0.60;
+const OVERVIEW_TRANSITION: std::time::Duration = std::time::Duration::from_millis(240);
+
+pub struct OverviewTransition {
+    pub started_at: std::time::Instant,
+    pub initial_progress: f64,
+    pub target_progress: f64,
+}
+
+impl OverviewTransition {
+    pub fn progress(&self) -> f64 {
+        let duration = OVERVIEW_TRANSITION.as_secs_f64()
+            * (self.target_progress - self.initial_progress).abs();
+        if duration == 0.0 {
+            return self.target_progress;
+        }
+        let elapsed = (self.started_at.elapsed().as_secs_f64() / duration).min(1.0);
+        let eased = 1.0 - (1.0 - elapsed).powi(3);
+        self.initial_progress + (self.target_progress - self.initial_progress) * eased
+    }
+}
+
+impl Desktop {
+    pub fn overview_progress(&self) -> f64 {
+        self.overview_transition.as_ref().map_or(
+            if self.overview_is_open { 1.0 } else { 0.0 },
+            OverviewTransition::progress,
+        )
+    }
+
+    pub fn set_overview_open(&mut self, open: bool) {
+        let progress = self.overview_progress();
+        self.overview_is_open = open;
+        self.overview_transition = Some(OverviewTransition {
+            started_at: std::time::Instant::now(),
+            initial_progress: progress,
+            target_progress: if open { 1.0 } else { 0.0 },
+        });
+        self.redraw_requested = true;
+    }
+}
+
+pub fn workspace_regions(
+    desktop: &Desktop,
+    output: &Output,
+) -> Vec<(usize, Rectangle<i32, Logical>)> {
+    let Some(geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let Some(monitor) = desktop
+        .monitors
+        .iter()
+        .find(|monitor| monitor.output == *output)
+    else {
+        return Vec::new();
+    };
+    let width = (geometry.size.w as f64 * WORKSPACE_WIDTH_FRACTION).round() as i32;
+    let height = (geometry.size.h - OVERVIEW_TOP_MARGIN - OVERVIEW_BOTTOM_MARGIN).max(1);
+    let center = geometry.loc.x + (geometry.size.w - width) / 2;
+    let slide_offset = monitor.workspace_slide.as_ref().map_or(0.0, |slide| {
+        let progress = (slide.started_at.elapsed().as_secs_f64()
+            / crate::workspaces::WORKSPACE_SLIDE_DURATION.as_secs_f64())
+        .min(1.0);
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        slide.direction as f64 * (1.0 - eased)
+    });
+    monitor
+        .workspaces
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            let offset = index as f64 - monitor.active_workspace_index as f64 + slide_offset;
+            (
+                index,
+                Rectangle::new(
+                    (
+                        center + (offset * (width + WORKSPACE_GAP) as f64).round() as i32,
+                        geometry.loc.y + OVERVIEW_TOP_MARGIN,
+                    )
+                        .into(),
+                    (width, height).into(),
+                ),
+            )
+        })
+        .collect()
+}
+
+fn arrange_windows(
+    windows: &[Window],
+    region: Rectangle<i32, Logical>,
+    gap: i32,
+) -> Vec<(Window, Rectangle<i32, Logical>)> {
+    if windows.is_empty() {
+        return Vec::new();
+    }
+    let columns = (windows.len() as f64).sqrt().ceil() as i32;
+    let rows = (windows.len() as i32 + columns - 1) / columns;
+    let width = ((region.size.w - gap * (columns - 1)) / columns).max(1);
+    let height = ((region.size.h - gap * (rows - 1)) / rows).max(1);
+    windows
+        .iter()
+        .enumerate()
+        .map(|(index, window)| {
+            let column = index as i32 % columns;
+            let row = index as i32 / columns;
+            (
+                window.clone(),
+                Rectangle::new(
+                    (
+                        region.loc.x + column * (width + gap),
+                        region.loc.y + row * (height + gap),
+                    )
+                        .into(),
+                    (width, height).into(),
+                ),
+            )
+        })
+        .collect()
+}
+
+fn workspace_windows(workspace: &crate::workspaces::Workspace) -> Vec<Window> {
+    let mut windows = workspace.mosaic_order.clone();
+    for window in &workspace.windows_bottom_to_top {
+        if !windows.contains(window) {
+            windows.push(window.clone());
+        }
+    }
+    windows.retain(|window| window.wl_surface().is_some());
+    windows
+}
 
 pub fn window_regions(
     desktop: &Desktop,
@@ -27,42 +158,86 @@ pub fn window_regions(
     else {
         return Vec::new();
     };
-    let windows: Vec<_> = monitor
-        .active_workspace()
-        .windows_bottom_to_top
-        .iter()
-        .filter(|window| window.wl_surface().is_some())
-        .cloned()
-        .collect();
-    if windows.is_empty() {
-        return Vec::new();
-    }
-    let columns = (windows.len() as f64).sqrt().ceil() as i32;
-    let rows = (windows.len() as i32 + columns - 1) / columns;
-    let width = (geometry.size.w - OVERVIEW_SIDE_MARGIN * 2 - OVERVIEW_WINDOW_GAP * (columns - 1))
-        .max(columns)
-        / columns;
-    let height = (geometry.size.h
-        - OVERVIEW_TOP_MARGIN
-        - OVERVIEW_BOTTOM_MARGIN
-        - OVERVIEW_WINDOW_GAP * (rows - 1))
-        .max(rows)
-        / rows;
-    windows
+    workspace_regions(desktop, output)
         .into_iter()
-        .enumerate()
-        .map(|(index, window)| {
-            let column = index as i32 % columns;
-            let row = index as i32 / columns;
-            let region = Rectangle::new(
+        .filter(|(_, region)| {
+            region.loc.x < geometry.loc.x + geometry.size.w
+                && region.loc.x + region.size.w > geometry.loc.x
+        })
+        .flat_map(|(index, region)| {
+            let inset = OVERVIEW_SIDE_MARGIN
+                .min(region.size.w / 4)
+                .min(region.size.h / 4);
+            let inner = Rectangle::new(
+                (region.loc.x + inset, region.loc.y + inset).into(),
                 (
-                    geometry.loc.x + OVERVIEW_SIDE_MARGIN + column * (width + OVERVIEW_WINDOW_GAP),
-                    geometry.loc.y + OVERVIEW_TOP_MARGIN + row * (height + OVERVIEW_WINDOW_GAP),
+                    (region.size.w - inset * 2).max(1),
+                    (region.size.h - inset * 2).max(1),
                 )
                     .into(),
-                (width, height).into(),
             );
-            (window, region)
+            arrange_windows(
+                &workspace_windows(&monitor.workspaces[index]),
+                inner,
+                OVERVIEW_WINDOW_GAP,
+            )
+        })
+        .collect()
+}
+
+pub fn thumbnail_region(
+    window: &Window,
+    region: Rectangle<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let size = window.geometry().size;
+    if size.w <= 0 || size.h <= 0 {
+        return region;
+    }
+    let scale = (region.size.w as f64 / size.w as f64)
+        .min(region.size.h as f64 / size.h as f64)
+        .min(MAXIMUM_THUMBNAIL_SCALE);
+    let width = (size.w as f64 * scale).round() as i32;
+    let height = (size.h as f64 * scale).round() as i32;
+    Rectangle::new(
+        (
+            region.loc.x + (region.size.w - width) / 2,
+            region.loc.y + (region.size.h - height) / 2,
+        )
+            .into(),
+        (width, height).into(),
+    )
+}
+
+pub fn animated_window_regions(
+    desktop: &Desktop,
+    output: &Output,
+    progress: f64,
+) -> Vec<(Window, Rectangle<i32, Logical>)> {
+    window_regions(desktop, output)
+        .into_iter()
+        .map(|(window, region)| {
+            let target = thumbnail_region(&window, region);
+            let source = desktop
+                .space
+                .element_location(&window)
+                .map(|location| Rectangle::new(location, window.geometry().size))
+                .unwrap_or(target);
+            let interpolate = |start: i32, end: i32| {
+                (start as f64 + (end - start) as f64 * progress).round() as i32
+            };
+            let result = Rectangle::new(
+                (
+                    interpolate(source.loc.x, target.loc.x),
+                    interpolate(source.loc.y, target.loc.y),
+                )
+                    .into(),
+                (
+                    interpolate(source.size.w, target.size.w).max(1),
+                    interpolate(source.size.h, target.size.h).max(1),
+                )
+                    .into(),
+            );
+            (window, result)
         })
         .collect()
 }
@@ -72,23 +247,23 @@ pub fn window_at(desktop: &Desktop, location: Point<f64, Logical>) -> Option<Win
     window_regions(desktop, output)
         .into_iter()
         .find(|(window, region)| {
-            let size = window.geometry().size;
-            if size.w <= 0 || size.h <= 0 {
-                return false;
-            }
-            let scale = (region.size.w as f64 / size.w as f64)
-                .min(region.size.h as f64 / size.h as f64)
-                .min(MAXIMUM_THUMBNAIL_SCALE);
-            let width = size.w as f64 * scale;
-            let height = size.h as f64 * scale;
-            let left = region.loc.x as f64 + (region.size.w as f64 - width) / 2.0;
-            let top = region.loc.y as f64 + (region.size.h as f64 - height) / 2.0;
-            location.x >= left
-                && location.x < left + width
-                && location.y >= top
-                && location.y < top + height
+            thumbnail_region(window, *region)
+                .to_f64()
+                .contains(location)
         })
         .map(|(window, _)| window)
+}
+
+pub fn workspace_at(desktop: &Desktop, location: Point<f64, Logical>) -> Option<(usize, usize)> {
+    let output = desktop.space.output_under(location).next()?;
+    let monitor_index = desktop
+        .monitors
+        .iter()
+        .position(|monitor| monitor.output == *output)?;
+    let (workspace_index, _) = workspace_regions(desktop, output)
+        .into_iter()
+        .find(|(_, region)| region.to_f64().contains(location))?;
+    Some((monitor_index, workspace_index))
 }
 
 const ICON_SIZE: i32 = 48;

@@ -251,12 +251,13 @@ impl Desktop {
             CompositorAction::CycleKeyboardLayout => self.cycle_keyboard_layout(),
             CompositorAction::LockSession => {
                 self.overview_is_open = false;
+                self.overview_transition = None;
                 self.lock_session();
             }
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
-            CompositorAction::ToggleOverview => self.overview_is_open = !self.overview_is_open,
-            CompositorAction::CloseOverview => self.overview_is_open = false,
+            CompositorAction::ToggleOverview => self.set_overview_open(!self.overview_is_open),
+            CompositorAction::CloseOverview => self.set_overview_open(false),
             CompositorAction::IgnoreOverviewKey => {}
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
             CompositorAction::Quit => self.loop_signal.stop(),
@@ -361,10 +362,17 @@ impl Desktop {
             if button_state == ButtonState::Pressed {
                 self.swallowed_pointer_button = Some(button);
                 if button == EVDEV_LEFT_BUTTON {
-                    let window = crate::overview::window_at(self, pointer.current_location());
-                    self.overview_is_open = false;
+                    let location = pointer.current_location();
+                    let window = crate::overview::window_at(self, location);
+                    let workspace = crate::overview::workspace_at(self, location);
+                    if let Some((monitor, index)) = workspace {
+                        self.show_workspace(monitor, index);
+                    }
                     if let Some(window) = window {
+                        self.set_overview_open(false);
                         self.focus_window(Some(&window));
+                    } else if workspace.is_none() {
+                        self.set_overview_open(false);
                     }
                 }
             }
@@ -446,9 +454,13 @@ impl Desktop {
     ) {
         let scrolled_notches = event
             .amount_v120(Axis::Vertical)
+            .filter(|amount| *amount != 0.0)
+            .or_else(|| event.amount_v120(Axis::Horizontal))
             .map(|steps| steps / V120_UNITS_PER_STEP);
         let scrolled_touchpad = event
             .amount(Axis::Vertical)
+            .filter(|amount| *amount != 0.0)
+            .or_else(|| event.amount(Axis::Horizontal))
             .map(|pixels| pixels / TOUCHPAD_PIXELS_PER_WORKSPACE);
         self.workspace_scroll_amount += scrolled_notches.or(scrolled_touchpad).unwrap_or_default();
 
@@ -465,8 +477,9 @@ impl Desktop {
 
     fn process_pointer_axis<Backend: InputBackend>(&mut self, event: Backend::PointerAxisEvent) {
         let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
-        let scroll_switches_workspace =
-            self.compositor_modifier.is_held(&modifiers) || self.dragged_window.is_some();
+        let scroll_switches_workspace = self.overview_is_open
+            || self.compositor_modifier.is_held(&modifiers)
+            || self.dragged_window.is_some();
         if scroll_switches_workspace && !self.session_is_locked() {
             self.switch_workspace_by_scrolling::<Backend>(&event);
             return;

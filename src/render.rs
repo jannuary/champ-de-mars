@@ -464,11 +464,6 @@ fn miniature_elements(
         }
         let scale = (region.size.w as f64 / window_geometry.size.w as f64)
             .min(region.size.h as f64 / window_geometry.size.h as f64);
-        let scale = if desktop.overview_is_open {
-            scale.min(crate::overview::MAXIMUM_THUMBNAIL_SCALE)
-        } else {
-            scale
-        };
         let centering_x = (region.size.w as f64 - window_geometry.size.w as f64 * scale) / 2.0;
         let centering_y = (region.size.h as f64 - window_geometry.size.h as f64 * scale) / 2.0;
         let location = Point::<f64, Logical>::from((
@@ -677,10 +672,34 @@ pub fn desktop_elements(
         return frozen_screen_elements(desktop, output, renderer, frozen_image)
             .map_err(DamageError::Rendering);
     }
-    if desktop.overview_is_open {
+    if desktop.overview_is_open || desktop.overview_transition.is_some() {
+        let progress = desktop.overview_progress();
+        if (progress - if desktop.overview_is_open { 1.0 } else { 0.0 }).abs() < 0.0001 {
+            desktop.overview_transition = None;
+            if !desktop.overview_is_open {
+                return desktop_elements(desktop, output, renderer, include_panel_pieces);
+            }
+        } else {
+            desktop.redraw_requested = true;
+        }
+        if let Some(monitor) = desktop
+            .monitors
+            .iter_mut()
+            .find(|monitor| monitor.output == *output)
+        {
+            if monitor
+                .workspace_slide
+                .as_ref()
+                .is_some_and(|slide| slide.started_at.elapsed() < WORKSPACE_SLIDE_DURATION)
+            {
+                desktop.redraw_requested = true;
+            } else {
+                monitor.workspace_slide = None;
+            }
+        }
         let cursor = cursor_elements(desktop, output, renderer);
         let rounded = rounded_corners_program(desktop, renderer);
-        let windows = crate::overview::window_regions(desktop, output);
+        let windows = crate::overview::animated_window_regions(desktop, output, progress);
         let Some(output_geometry) = desktop.space.output_geometry(output) else {
             return Ok(Vec::new());
         };
@@ -727,7 +746,7 @@ pub fn desktop_elements(
                     renderer,
                     crate::overview::icon_location(*region, output_geometry.loc),
                     buffer,
-                    Some(FULLY_OPAQUE),
+                    Some(progress as f32),
                     None,
                     None,
                     Kind::Unspecified,
@@ -737,9 +756,30 @@ pub fn desktop_elements(
             }
         }
         let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
+        let workspace_backgrounds = crate::overview::workspace_regions(desktop, output)
+            .into_iter()
+            .map(|(_, region)| {
+                let color = [
+                    0.04 * progress as f32,
+                    0.04 * progress as f32,
+                    0.04 * progress as f32,
+                    0.32 * progress as f32,
+                ];
+                let buffer = SolidColorBuffer::new(region.size, color);
+                DesktopElement::Solid(SolidColorRenderElement::from_buffer(
+                    &buffer,
+                    (region.loc - output_geometry.loc)
+                        .to_physical_precise_round(Scale::from(OUTPUT_SCALE)),
+                    Scale::from(OUTPUT_SCALE),
+                    FULLY_OPAQUE,
+                    Kind::Unspecified,
+                ))
+            })
+            .collect::<Vec<_>>();
         let wallpaper =
             wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
-        let dim_buffer = SolidColorBuffer::new(output_geometry.size, OVERVIEW_DIM_COLOR);
+        let dim_color = OVERVIEW_DIM_COLOR.map(|component| component * progress as f32);
+        let dim_buffer = SolidColorBuffer::new(output_geometry.size, dim_color);
         let dim = SolidColorRenderElement::from_buffer(
             &dim_buffer,
             (0, 0),
@@ -757,6 +797,7 @@ pub fn desktop_elements(
             .chain(top_layers)
             .chain(icons)
             .chain(thumbnails.into_iter().map(DesktopElement::Miniature))
+            .chain(workspace_backgrounds)
             .chain(std::iter::once(DesktopElement::Solid(dim)))
             .chain(wallpaper.map(DesktopElement::from))
             .collect());
@@ -1045,8 +1086,15 @@ pub fn render_monitors_side_by_side<'tracker>(
         let monitor_elements = desktop_elements(desktop, output, renderer, true)?;
         for element in monitor_elements {
             let is_cursor = matches!(element, DesktopElement::Cursor(_));
+            let output_bounds =
+                Rectangle::from_size(output_geometry.size.to_physical(OUTPUT_SCALE as i32));
+            let Some(cropped) =
+                CropRenderElement::from_element(element, OUTPUT_SCALE, output_bounds)
+            else {
+                continue;
+            };
             let relocated =
-                RelocateRenderElement::from_element(element, output_origin, Relocate::Relative);
+                RelocateRenderElement::from_element(cropped, output_origin, Relocate::Relative);
             match is_cursor {
                 true => cursors.push(relocated),
                 false => everything_else.push(relocated),

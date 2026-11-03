@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
 
 use smithay::{
@@ -19,7 +20,7 @@ use smithay::{
 use crate::{
     mosaic::{MosaicCandidate, WINDOW_SPACING, WindowBounds, allocate_mosaic_with_miniatures},
     state::Desktop,
-    workspaces::Workspace,
+    workspaces::{WindowSwapAnimation, Workspace},
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -932,6 +933,32 @@ impl Desktop {
     }
 
     pub fn swap_places(&mut self, monitor_index: usize, first: &Window, second: &Window) {
+        let monitor = &self.monitors[monitor_index];
+        if tiling_mode(first) == TilingMode::Mosaic && tiling_mode(second) == TilingMode::Mosaic {
+            let mut animated_windows = vec![first.clone(), second.clone()];
+            if let Some(animation) = &monitor.window_swap_animation {
+                for (window, _) in &animation.starting_positions {
+                    if !animated_windows.contains(window) {
+                        animated_windows.push(window.clone());
+                    }
+                }
+            }
+            let starting_positions = animated_windows
+                .into_iter()
+                .filter_map(|window| {
+                    let location = self.space.element_location(&window)?;
+                    let location = monitor
+                        .window_swap_animation
+                        .as_ref()
+                        .map_or(location, |animation| animation.position(&window, location));
+                    Some((window, location))
+                })
+                .collect();
+            self.monitors[monitor_index].window_swap_animation = Some(WindowSwapAnimation {
+                started_at: Instant::now(),
+                starting_positions,
+            });
+        }
         self.monitors[monitor_index]
             .active_workspace_mut()
             .swap_windows(first, second);

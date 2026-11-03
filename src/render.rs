@@ -30,8 +30,8 @@ use smithay::{
 use crate::{
     layer_shell::{layers_above_windows, layers_below_windows},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
-    state::Desktop,
     screenshot::selection_element,
+    state::Desktop,
     tiling::{miniature_region, tiling_mode},
     workspaces::WORKSPACE_SLIDE_DURATION,
 };
@@ -449,12 +449,18 @@ pub fn desktop_elements(
         .rev()
         .filter(|window| desktop.space.outputs_for_element(window).contains(output))
         .filter_map(|window| {
-            desktop
-                .space
-                .element_location(window)
-                .map(|location| (window.clone(), location))
+            desktop.space.element_location(window).map(|location| {
+                let location = monitor
+                    .and_then(|monitor| monitor.window_swap_animation.as_ref())
+                    .filter(|_| desktop.dragged_window.as_ref() != Some(window))
+                    .map_or(location, |animation| animation.position(window, location));
+                (window.clone(), location)
+            })
         })
         .collect();
+    let swap_animation_active = monitor
+        .and_then(|monitor| monitor.window_swap_animation.as_ref())
+        .is_some_and(|animation| !animation.is_finished());
     let current_miniatures = monitor
         .into_iter()
         .flat_map(|monitor| {
@@ -533,13 +539,21 @@ pub fn desktop_elements(
         );
         desktop.redraw_requested = true;
     }
-    if progress >= 1.0 {
+    if swap_animation_active {
+        desktop.redraw_requested = true;
+    }
+    if progress >= 1.0 || !swap_animation_active {
         if let Some(monitor) = desktop
             .monitors
             .iter_mut()
             .find(|monitor| monitor.output == *output)
         {
-            monitor.workspace_slide = None;
+            if progress >= 1.0 {
+                monitor.workspace_slide = None;
+            }
+            if !swap_animation_active {
+                monitor.window_swap_animation = None;
+            }
         }
     }
     let wallpaper_element =

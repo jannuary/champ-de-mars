@@ -16,6 +16,40 @@ use crate::{
 
 const FIRST_MONITOR_INDEX: usize = 0;
 pub const WORKSPACE_SLIDE_DURATION: Duration = Duration::from_millis(250);
+const WINDOW_SWAP_DURATION: Duration = Duration::from_millis(180);
+
+pub struct WindowSwapAnimation {
+    pub started_at: Instant,
+    pub starting_positions: Vec<(Window, Point<i32, Logical>)>,
+}
+
+impl WindowSwapAnimation {
+    pub fn is_finished(&self) -> bool {
+        self.started_at.elapsed() >= WINDOW_SWAP_DURATION
+    }
+
+    pub fn position(
+        &self,
+        window: &Window,
+        destination: Point<i32, Logical>,
+    ) -> Point<i32, Logical> {
+        let Some((_, start)) = self
+            .starting_positions
+            .iter()
+            .find(|(candidate, _)| candidate == window)
+        else {
+            return destination;
+        };
+        let progress =
+            (self.started_at.elapsed().as_secs_f64() / WINDOW_SWAP_DURATION.as_secs_f64()).min(1.0);
+        let eased = progress * progress * (3.0 - 2.0 * progress);
+        (
+            (start.x as f64 + (destination.x - start.x) as f64 * eased).round() as i32,
+            (start.y as f64 + (destination.y - start.y) as f64 * eased).round() as i32,
+        )
+            .into()
+    }
+}
 
 pub struct WorkspaceSlide {
     pub started_at: Instant,
@@ -54,6 +88,7 @@ pub struct Monitor {
     pub active_workspace_index: usize,
     pub usable_area: Option<Rectangle<i32, Logical>>,
     pub workspace_slide: Option<WorkspaceSlide>,
+    pub window_swap_animation: Option<WindowSwapAnimation>,
 }
 
 impl Workspace {
@@ -106,6 +141,7 @@ impl Monitor {
             active_workspace_index: 0,
             usable_area: None,
             workspace_slide: None,
+            window_swap_animation: None,
         }
     }
 
@@ -268,6 +304,7 @@ impl Desktop {
         if target_index == monitor.active_workspace_index {
             return;
         }
+        monitor.window_swap_animation = None;
         let direction = if target_index > monitor.active_workspace_index {
             1
         } else {

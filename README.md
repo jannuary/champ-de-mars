@@ -95,7 +95,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 ## Limitations
 
 - A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
-- Retiling is instant, and there is no workspace overview.
+- Retiling is instant except when swapping mosaic windows, and there is no workspace overview.
 - From MosaicWM, there are no live drag previews or per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
 - A quarter that was maximized comes back to the mosaic, not to its quarter.

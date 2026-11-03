@@ -18,6 +18,7 @@ use smithay::{
 };
 
 use crate::{
+    panel::below_panel_bar,
     mosaic::{MosaicCandidate, WINDOW_SPACING, WindowBounds, allocate_mosaic_with_miniatures},
     state::Desktop,
     workspaces::{WindowSwapAnimation, Workspace},
@@ -445,7 +446,10 @@ fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<V
                 window,
                 quarter_region(area, splits, &workspace.mosaic_order, side, half),
             )),
-            TilingMode::Maximized => regions.push(Placement::window(window, areas.usable)),
+            TilingMode::Maximized => regions.push(Placement::window(
+                window,
+                below_panel_bar(areas.usable),
+            )),
             TilingMode::Fullscreen => regions.push(Placement::window(window, areas.whole)),
             TilingMode::Dialog => regions.push(Placement::window(
                 window,

@@ -7,6 +7,7 @@ mod keymap;
 mod layer_shell;
 mod mosaic;
 mod nested;
+mod panel;
 mod protocols;
 mod render;
 mod resize;

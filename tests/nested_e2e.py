@@ -31,6 +31,8 @@ LEFT_MONITOR = (0, 0, MONITOR_WIDTH, HOST_HEIGHT)
 RIGHT_MONITOR = (MONITOR_WIDTH, 0, HOST_WIDTH, HOST_HEIGHT)
 LEFT_MONITOR_CENTER = (MONITOR_WIDTH // 2, HOST_HEIGHT // 2)
 RIGHT_MONITOR_CENTER = (MONITOR_WIDTH + MONITOR_WIDTH // 2, HOST_HEIGHT // 2)
+PANEL_BAR_HEIGHT_PIXELS = 32
+RIGHT_MONITOR_BELOW_PANEL_BAR = (MONITOR_WIDTH, PANEL_BAR_HEIGHT_PIXELS, HOST_WIDTH, HOST_HEIGHT)
 RIGHT_MONITOR_LEFT_HALF = (MONITOR_WIDTH, 0, MONITOR_WIDTH + MONITOR_WIDTH // 2, HOST_HEIGHT)
 RIGHT_MONITOR_RIGHT_HALF = (MONITOR_WIDTH + MONITOR_WIDTH // 2, 0, HOST_WIDTH, HOST_HEIGHT)
 EMPTY_HEADER_BAR_SPOT_OF_TILED_CALCULATOR = (MONITOR_WIDTH + 120, 30)
@@ -284,6 +286,11 @@ def save_cursor_artifact(crop: Image.Image, name: str) -> None:
 
 def is_filled_by_window(screen: Image.Image, area: tuple[int, int, int, int]) -> bool:
     return wallpaper_ratio(screen, area) <= WINDOW_MAXIMUM_WALLPAPER_RATIO
+
+
+def is_black_panel_bar(screen: Image.Image, monitor: tuple[int, int, int, int]) -> bool:
+    bar = (monitor[0], monitor[1], monitor[2], monitor[1] + PANEL_BAR_HEIGHT_PIXELS)
+    return visible_difference_ratio(screen.crop(bar), Image.new("RGB", (bar[2] - bar[0], bar[3] - bar[1]))) <= WINDOW_MAXIMUM_WALLPAPER_RATIO
 
 
 def difference_ratio(first: Image.Image, second: Image.Image) -> float:
@@ -784,8 +791,10 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
 
     press_keys(KEY_LEFT_ALT, KEY_UP)
     scenario.wait_for_settled(
-        "maximizing fills the right monitor from a workspace of its own",
-        lambda screen: is_filled_by_window(screen, RIGHT_MONITOR) and shows_wallpaper(screen, LEFT_MONITOR),
+        "maximizing fills the right monitor below a black panel bar, on a workspace of its own",
+        lambda screen: is_filled_by_window(screen, RIGHT_MONITOR_BELOW_PANEL_BAR)
+        and is_black_panel_bar(screen, RIGHT_MONITOR)
+        and shows_wallpaper(screen, LEFT_MONITOR),
     )
     press_keys(KEY_LEFT_ALT, KEY_DOWN)
     scenario.wait_for_settled(

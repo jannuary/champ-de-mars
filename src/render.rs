@@ -30,6 +30,7 @@ use smithay::{
 use crate::{
     layer_shell::{layers_above_windows, layers_below_windows},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
+    panel::maximized_bar_element,
     screenshot::selection_element,
     state::Desktop,
     tiling::{miniature_region, tiling_mode},
@@ -65,7 +66,7 @@ render_elements! {
     Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Wallpaper=MemoryRenderBufferRenderElement<GlesRenderer>,
-    Selection=SolidColorRenderElement,
+    Solid=SolidColorRenderElement,
 }
 
 pub fn advertise_dmabuf_support(desktop: &mut Desktop, renderer: &GlesRenderer) {
@@ -560,10 +561,11 @@ pub fn desktop_elements(
         wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
 
     Ok(selection_element(desktop, output)
-        .map(DesktopElement::Selection)
+        .map(DesktopElement::Solid)
         .into_iter()
         .chain(cursor_elements.into_iter().map(DesktopElement::from))
         .chain(layers_above)
+        .chain(maximized_bar_element(desktop, output).map(DesktopElement::Solid))
         .chain(workspace_elements)
         .chain(layers_below)
         .chain(wallpaper_element.map(DesktopElement::from))

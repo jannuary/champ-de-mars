@@ -88,6 +88,8 @@ JUST_OUTSIDE_WINDOW_EDGE = 3
 EDITOR_MINIMUM_WIDTH_PIXELS = 360
 RUBBER_BAND_DRAG_WIDTH_PIXELS = 100
 RUBBER_BAND_RESISTANCE = 0.55
+SPAWN_SAMPLE_SECONDS = 1.2
+SPAWN_SMALLEST_FRACTION_OF_FINAL_WIDTH = 0.5
 FILLED_CONTENT_MINIMUM_CHANNEL = 200
 FILLED_CONTENT_SAMPLE_INSET_PIXELS = 20
 EDGE_FOLLOW_TOLERANCE_PIXELS = JUST_OUTSIDE_WINDOW_EDGE + CLIENT_RESIZE_DRAWING_OFFSET_PIXELS
@@ -637,6 +639,22 @@ def check_drag_past_minimum_springs_back(scenario: Scenario) -> None:
         "letting go springs the window back to its minimum width",
         lambda screen: nearly_equal(size_of(window_bounds(screen, RIGHT_MONITOR))[0], EDITOR_MINIMUM_WIDTH_PIXELS),
     )
+
+
+def check_new_window_grows_out_of_nothing(scenario: Scenario) -> None:
+    widths = []
+    deadline = time.monotonic() + SPAWN_SAMPLE_SECONDS
+    while time.monotonic() < deadline:
+        bounds = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+        if bounds:
+            widths.append(size_of(bounds)[0])
+    if not widths:
+        raise RuntimeError("the new window never showed up on the right monitor")
+    final_width = widths[-1]
+    smallest_width = min(widths)
+    if smallest_width > final_width * SPAWN_SMALLEST_FRACTION_OF_FINAL_WIDTH:
+        raise RuntimeError(f"a new window should start small and grow, but its widths were {widths}")
+    print(f"ok: a new window scales out from {smallest_width} px wide to {final_width} px", flush=True)
 
 
 def has_followed(edge: int, expected_edge: int, is_final_step: bool) -> bool:
@@ -1340,6 +1358,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
 
     move_pointer(RIGHT_MONITOR_CENTER)
     press_keys(KEY_LEFT_ALT, KEY_RETURN)
+    check_new_window_grows_out_of_nothing(scenario)
     scenario.wait_for_settled("a new editor opens alone on the right monitor", lambda screen: shows_window(screen, RIGHT_MONITOR))
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=True)
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=False)

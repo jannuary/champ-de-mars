@@ -10,6 +10,7 @@ mod layer_shell;
 mod logind;
 mod mosaic;
 mod nested;
+mod overview;
 mod panel;
 mod protocols;
 mod render;
@@ -23,8 +24,8 @@ mod state;
 mod tiling;
 mod wallpaper;
 mod window_grab;
-mod workspace_protocol;
 mod windows;
+mod workspace_protocol;
 mod workspaces;
 mod xwayland;
 

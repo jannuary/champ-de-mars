@@ -1185,6 +1185,19 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     )
     calculator = both_monitors
 
+    move_pointer(LEFT_MONITOR_CENTER)
+    press_keys(KEY_LEFT_ALT, KEY_O)
+    overview = scenario.wait_for_settled(
+        "the overview shows a window thumbnail",
+        lambda screen: visible_difference_ratio(calculator, screen) > 0.01,
+    )
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    scenario.wait_for_settled(
+        "selecting the thumbnail returns to the window",
+        lambda screen: visible_difference_ratio(overview, screen) > 0.01 and shows_window(screen, LEFT_MONITOR),
+    )
+
     move_pointer(RIGHT_MONITOR_CENTER)
     press_keys(KEY_LEFT_ALT, KEY_RETURN)
     both_monitors = scenario.wait_for_settled(

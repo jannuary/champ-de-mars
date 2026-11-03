@@ -38,13 +38,14 @@ use crate::{
     },
     state::Desktop,
     tiling::{
-        miniature_region, rubber_band_frame, rubber_band_is_moving, spawn_animation_is_running,
-        spawn_appearance, SpawnAppearance, tiling_mode,
+        SpawnAppearance, miniature_region, rubber_band_frame, rubber_band_is_moving,
+        spawn_animation_is_running, spawn_appearance, tiling_mode,
     },
     workspaces::WORKSPACE_SLIDE_DURATION,
 };
 
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
+const OVERVIEW_DIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.28];
 const HIDDEN_DESKTOP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const DRAG_PREVIEW_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.2];
 const DRAG_PREVIEW_BORDER_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.8];
@@ -463,6 +464,11 @@ fn miniature_elements(
         }
         let scale = (region.size.w as f64 / window_geometry.size.w as f64)
             .min(region.size.h as f64 / window_geometry.size.h as f64);
+        let scale = if desktop.overview_is_open {
+            scale.min(crate::overview::MAXIMUM_THUMBNAIL_SCALE)
+        } else {
+            scale
+        };
         let centering_x = (region.size.w as f64 - window_geometry.size.w as f64 * scale) / 2.0;
         let centering_y = (region.size.h as f64 - window_geometry.size.h as f64 * scale) / 2.0;
         let location = Point::<f64, Logical>::from((
@@ -606,7 +612,11 @@ fn lock_screen_elements(
     cursors
         .into_iter()
         .map(DesktopElement::from)
-        .chain(lock_surface_elements.into_iter().map(DesktopElement::Surface))
+        .chain(
+            lock_surface_elements
+                .into_iter()
+                .map(DesktopElement::Surface),
+        )
         .collect()
 }
 
@@ -666,6 +676,90 @@ pub fn desktop_elements(
     if let Some(frozen_image) = frozen_image_for(desktop, output) {
         return frozen_screen_elements(desktop, output, renderer, frozen_image)
             .map_err(DamageError::Rendering);
+    }
+    if desktop.overview_is_open {
+        let cursor = cursor_elements(desktop, output, renderer);
+        let rounded = rounded_corners_program(desktop, renderer);
+        let windows = crate::overview::window_regions(desktop, output);
+        let Some(output_geometry) = desktop.space.output_geometry(output) else {
+            return Ok(Vec::new());
+        };
+        let mut icons = Vec::new();
+        for (window, region) in &windows {
+            let Some(application_id) = crate::overview::application_id(window) else {
+                continue;
+            };
+            if !desktop.overview_icons.contains_key(&application_id)
+                && !desktop.overview_icon_requests.contains_key(&application_id)
+            {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let id = application_id.clone();
+                let wayland_display = desktop.socket_name.clone();
+                std::thread::spawn(move || {
+                    let _ = sender.send(crate::overview::load_icon(&id, &wayland_display));
+                });
+                desktop
+                    .overview_icon_requests
+                    .insert(application_id.clone(), receiver);
+            }
+            if let Some(receiver) = desktop.overview_icon_requests.get(&application_id) {
+                match receiver.try_recv() {
+                    Ok(pixels) => {
+                        desktop.overview_icons.insert(
+                            application_id.clone(),
+                            pixels.map(crate::overview::icon_buffer),
+                        );
+                        desktop.overview_icon_requests.remove(&application_id);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => desktop.redraw_requested = true,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        desktop.overview_icons.insert(application_id.clone(), None);
+                        desktop.overview_icon_requests.remove(&application_id);
+                    }
+                }
+            }
+            let buffer = desktop
+                .overview_icons
+                .get(&application_id)
+                .and_then(Option::as_ref);
+            if let Some(buffer) = buffer {
+                if let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
+                    renderer,
+                    crate::overview::icon_location(*region, output_geometry.loc),
+                    buffer,
+                    Some(FULLY_OPAQUE),
+                    None,
+                    None,
+                    Kind::Unspecified,
+                ) {
+                    icons.push(DesktopElement::Image(icon));
+                }
+            }
+        }
+        let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
+        let wallpaper =
+            wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
+        let dim_buffer = SolidColorBuffer::new(output_geometry.size, OVERVIEW_DIM_COLOR);
+        let dim = SolidColorRenderElement::from_buffer(
+            &dim_buffer,
+            (0, 0),
+            Scale::from(OUTPUT_SCALE),
+            FULLY_OPAQUE,
+            Kind::Unspecified,
+        );
+        let foreground = foreground_program(desktop, renderer);
+        let layers =
+            without_panel_pieces_unless(layers_above_windows(output, true), include_panel_pieces);
+        let top_layers = layer_elements(desktop, output, renderer, layers, foreground.as_ref());
+        return Ok(cursor
+            .into_iter()
+            .map(DesktopElement::from)
+            .chain(top_layers)
+            .chain(icons)
+            .chain(thumbnails.into_iter().map(DesktopElement::Miniature))
+            .chain(std::iter::once(DesktopElement::Solid(dim)))
+            .chain(wallpaper.map(DesktopElement::from))
+            .collect());
     }
     let cursor_elements = cursor_elements(desktop, output, renderer);
     let foreground = foreground_program(desktop, renderer);

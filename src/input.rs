@@ -60,6 +60,9 @@ enum CompositorAction {
     LockSession,
     RunCustomShortcut(String),
     FocusNextWindow,
+    ToggleOverview,
+    CloseOverview,
+    IgnoreOverviewKey,
     CloseFocusedWindow,
     Quit,
     SwitchVirtualTerminal(i32),
@@ -126,6 +129,7 @@ fn compositor_action_for_keysym(
         Keysym::Down => Some(CompositorAction::RestoreWindow),
         Keysym::Return => Some(CompositorAction::SpawnTerminal),
         Keysym::n => Some(CompositorAction::FocusNextWindow),
+        Keysym::o => Some(CompositorAction::ToggleOverview),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
         Keysym::S if shift_is_held => Some(CompositorAction::StartRegionScreenshot),
         Keysym::space if shift_is_held => Some(CompositorAction::CycleKeyboardLayout),
@@ -166,10 +170,37 @@ impl Desktop {
             SERIAL_COUNTER.next_serial(),
             event.time_msec(),
             |desktop, modifiers, keysym_handle| {
+                let keysym = keysym_handle.modified_sym();
+                let is_super = matches!(keysym, Keysym::Super_L | Keysym::Super_R);
+                if is_super && !desktop.session_is_locked() {
+                    if event.state() == KeyState::Pressed {
+                        desktop.overview_super_pressed = true;
+                        return FilterResult::Intercept(CompositorAction::IgnoreOverviewKey);
+                    }
+                    if desktop.overview_super_pressed {
+                        desktop.overview_super_pressed = false;
+                        return FilterResult::Intercept(CompositorAction::ToggleOverview);
+                    }
+                    return FilterResult::Intercept(CompositorAction::IgnoreOverviewKey);
+                } else if event.state() == KeyState::Pressed {
+                    desktop.overview_super_pressed = false;
+                }
                 if event.state() != KeyState::Pressed {
                     return FilterResult::Forward;
                 }
-                let keysym = keysym_handle.modified_sym();
+                if desktop.overview_is_open
+                    && !desktop.session_is_locked()
+                    && keysym == Keysym::Escape
+                {
+                    return FilterResult::Intercept(CompositorAction::CloseOverview);
+                }
+                if desktop.overview_is_open
+                    && !desktop.session_is_locked()
+                    && !is_super
+                    && !modifiers.logo
+                {
+                    return FilterResult::Intercept(CompositorAction::IgnoreOverviewKey);
+                }
                 if desktop.is_selecting_region() && keysym == Keysym::Escape {
                     return FilterResult::Intercept(CompositorAction::CancelRegionScreenshot);
                 }
@@ -219,10 +250,14 @@ impl Desktop {
             CompositorAction::CancelRegionScreenshot => self.cancel_region_screenshot(),
             CompositorAction::CycleKeyboardLayout => self.cycle_keyboard_layout(),
             CompositorAction::LockSession => {
+                self.overview_is_open = false;
                 self.lock_session();
             }
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
+            CompositorAction::ToggleOverview => self.overview_is_open = !self.overview_is_open,
+            CompositorAction::CloseOverview => self.overview_is_open = false,
+            CompositorAction::IgnoreOverviewKey => {}
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
             CompositorAction::Quit => self.loop_signal.stop(),
             CompositorAction::SwitchVirtualTerminal(virtual_terminal) => {
@@ -259,7 +294,11 @@ impl Desktop {
     ) {
         let pointer = self.seat.get_pointer().unwrap();
         let location = self.keep_pointer_on_a_monitor(pointer.current_location() + event.delta());
-        let under = self.surface_under(location);
+        let under = if self.overview_is_open && !self.session_is_locked() {
+            None
+        } else {
+            self.surface_under(location)
+        };
 
         let motion_event = MotionEvent {
             location,
@@ -296,7 +335,12 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: event.time_msec(),
         };
-        pointer.motion(self, self.surface_under(location), &motion_event);
+        let under = if self.overview_is_open && !self.session_is_locked() {
+            None
+        } else {
+            self.surface_under(location)
+        };
+        pointer.motion(self, under, &motion_event);
         pointer.frame(self);
         self.apply_window_resize();
         if self.is_selecting_region() {
@@ -313,6 +357,19 @@ impl Desktop {
         let button = event.button_code();
         let serial = SERIAL_COUNTER.next_serial();
 
+        if self.overview_is_open && !self.session_is_locked() {
+            if button_state == ButtonState::Pressed {
+                self.swallowed_pointer_button = Some(button);
+                if button == EVDEV_LEFT_BUTTON {
+                    let window = crate::overview::window_at(self, pointer.current_location());
+                    self.overview_is_open = false;
+                    if let Some(window) = window {
+                        self.focus_window(Some(&window));
+                    }
+                }
+            }
+            return;
+        }
         if self.is_selecting_region() {
             self.handle_region_selection_button(button, button_state);
             return;

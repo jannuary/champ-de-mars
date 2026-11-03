@@ -136,7 +136,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 
 ## Limitations
 
-- A session uses the displays connected at startup on the primary GPU, and displays plugged in later are ignored. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1.
+- A session only uses displays on the primary GPU. Displays can be plugged in and out while it runs; windows on an unplugged display move to another one. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1. Changing the arrangement in GNOME's Settings while this session runs isn't possible; it's read when displays change.
 - Retiling is instant except when swapping mosaic windows or opening one, when the other windows glide aside while the new one grows.
 - From MosaicWM, there are no per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.

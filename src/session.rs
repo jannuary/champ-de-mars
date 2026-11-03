@@ -12,7 +12,7 @@ use smithay::{
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{Bind, damage::OutputDamageTracker, gles::GlesRenderer},
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
-        udev::{all_gpus, primary_gpu},
+        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
     output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
     reexports::{
@@ -23,6 +23,7 @@ use smithay::{
         drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc},
         input::Libinput,
         rustix::fs::OFlags,
+        wayland_server::backend::GlobalId,
     },
     utils::{DeviceFd, Logical, Point, Transform},
 };
@@ -50,6 +51,8 @@ type ScanoutSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>;
 
 struct SessionBackend {
     drm_device: DrmDevice,
+    drm_device_fd: DrmDeviceFd,
+    gbm_device: GbmDevice<DrmDeviceFd>,
     renderer: GlesRenderer,
     displays: Vec<SessionDisplay>,
     libinput_context: Libinput,
@@ -58,7 +61,10 @@ struct SessionBackend {
 }
 
 struct SessionDisplay {
+    name: String,
     crtc: crtc::Handle,
+    drm_mode: smithay::reexports::drm::control::Mode,
+    output_global: GlobalId,
     scanout_surface: ScanoutSurface,
     damage_tracker: OutputDamageTracker,
     output: Output,
@@ -105,39 +111,19 @@ pub fn start(
     let renderer = unsafe { GlesRenderer::new(egl_context)? };
     advertise_dmabuf_support(desktop, &renderer);
 
+    let planned_displays = find_connected_displays(&drm_device_fd, &[])?;
+    if planned_displays.is_empty() {
+        return Err("no connected display found".into());
+    }
     let mut displays = Vec::new();
-    for connected_display in find_connected_displays(&drm_device_fd)? {
-        let drm_surface = drm_device.create_surface(
-            connected_display.crtc,
-            connected_display.drm_mode,
-            &[connected_display.connector.handle()],
-        )?;
-        let allocator = GbmAllocator::new(
-            gbm_device.clone(),
-            GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
-        );
-        let scanout_surface = GbmBufferedSurface::new(
-            drm_surface,
-            allocator,
-            &SCANOUT_COLOR_FORMATS,
-            renderer
-                .egl_context()
-                .dmabuf_render_formats()
-                .iter()
-                .copied(),
-        )?;
-
-        let output = create_output(desktop, &connected_display);
-        displays.push(SessionDisplay {
-            crtc: connected_display.crtc,
-            scanout_surface,
-            damage_tracker: OutputDamageTracker::from_output(&output),
-            output,
-            needs_redraw: true,
-            page_flip_is_pending: false,
-            idle_frame_callback_is_scheduled: false,
-            queued_frame_hides_desktop: false,
-        });
+    for connected_display in planned_displays {
+        displays.push(connect_display(
+            &mut drm_device,
+            &gbm_device,
+            &renderer,
+            desktop,
+            connected_display,
+        )?);
     }
 
     let mut libinput_context =
@@ -147,8 +133,11 @@ pub fn start(
         .map_err(|()| "failed to assign the seat to libinput")?;
 
     let loop_handle = event_loop.handle();
+    let drm_device_id = drm_device.device_id();
     let backend = Rc::new(RefCell::new(SessionBackend {
         drm_device,
+        drm_device_fd,
+        gbm_device,
         renderer,
         displays,
         libinput_context: libinput_context.clone(),
@@ -178,14 +167,157 @@ pub fn start(
             SessionEvent::PauseSession => backend_for_session_events.borrow_mut().pause(),
             SessionEvent::ActivateSession => {
                 backend_for_session_events.borrow_mut().resume();
+                rescan_displays(&backend_for_session_events, desktop);
                 desktop.redraw_requested = true;
             }
         }
     })?;
 
+    let backend_for_hotplug = backend.clone();
+    loop_handle.insert_source(
+        UdevBackend::new(session.seat())?,
+        move |udev_event, _, desktop| {
+            if let UdevEvent::Changed { device_id } = udev_event
+                && device_id == drm_device_id
+            {
+                rescan_displays(&backend_for_hotplug, desktop);
+            }
+        },
+    )?;
+
     Ok(Box::new(move |desktop| {
         redraw_when_requested(&backend, desktop)
     }))
+}
+
+fn connect_display(
+    drm_device: &mut DrmDevice,
+    gbm_device: &GbmDevice<DrmDeviceFd>,
+    renderer: &GlesRenderer,
+    desktop: &mut Desktop,
+    connected_display: ConnectedDisplay,
+) -> Result<SessionDisplay, Box<dyn Error>> {
+    let drm_surface = drm_device.create_surface(
+        connected_display.crtc,
+        connected_display.drm_mode,
+        &[connected_display.connector.handle()],
+    )?;
+    let allocator = GbmAllocator::new(
+        gbm_device.clone(),
+        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+    );
+    let scanout_surface = GbmBufferedSurface::new(
+        drm_surface,
+        allocator,
+        &SCANOUT_COLOR_FORMATS,
+        renderer
+            .egl_context()
+            .dmabuf_render_formats()
+            .iter()
+            .copied(),
+    )?;
+    let (output, output_global) = create_output(desktop, &connected_display);
+    Ok(SessionDisplay {
+        name: connected_display.name,
+        crtc: connected_display.crtc,
+        drm_mode: connected_display.drm_mode,
+        output_global,
+        scanout_surface,
+        damage_tracker: OutputDamageTracker::from_output(&output),
+        output,
+        needs_redraw: true,
+        page_flip_is_pending: false,
+        idle_frame_callback_is_scheduled: false,
+        queued_frame_hides_desktop: false,
+    })
+}
+
+/// Brings the outputs in line with the displays connected now, after one was
+/// plugged in or out: new displays get an output, gone ones lose theirs and
+/// their windows move over, and the rest take the arrangement GNOME saved for
+/// this set of displays.
+fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop) {
+    let mut backend_ref = backend.borrow_mut();
+    if !backend_ref.session_is_active {
+        return;
+    }
+    let kept: Vec<(String, crtc::Handle)> = backend_ref
+        .displays
+        .iter()
+        .map(|display| (display.name.clone(), display.crtc))
+        .collect();
+    let planned = match find_connected_displays(&backend_ref.drm_device_fd, &kept) {
+        Ok(planned) => planned,
+        Err(scan_error) => {
+            tracing::warn!("failed to look for connected displays: {scan_error}");
+            return;
+        }
+    };
+    if planned.is_empty() {
+        tracing::info!("no display is connected; keeping the last arrangement");
+        return;
+    }
+
+    let still_planned = |display: &SessionDisplay| {
+        planned.iter().any(|plan| {
+            plan.name == display.name
+                && plan.crtc == display.crtc
+                && plan.drm_mode == display.drm_mode
+        })
+    };
+    let (staying, leaving): (Vec<_>, Vec<_>) = std::mem::take(&mut backend_ref.displays)
+        .into_iter()
+        .partition(|display| still_planned(display));
+    backend_ref.displays = staying;
+    let leaving_outputs: Vec<(Output, GlobalId)> = leaving
+        .into_iter()
+        .map(|gone_display| {
+            tracing::info!("{} went away", gone_display.name);
+            (gone_display.output, gone_display.output_global)
+        })
+        .collect();
+
+    for plan in planned {
+        let existing = backend_ref
+            .displays
+            .iter_mut()
+            .find(|display| display.name == plan.name);
+        if let Some(display) = existing {
+            display.output.change_current_state(
+                None,
+                Some(plan.transform),
+                Some(OutputScale::Fractional(plan.scale)),
+                Some(plan.location),
+            );
+            desktop.space.map_output(&display.output, plan.location);
+            display.damage_tracker = OutputDamageTracker::from_output(&display.output);
+            display.needs_redraw = true;
+            continue;
+        }
+        tracing::info!("{} appeared", plan.name);
+        let SessionBackend {
+            drm_device,
+            gbm_device,
+            renderer,
+            displays,
+            ..
+        } = &mut *backend_ref;
+        match connect_display(drm_device, gbm_device, renderer, desktop, plan) {
+            Ok(display) => displays.push(display),
+            Err(connect_error) => tracing::warn!("failed to use a new display: {connect_error}"),
+        }
+    }
+    drop(backend_ref);
+
+    for (output, output_global) in leaving_outputs {
+        desktop.remove_monitor(&output);
+        desktop
+            .display_handle
+            .remove_global::<Desktop>(output_global);
+    }
+    desktop.arrange_layers();
+    desktop.retile_every_monitor();
+    desktop.redraw_requested = true;
 }
 
 fn find_gpu_path(seat_name: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -240,6 +372,7 @@ fn logical_width(mode: Mode, transform: Transform, scale: f64) -> i32 {
 
 fn find_connected_displays(
     drm_device_fd: &DrmDeviceFd,
+    kept: &[(String, crtc::Handle)],
 ) -> Result<Vec<ConnectedDisplay>, Box<dyn Error>> {
     let resources = drm_device_fd.resource_handles()?;
     let mut connectors: Vec<connector::Info> = resources
@@ -278,12 +411,26 @@ fn find_connected_displays(
             continue;
         };
 
-        let free_crtc = connector
-            .encoders()
+        let crtc_it_already_has = kept
             .iter()
-            .filter_map(|encoder| drm_device_fd.get_encoder(*encoder).ok())
-            .flat_map(|encoder| resources.filter_crtcs(encoder.possible_crtcs()))
-            .find(|crtc| displays.iter().all(|display| display.crtc != *crtc));
+            .find(|(kept_name, _)| *kept_name == name)
+            .map(|(_, crtc)| *crtc);
+        let held_by_another_kept_display = |crtc: &crtc::Handle| {
+            kept.iter().any(|(kept_name, kept_crtc)| {
+                kept_name != &name && kept_crtc == crtc && names.contains(kept_name)
+            })
+        };
+        let free_crtc = crtc_it_already_has.or_else(|| {
+            connector
+                .encoders()
+                .iter()
+                .filter_map(|encoder| drm_device_fd.get_encoder(*encoder).ok())
+                .flat_map(|encoder| resources.filter_crtcs(encoder.possible_crtcs()))
+                .find(|crtc| {
+                    displays.iter().all(|display| display.crtc != *crtc)
+                        && !held_by_another_kept_display(crtc)
+                })
+        });
         let Some(crtc) = free_crtc else {
             tracing::warn!("ignoring {name}: no free CRTC can drive it");
             continue;
@@ -310,9 +457,6 @@ fn find_connected_displays(
         });
     }
 
-    if displays.is_empty() {
-        return Err("no connected display found".into());
-    }
     Ok(displays)
 }
 
@@ -329,7 +473,10 @@ fn is_key_change_of_one_device_only(input_event: &InputEvent<LibinputInputBacken
     }
 }
 
-fn create_output(desktop: &mut Desktop, connected_display: &ConnectedDisplay) -> Output {
+fn create_output(
+    desktop: &mut Desktop,
+    connected_display: &ConnectedDisplay,
+) -> (Output, GlobalId) {
     let connector = &connected_display.connector;
     let (width_millimeters, height_millimeters) = connector.size().unwrap_or((0, 0));
     let output = Output::new(
@@ -342,7 +489,7 @@ fn create_output(desktop: &mut Desktop, connected_display: &ConnectedDisplay) ->
         },
     );
     let location = connected_display.location;
-    output.create_global::<Desktop>(&desktop.display_handle);
+    let output_global = output.create_global::<Desktop>(&desktop.display_handle);
     output.change_current_state(
         Some(connected_display.mode),
         Some(connected_display.transform),
@@ -351,7 +498,7 @@ fn create_output(desktop: &mut Desktop, connected_display: &ConnectedDisplay) ->
     );
     output.set_preferred(connected_display.mode);
     desktop.add_monitor(&output, location);
-    output
+    (output, output_global)
 }
 
 fn handle_page_flip(
@@ -439,15 +586,22 @@ fn schedule_idle_frame_callbacks(
     }
     display.idle_frame_callback_is_scheduled = true;
     let frame_interval = display.frame_interval();
+    let crtc = display.crtc;
 
     let backend = backend.clone();
     let scheduled = backend_ref.loop_handle.insert_source(
         Timer::from_duration(frame_interval),
         move |_, _, desktop| {
             let mut backend = backend.borrow_mut();
-            let display = &mut backend.displays[display_index];
-            display.idle_frame_callback_is_scheduled = false;
-            send_frame_callbacks(desktop, &display.output);
+            // The display may have been unplugged since, so look it up again.
+            if let Some(display) = backend
+                .displays
+                .iter_mut()
+                .find(|display| display.crtc == crtc)
+            {
+                display.idle_frame_callback_is_scheduled = false;
+                send_frame_callbacks(desktop, &display.output);
+            }
             TimeoutAction::Drop
         },
     );

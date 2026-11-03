@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use smithay::{
-    desktop::{Window, space::SpaceElement},
+    desktop::{Window, layer_map_for_output, space::SpaceElement},
     output::Output,
     utils::{Logical, Point, Rectangle},
 };
@@ -297,6 +297,56 @@ impl Desktop {
     pub fn add_monitor(&mut self, output: &Output, location: impl Into<Point<i32, Logical>>) {
         self.space.map_output(output, location);
         self.monitors.push(Monitor::new(output.clone()));
+    }
+
+    /// Takes a monitor away, as when its display is unplugged: its windows move to
+    /// the first remaining monitor and its panels are asked to close. The last
+    /// monitor is never removed.
+    pub fn remove_monitor(&mut self, output: &Output) {
+        let Some(removed_index) = self
+            .monitors
+            .iter()
+            .position(|monitor| monitor.output == *output)
+        else {
+            return;
+        };
+        if self.monitors.len() == 1 {
+            return;
+        }
+        let removed = self.monitors.remove(removed_index);
+        self.space.unmap_output(output);
+        for awaiting in &mut self.windows_awaiting_first_buffer {
+            if awaiting.monitor_index == removed_index {
+                awaiting.monitor_index = FIRST_MONITOR_INDEX;
+            } else if awaiting.monitor_index > removed_index {
+                awaiting.monitor_index -= 1;
+            }
+        }
+        for layer in layer_map_for_output(output).layers() {
+            layer.layer_surface().send_close();
+        }
+
+        let moved_windows: Vec<Window> = removed
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.windows_bottom_to_top.iter().cloned())
+            .collect();
+        for window in &moved_windows {
+            self.space.unmap_elem(window);
+        }
+        for window in moved_windows {
+            self.place_window_on_monitor(window, FIRST_MONITOR_INDEX);
+        }
+        self.retile_monitor(FIRST_MONITOR_INDEX);
+        let focused_window_is_gone = self
+            .focused_window
+            .as_ref()
+            .is_some_and(|window| self.monitor_index_holding(window).is_none());
+        if focused_window_is_gone {
+            let topmost_window = self.topmost_placed_window();
+            self.focus_window(topmost_window.as_ref());
+        }
+        self.redraw_requested = true;
     }
 
     pub fn monitor_index_at(&self, location: Point<f64, Logical>) -> Option<usize> {

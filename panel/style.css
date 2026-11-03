@@ -1,0 +1,14 @@
+window {
+  background: transparent;
+}
+
+.panel-piece {
+  padding: 0 12px;
+  min-height: 26px;
+}
+
+.panel-text,
+.panel-icon {
+  color: #ffffff;
+  font-weight: 600;
+}

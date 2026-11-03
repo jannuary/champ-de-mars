@@ -84,6 +84,15 @@ The wallpaper is your GNOME one, zoomed to fill the display. The cursor theme an
 
 ## Panels and launchers
 
+### The top panel
+
+Layer surfaces whose namespace starts with `champ-de-mars-panel` are panel pieces. They sit above windows and reserve no space, so windows can run under them. `panel/main.js` (GJS with the Astal libraries) makes one piece on the left and one on the right of each monitor, showing the clock, and on the right the Wi-Fi or wired icon, the battery and the clock.
+
+- Windowed: each piece is white, black or white with a scrim. It samples the backdrop under it about twice a second, and uses white on dark backdrops and black on light ones. Where the backdrop is busy it adds a subtle dark scrim.
+- Maximized: the monitor gets a full-width black bar 32 pixels high, the pieces are white on it, and the maximized window starts below it.
+
+The Astal libraries need to be built into `~/.local` (or set `ASTAL_PREFIX`). Start the panel with `panel/run.sh`. Nothing starts it for you yet.
+
 Panels, docks, wallpaper tools, launchers and notification popups that use the wlr layer-shell protocol work, such as Waybar, swaybg, fuzzel and mako. A panel's reserved space is taken off the monitor, so the mosaic, halves, quarters and maximized windows stay clear of it, while fullscreen windows still cover the whole monitor and hide the panels on the top layer. A launcher or lock screen that asks for the keyboard gets it while it's open, and focus goes back to the window when it closes. Nothing starts them for you yet; start them from a terminal, or have systemd start them with `graphical-session.target`.
 
 ## X11 apps

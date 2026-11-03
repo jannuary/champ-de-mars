@@ -324,18 +324,16 @@ fn rubber_band_surface_elements(
 fn spawning_window_elements(
     window: &Window,
     surface: &WlSurface,
-    location: Point<i32, Logical>,
-    output_geometry: Rectangle<i32, Logical>,
+    location_on_output: Point<i32, Logical>,
     appearance: SpawnAppearance,
     renderer: &mut GlesRenderer,
     rounded_corners: Option<&GlesTexProgram>,
     scale: Scale<f64>,
 ) -> Vec<WorkspaceElement> {
     let geometry = window.geometry();
-    let render_location =
-        (location - geometry.loc - output_geometry.loc).to_physical_precise_round(scale);
+    let render_location = (location_on_output - geometry.loc).to_physical_precise_round(scale);
     let window_rectangle = Rectangle::new(
-        (location - output_geometry.loc).to_f64().to_physical(scale),
+        location_on_output.to_f64().to_physical(scale),
         geometry.size.to_f64().to_physical(scale),
     );
     let center = Point::<f64, Physical>::from((
@@ -413,8 +411,7 @@ fn window_elements(
             elements.extend(spawning_window_elements(
                 &window,
                 &surface,
-                location,
-                output_geometry,
+                location - output_geometry.loc,
                 appearance,
                 renderer,
                 rounded_corners,

@@ -264,7 +264,7 @@ pub fn render_output_rgba(
         .output_size(output)
         .ok_or("the captured output is gone")?;
     let elements: Vec<DesktopElement> =
-        desktop_elements(desktop, &output, renderer, include_panel_pieces)
+        desktop_elements(desktop, output, renderer, include_panel_pieces)
             .map_err(|render_error| format!("{render_error:?}"))?
             .into_iter()
             .filter(|element| draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
@@ -274,7 +274,7 @@ pub fn render_output_rgba(
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, buffer_size)?;
     let mut framebuffer = renderer.bind(&mut texture)?;
     let mut damage_tracker =
-        OutputDamageTracker::new(output_size, output_scale(&output), Transform::Normal);
+        OutputDamageTracker::new(output_size, output_scale(output), Transform::Normal);
     let rendered_output = damage_tracker
         .render_output(
             renderer,

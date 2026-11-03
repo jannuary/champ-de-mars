@@ -522,6 +522,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     root.append(expandNotifications);
 
     function refreshNotifications() {
+        scroll.set_policy(Gtk.PolicyType.NEVER, notificationsExpanded ? Gtk.PolicyType.AUTOMATIC : Gtk.PolicyType.NEVER);
         settingsReveal.set_reveal_child(!notificationsExpanded);
         compactReveal.set_reveal_child(notificationsExpanded);
         expandSettings.set_visible(notificationsExpanded);

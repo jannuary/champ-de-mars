@@ -18,7 +18,8 @@ use smithay::{
 use crate::{
     state::Desktop,
     tiling::{
-        Side, TilingMode, drop_zone_for_side, set_tiling_mode, stop_carrying_window, tiling_mode,
+        Side, TilingMode, drop_zone_for_side, is_dialog, set_tiling_mode, stop_carrying_window,
+        tiling_mode,
     },
 };
 
@@ -309,7 +310,7 @@ impl Desktop {
         let was_carried = stop_carrying_window(window);
         let is_floating = tiling_mode(window) == TilingMode::Dialog;
         if is_floating {
-            self.remember_dialog_location(window, source_index);
+            self.remember_dialog_location(window, target_index);
         }
         if source_index != target_index {
             self.transfer_window_between_monitors(window, source_index, target_index);
@@ -377,7 +378,7 @@ impl Desktop {
             .active_workspace()
             .mosaic_order
             .iter()
-            .filter(|candidate| *candidate != dragged_window)
+            .filter(|candidate| *candidate != dragged_window && !is_dialog(candidate))
             .find(|candidate| {
                 self.space
                     .element_geometry(candidate)

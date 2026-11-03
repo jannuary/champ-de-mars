@@ -129,7 +129,7 @@ impl ResizeEdges {
     }
 
     fn allowed_in(self, mode: TilingMode) -> Self {
-        if mode == TilingMode::Mosaic {
+        if matches!(mode, TilingMode::Mosaic | TilingMode::Dialog) {
             return self;
         }
         let allowed = Self::facing_the_rest_of_the_monitor(mode);
@@ -237,7 +237,9 @@ impl Desktop {
         };
         let mode = tiling_mode(window);
         let edges = match mode {
-            TilingMode::Mosaic => ResizeEdges::nearest_to_pointer(location, geometry),
+            TilingMode::Mosaic | TilingMode::Dialog => {
+                ResizeEdges::nearest_to_pointer(location, geometry)
+            }
             tiled => ResizeEdges::facing_the_rest_of_the_monitor(tiled),
         };
         let start_data = GrabStartData {
@@ -297,7 +299,7 @@ impl Desktop {
             return;
         };
         match tiling_mode(&window) {
-            TilingMode::Mosaic => self.resize_mosaic_window(&window),
+            TilingMode::Mosaic | TilingMode::Dialog => self.resize_mosaic_window(&window),
             _ => self.move_edge_splits(&window),
         }
     }
@@ -338,6 +340,20 @@ impl Desktop {
         }
         resize.requested_size = Some(size);
 
+        if tiling_mode(window) == TilingMode::Dialog {
+            let location = Point::from((
+                match resize.edges.horizontal {
+                    Some(Side::Left) => start.loc.x + start.size.w - size.w,
+                    _ => start.loc.x,
+                },
+                match resize.edges.vertical {
+                    Some(Half::Top) => start.loc.y + start.size.h - size.h,
+                    _ => start.loc.y,
+                },
+            ));
+            self.resize_dialog(window, monitor_index, location, size);
+            return;
+        }
         set_preferred_size(window, size);
         self.retile_monitor(monitor_index);
     }

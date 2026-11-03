@@ -9,8 +9,7 @@ use smithay::{
 use crate::{
     state::Desktop,
     tiling::{
-        EdgeSplits, TilingMode, return_to_mosaic_unless_floating, start_carrying_window,
-        tiling_mode,
+        EdgeSplits, TilingMode, is_dialog, set_tiling_mode, start_carrying_window, tiling_mode,
     },
 };
 
@@ -280,8 +279,9 @@ impl Desktop {
     pub fn place_window_on_monitor(&mut self, window: Window, monitor_index: usize) {
         let monitor = &mut self.monitors[monitor_index];
         let window_needs_whole_workspace = tiling_mode(&window).needs_whole_workspace();
-        let target_index = if window_needs_whole_workspace && !monitor.active_workspace().is_empty()
-        {
+        let target_index = if is_dialog(&window) {
+            monitor.active_workspace_index
+        } else if window_needs_whole_workspace && !monitor.active_workspace().is_empty() {
             monitor.insert_workspace_after_active()
         } else if monitor.active_workspace().is_taken_by_one_window() {
             monitor.next_workspace_index_accepting_windows()
@@ -395,7 +395,7 @@ impl Desktop {
 
         self.space.unmap_elem(&window);
         monitor.active_workspace_mut().remove_window(&window);
-        return_to_mosaic_unless_floating(&window);
+        set_tiling_mode(&window, TilingMode::Mosaic);
         monitor.workspaces[target_index].add_window(window);
         self.show_workspace(monitor_index, target_index);
     }
@@ -427,7 +427,7 @@ impl Desktop {
     ) {
         self.space.unmap_elem(window);
         self.monitors[source_index].forget_window(window);
-        return_to_mosaic_unless_floating(window);
+        set_tiling_mode(window, TilingMode::Mosaic);
         self.retile_monitor(source_index);
         self.place_window_on_monitor(window.clone(), target_index);
     }

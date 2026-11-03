@@ -14,7 +14,8 @@ use crate::{
     focus::KeyboardFocusTarget,
     state::Desktop,
     tiling::{
-        TilingMode, mark_recently_used, miniature_region, remember_preferred_size, set_tiling_mode,
+        dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
+        remember_preferred_size,
     },
 };
 
@@ -23,14 +24,17 @@ pub struct WindowAwaitingFirstBuffer {
     pub monitor_index: usize,
 }
 
+fn toplevel_is_modal(toplevel: &ToplevelSurface) -> bool {
+    with_states(toplevel.wl_surface(), |surface_states| {
+        surface_states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .is_some_and(|toplevel_data| toplevel_data.lock().unwrap().modal)
+    })
+}
+
 fn toplevel_is_dialog(toplevel: &ToplevelSurface) -> bool {
-    toplevel.parent().is_some()
-        || with_states(toplevel.wl_surface(), |surface_states| {
-            surface_states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .is_some_and(|toplevel_data| toplevel_data.lock().unwrap().modal)
-        })
+    toplevel.parent().is_some() || toplevel_is_modal(toplevel)
 }
 
 fn initial_configure_was_sent(surface: &WlSurface) -> bool {
@@ -108,8 +112,10 @@ impl Desktop {
         if self.focused_window.as_ref() != Some(&closed_window) {
             return;
         }
-        let topmost_window = self.topmost_placed_window();
-        self.focus_window(topmost_window.as_ref());
+        let window_to_focus = dialog_parent(&closed_window)
+            .filter(|parent| self.space.element_location(parent).is_some())
+            .or_else(|| self.topmost_placed_window());
+        self.focus_window(window_to_focus.as_ref());
     }
 
     pub fn topmost_placed_window(&self) -> Option<Window> {
@@ -157,23 +163,70 @@ impl Desktop {
         }
 
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
-        if awaiting.window.toplevel().is_some_and(toplevel_is_dialog) {
-            set_tiling_mode(&awaiting.window, TilingMode::Dialog);
-            if let Some(parent) = awaiting
-                .window
-                .toplevel()
-                .and_then(|toplevel| toplevel.parent())
-            {
-                self.center_dialog_over_parent(&awaiting.window, &parent, awaiting.monitor_index);
-            }
+        let mut monitor_index = awaiting.monitor_index;
+        if let Some(toplevel) = awaiting.window.toplevel().filter(|toplevel| toplevel_is_dialog(toplevel)) {
+            let parent = toplevel.parent().and_then(|parent_surface| {
+                self.placed_windows()
+                    .find(|window| {
+                        window
+                            .toplevel()
+                            .is_some_and(|candidate| *candidate.wl_surface() == parent_surface)
+                    })
+                    .cloned()
+            });
+            monitor_index = self.adopt_dialog(&awaiting.window, parent, monitor_index);
         }
         remember_preferred_size(&awaiting.window);
         mark_recently_used(&awaiting.window);
-        self.place_window_on_monitor(awaiting.window.clone(), awaiting.monitor_index);
+        self.place_window_on_monitor(awaiting.window.clone(), monitor_index);
         self.focus_window(Some(&awaiting.window));
     }
 
+    pub fn adopt_dialog(
+        &mut self,
+        dialog: &Window,
+        parent: Option<Window>,
+        fallback_monitor_index: usize,
+    ) -> usize {
+        let monitor_index = parent
+            .as_ref()
+            .and_then(|parent| self.monitor_index_holding(parent))
+            .unwrap_or(fallback_monitor_index);
+        make_dialog(dialog, parent);
+        self.center_dialog_over_parent(dialog, monitor_index);
+        monitor_index
+    }
+
+    fn shown_dialogs_of(&self, parent: &Window) -> Vec<Window> {
+        self.placed_windows()
+            .filter(|window| {
+                is_dialog(window)
+                    && dialog_parent(window).as_ref() == Some(parent)
+                    && self.space.element_location(window).is_some()
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn raise_window(&mut self, window: &Window) {
+        self.space.raise_element(window, true);
+        if let (Some(xwm), Some(surface)) = (self.xwm.as_mut(), window.x11_surface())
+            && let Err(raise_error) = xwm.raise_window(surface)
+        {
+            tracing::warn!("failed to raise an X11 window: {raise_error}");
+        }
+        self.move_window_to_top_of_its_workspace(window);
+    }
+
     pub fn focus_window(&mut self, window: Option<&Window>) {
+        let modal_dialog = window.and_then(|window| {
+            self.shown_dialogs_of(window).into_iter().find(|dialog| {
+                dialog
+                    .toplevel()
+                    .is_some_and(|toplevel| toplevel_is_modal(toplevel))
+            })
+        });
+        let window = modal_dialog.as_ref().or(window);
         let serial = SERIAL_COUNTER.next_serial();
         let keyboard = self.seat.get_keyboard().unwrap();
         let focus_target = match self.layer_wanting_keyboard_exclusively() {
@@ -189,13 +242,12 @@ impl Desktop {
             if restoring_miniature && let Some(monitor_index) = self.monitor_index_holding(window) {
                 self.retile_monitor(monitor_index);
             }
-            self.space.raise_element(window, true);
-            if let (Some(xwm), Some(surface)) = (self.xwm.as_mut(), window.x11_surface())
-                && let Err(raise_error) = xwm.raise_window(surface)
-            {
-                tracing::warn!("failed to raise an X11 window: {raise_error}");
+            let family_root = dialog_parent(window).unwrap_or_else(|| window.clone());
+            self.raise_window(&family_root);
+            for dialog in self.shown_dialogs_of(&family_root) {
+                self.raise_window(&dialog);
             }
-            self.move_window_to_top_of_its_workspace(window);
+            self.raise_window(window);
         }
         for toplevel in self.space.elements().filter_map(Window::toplevel) {
             toplevel.send_pending_configure();

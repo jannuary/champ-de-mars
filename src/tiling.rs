@@ -6,10 +6,7 @@ use std::{
 
 use smithay::{
     desktop::Window,
-    reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::protocol::wl_surface::WlSurface,
-    },
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
     utils::{Logical, Point, Rectangle, Size},
     wayland::{
         compositor::with_states,
@@ -62,12 +59,14 @@ struct WindowTiling {
     miniature_region: Option<Rectangle<i32, Logical>>,
     is_carried: bool,
     floating_offset: Option<Point<i32, Logical>>,
+    floating_size: Option<Size<i32, Logical>>,
+    dialog_parent: Option<Window>,
 }
 
 impl WindowTiling {
-    fn return_to_mosaic_unless_floating(&mut self) {
+    fn set_mode(&mut self, mode: TilingMode) {
         if self.mode != TilingMode::Dialog {
-            self.mode = TilingMode::Mosaic;
+            self.mode = mode;
         }
     }
 }
@@ -230,6 +229,8 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             miniature_region: None,
             is_carried: false,
             floating_offset: None,
+            floating_size: None,
+            dialog_parent: None,
         })
     });
     read(&mut tiling.borrow_mut())
@@ -240,11 +241,22 @@ pub fn tiling_mode(window: &Window) -> TilingMode {
 }
 
 pub fn set_tiling_mode(window: &Window, mode: TilingMode) {
-    with_tiling(window, |tiling| tiling.mode = mode);
+    with_tiling(window, |tiling| tiling.set_mode(mode));
 }
 
-pub fn return_to_mosaic_unless_floating(window: &Window) {
-    with_tiling(window, WindowTiling::return_to_mosaic_unless_floating);
+pub fn make_dialog(window: &Window, parent: Option<Window>) {
+    with_tiling(window, |tiling| {
+        tiling.mode = TilingMode::Dialog;
+        tiling.dialog_parent = parent;
+    });
+}
+
+pub fn is_dialog(window: &Window) -> bool {
+    tiling_mode(window) == TilingMode::Dialog
+}
+
+pub fn dialog_parent(window: &Window) -> Option<Window> {
+    with_tiling(window, |tiling| tiling.dialog_parent.clone())
 }
 
 pub fn mark_recently_used(window: &Window) {
@@ -261,17 +273,13 @@ pub fn remember_preferred_size(window: &Window) {
     with_tiling(window, |tiling| tiling.preferred_size = natural_size);
 }
 
-fn preferred_size_of(window: &Window) -> Size<i32, Logical> {
-    with_tiling(window, |tiling| tiling.preferred_size)
-}
-
 pub fn set_preferred_size(window: &Window, size: Size<i32, Logical>) {
     with_tiling(window, |tiling| tiling.preferred_size = size);
 }
 
 pub fn start_carrying_window(window: &Window) {
     with_tiling(window, |tiling| {
-        tiling.return_to_mosaic_unless_floating();
+        tiling.set_mode(TilingMode::Mosaic);
         tiling.moved_out_to_be_alone = false;
         tiling.is_carried = true;
     });
@@ -485,10 +493,11 @@ fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<V
 }
 
 fn floating_region(window: &Window, area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
-    let preferred_size = preferred_size_of(window);
+    let natural_size = with_tiling(window, |tiling| tiling.floating_size)
+        .unwrap_or_else(|| window.geometry().size);
     let size: Size<i32, Logical> = (
-        preferred_size.w.min(area.size.w),
-        preferred_size.h.min(area.size.h),
+        natural_size.w.min(area.size.w),
+        natural_size.h.min(area.size.h),
     )
         .into();
     let centered_offset: Point<i32, Logical> =
@@ -529,7 +538,9 @@ fn forget_unused_splits(workspace: &mut Workspace) {
 
 fn apply_region_to_window(window: &Window, mode: TilingMode, region: Rectangle<i32, Logical>) {
     if let Some(toplevel) = window.toplevel() {
-        apply_region_to_toplevel(toplevel, mode, region);
+        let client_keeps_its_size =
+            mode == TilingMode::Dialog && window.geometry().size == region.size;
+        apply_region_to_toplevel(toplevel, mode, region, client_keeps_its_size);
     }
     let Some(surface) = window.x11_surface() else {
         return;
@@ -553,6 +564,7 @@ fn apply_region_to_toplevel(
     toplevel: &ToplevelSurface,
     mode: TilingMode,
     region: Rectangle<i32, Logical>,
+    client_keeps_its_size: bool,
 ) {
     let states_by_mode = [
         (
@@ -581,7 +593,9 @@ fn apply_region_to_toplevel(
         ),
     ];
     toplevel.with_pending_state(|pending_state| {
-        pending_state.size = Some(region.size);
+        if !client_keeps_its_size {
+            pending_state.size = Some(region.size);
+        }
         for (state, is_active) in states_by_mode {
             match is_active {
                 true => pending_state.states.set(state),
@@ -616,22 +630,13 @@ impl Desktop {
         with_tiling(window, |tiling| tiling.floating_offset = Some(offset));
     }
 
-    pub fn center_dialog_over_parent(
-        &self,
-        dialog: &Window,
-        parent: &WlSurface,
-        monitor_index: usize,
-    ) {
-        let Some(parent_window) = self.placed_windows().find(|window| {
-            window
-                .toplevel()
-                .is_some_and(|toplevel| toplevel.wl_surface() == parent)
-        }) else {
+    pub fn center_dialog_over_parent(&self, dialog: &Window, monitor_index: usize) {
+        let Some(parent) = dialog_parent(dialog) else {
             return;
         };
         let (Some(areas), Some(parent_geometry)) = (
             self.monitor_areas(monitor_index),
-            self.space.element_geometry(parent_window),
+            self.space.element_geometry(&parent),
         ) else {
             return;
         };
@@ -644,6 +649,25 @@ impl Desktop {
         )
             .into();
         with_tiling(dialog, |tiling| tiling.floating_offset = Some(offset));
+    }
+
+    pub fn resize_dialog(
+        &mut self,
+        dialog: &Window,
+        monitor_index: usize,
+        location: Point<i32, Logical>,
+        size: Size<i32, Logical>,
+    ) {
+        let Some(areas) = self.monitor_areas(monitor_index) else {
+            return;
+        };
+        let offset: Point<i32, Logical> =
+            (location.x - areas.usable.loc.x, location.y - areas.usable.loc.y).into();
+        with_tiling(dialog, |tiling| {
+            tiling.floating_offset = Some(offset);
+            tiling.floating_size = Some(size);
+        });
+        self.retile_monitor(monitor_index);
     }
 
     pub fn retile_monitor(&mut self, monitor_index: usize) {
@@ -751,11 +775,20 @@ impl Desktop {
     }
 
     pub fn give_window_whole_workspace(&mut self, window: &Window, mode: TilingMode) {
+        if is_dialog(window) {
+            return;
+        }
         let Some(monitor_index) = self.monitor_index_holding(window) else {
             return;
         };
         let monitor = &mut self.monitors[monitor_index];
-        let already_alone = monitor.active_workspace().mosaic_order.len() == 1;
+        let already_alone = monitor
+            .active_workspace()
+            .mosaic_order
+            .iter()
+            .filter(|held_window| !is_dialog(held_window))
+            .count()
+            == 1;
         let was_visible = monitor.active_workspace().holds_window(window);
         set_tiling_mode(window, mode);
         if already_alone || !was_visible {
@@ -885,6 +918,9 @@ impl Desktop {
     }
 
     pub fn tile_window_to_zone(&mut self, window: &Window, zone: TilingMode) {
+        if is_dialog(window) {
+            return;
+        }
         let Some(side) = zone.side() else {
             return;
         };
@@ -1096,6 +1132,9 @@ impl Desktop {
     }
 
     pub fn swap_places(&mut self, monitor_index: usize, first: &Window, second: &Window) {
+        if is_dialog(first) || is_dialog(second) {
+            return;
+        }
         let monitor = &self.monitors[monitor_index];
         if tiling_mode(first) == TilingMode::Mosaic && tiling_mode(second) == TilingMode::Mosaic {
             let mut animated_windows = vec![first.clone(), second.clone()];
@@ -1169,7 +1208,7 @@ impl Desktop {
             .active_workspace()
             .mosaic_order
             .iter()
-            .filter(|candidate| *candidate != window)
+            .filter(|candidate| *candidate != window && !is_dialog(candidate))
             .filter_map(|candidate| {
                 let (x, y) = center_of(candidate)?;
                 let distance_along_direction = match direction {

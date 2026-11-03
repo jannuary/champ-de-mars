@@ -17,7 +17,7 @@ use smithay::{
     },
     xwayland::{
         X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
-        xwm::{Reorder, ResizeEdge, XwmId},
+        xwm::{Reorder, ResizeEdge, WmWindowType, XwmId},
     },
 };
 
@@ -117,11 +117,26 @@ impl Desktop {
         } else {
             TilingMode::Mosaic
         };
+        let transient_parent_id = surface.is_transient_for();
+        let is_x11_dialog = transient_parent_id.is_some()
+            || surface.window_type() == Some(WmWindowType::Dialog);
         let window = Window::new_x11_window(surface);
         set_tiling_mode(&window, mode);
         remember_preferred_size(&window);
         mark_recently_used(&window);
-        let monitor_index = self.monitor_index_under_pointer();
+        let mut monitor_index = self.monitor_index_under_pointer();
+        if is_x11_dialog {
+            let parent = transient_parent_id.and_then(|parent_id| {
+                self.placed_windows()
+                    .find(|candidate| {
+                        candidate
+                            .x11_surface()
+                            .is_some_and(|surface| surface.window_id() == parent_id)
+                    })
+                    .cloned()
+            });
+            monitor_index = self.adopt_dialog(&window, parent, monitor_index);
+        }
         self.place_window_on_monitor(window.clone(), monitor_index);
         self.focus_window(Some(&window));
     }

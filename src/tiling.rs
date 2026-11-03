@@ -1,7 +1,7 @@
 use std::{
     cell::RefCell,
     sync::atomic::{AtomicU64, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use smithay::{
@@ -62,6 +62,8 @@ struct WindowTiling {
     floating_size: Option<Size<i32, Logical>>,
     dialog_parent: Option<Window>,
     resize_location: Option<Point<i32, Logical>>,
+    rubber_frame: Option<Rectangle<i32, Logical>>,
+    rubber_spring: Option<RubberSpring>,
 }
 
 impl WindowTiling {
@@ -233,6 +235,8 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             floating_size: None,
             dialog_parent: None,
             resize_location: None,
+            rubber_frame: None,
+            rubber_spring: None,
         })
     });
     read(&mut tiling.borrow_mut())
@@ -286,6 +290,96 @@ pub fn set_resize_location(window: &Window, location: Point<i32, Logical>) {
 pub fn take_resize_location(window: &Window) -> Option<Point<i32, Logical>> {
     with_tiling(window, |tiling| tiling.resize_location.take())
 }
+
+const RUBBER_SPRING_DURATION: Duration = Duration::from_millis(350);
+const OVERSHOOT_TENSION: f64 = 1.70158;
+
+#[derive(Clone, Copy)]
+struct RubberSpring {
+    from: Rectangle<i32, Logical>,
+    to: Rectangle<i32, Logical>,
+    started_at: Instant,
+}
+
+impl RubberSpring {
+    fn is_finished(&self) -> bool {
+        self.started_at.elapsed() >= RUBBER_SPRING_DURATION
+    }
+
+    fn frame_now(&self) -> Rectangle<i32, Logical> {
+        let progress = (self.started_at.elapsed().as_secs_f64() / RUBBER_SPRING_DURATION.as_secs_f64()).min(1.0);
+        let eased = ease_out_back(progress);
+        let between = |from: i32, to: i32| (from as f64 + (to - from) as f64 * eased).round() as i32;
+        Rectangle::new(
+            (
+                between(self.from.loc.x, self.to.loc.x),
+                between(self.from.loc.y, self.to.loc.y),
+            )
+                .into(),
+            (
+                between(self.from.size.w, self.to.size.w),
+                between(self.from.size.h, self.to.size.h),
+            )
+                .into(),
+        )
+    }
+}
+
+fn ease_out_back(progress: f64) -> f64 {
+    let shifted = progress - 1.0;
+    1.0 + (OVERSHOOT_TENSION + 1.0) * shifted.powi(3) + OVERSHOOT_TENSION * shifted.powi(2)
+}
+
+pub fn set_rubber_frame(window: &Window, frame: Option<Rectangle<i32, Logical>>) {
+    with_tiling(window, |tiling| tiling.rubber_frame = frame);
+}
+
+pub fn take_rubber_frame(window: &Window) -> Option<Rectangle<i32, Logical>> {
+    with_tiling(window, |tiling| tiling.rubber_frame.take())
+}
+
+pub fn start_rubber_spring(
+    window: &Window,
+    from: Rectangle<i32, Logical>,
+    to: Rectangle<i32, Logical>,
+) {
+    with_tiling(window, |tiling| {
+        tiling.rubber_spring = Some(RubberSpring {
+            from,
+            to,
+            started_at: Instant::now(),
+        })
+    });
+}
+
+pub fn clear_rubber_band(window: &Window) {
+    with_tiling(window, |tiling| {
+        tiling.rubber_frame = None;
+        tiling.rubber_spring = None;
+    });
+}
+
+pub fn rubber_band_frame(window: &Window) -> Option<Rectangle<i32, Logical>> {
+    with_tiling(window, |tiling| {
+        let spring = tiling.rubber_spring;
+        match spring {
+            Some(spring) if spring.is_finished() => {
+                tiling.rubber_spring = None;
+                None
+            }
+            Some(spring) => Some(spring.frame_now()),
+            None => tiling.rubber_frame,
+        }
+    })
+}
+
+pub fn rubber_band_is_moving(window: &Window) -> bool {
+    with_tiling(window, |tiling| {
+        tiling.rubber_frame.is_some()
+            || tiling.rubber_spring.is_some_and(|spring| !spring.is_finished())
+    })
+}
+
 
 pub fn start_carrying_window(window: &Window) {
     with_tiling(window, |tiling| {

@@ -14,6 +14,7 @@ use crate::{
     tiling::{
         EdgeSplits, Half, Side, TilingMode, client_maximum_size, client_minimum_size,
         inset_by_spacing, set_preferred_size, set_resize_location, take_resize_location,
+        set_rubber_frame, take_rubber_frame, start_rubber_spring, clear_rubber_band,
         tiling_mode, workspace_fits,
     },
     window_grab::{WindowGrab, WindowGrabKind},
@@ -35,6 +36,7 @@ pub struct WindowResize {
     pub geometry_start: Rectangle<i32, Logical>,
     pub splits_start: EdgeSplits,
     pub requested_size: Option<Size<i32, Logical>>,
+    pub rubber_size: Option<Size<i32, Logical>>,
     pub button_is_released: bool,
 }
 
@@ -154,6 +156,13 @@ impl ResizeEdges {
             (None, Some(Half::Bottom)) => CursorIcon::SResize,
             (None, None) => CursorIcon::Default,
         }
+    }
+}
+
+fn rubber_length(requested: i32, clamped: i32, minimum: i32) -> i32 {
+    match requested < minimum {
+        true => requested.max(MINIMUM_LENGTH_WITHOUT_CLIENT_LIMIT),
+        false => clamped,
     }
 }
 
@@ -315,9 +324,11 @@ impl Desktop {
             geometry_start,
             splits_start: self.monitors[monitor_index].active_workspace().splits,
             requested_size: None,
+            rubber_size: None,
             button_is_released: false,
         });
         self.grab_cursor_icon = Some(edges.cursor_icon());
+        clear_rubber_band(window);
         set_window_is_resizing(window, true);
         let grab = WindowGrab {
             start_data,
@@ -373,10 +384,22 @@ impl Desktop {
             length_within_limits(requested_width, minimum.w, maximum.w, room.w),
             length_within_limits(requested_height, minimum.h, maximum.h, room.h),
         ));
-        if resize.requested_size == Some(size) {
+        let rubber_size = Size::from((
+            rubber_length(requested_width, size.w, minimum.w),
+            rubber_length(requested_height, size.h, minimum.h),
+        ));
+        if resize.requested_size == Some(size) && resize.rubber_size == Some(rubber_size) {
             return;
         }
         resize.requested_size = Some(size);
+        resize.rubber_size = Some(rubber_size);
+        let rubber_frame = (rubber_size != size).then(|| {
+            Rectangle::new(
+                anchored_location(resize.edges, start, rubber_size),
+                rubber_size,
+            )
+        });
+        set_rubber_frame(window, rubber_frame);
 
         let location = anchored_location(resize.edges, start, size);
         if tiling_mode(window) == TilingMode::Dialog {
@@ -441,6 +464,7 @@ impl Desktop {
         };
         set_window_is_resizing(&resize.window, false);
         let released_location = take_resize_location(&resize.window);
+        let released_frame = take_rubber_frame(&resize.window);
         if tiling_mode(&resize.window) == TilingMode::Mosaic
             && let Some(size) = resize.requested_size
         {
@@ -449,9 +473,22 @@ impl Desktop {
         let Some(monitor_index) = self.monitor_index_holding(&resize.window) else {
             return;
         };
-        if let Some(released_location) = released_location {
+        if let (Some(released_location), None) = (released_location, released_frame) {
             self.glide_window_from(monitor_index, &resize.window, released_location);
         }
         self.retile_monitor(monitor_index);
+        if let Some(released_frame) = released_frame {
+            let settled_location = self
+                .space
+                .element_location(&resize.window)
+                .unwrap_or(released_frame.loc);
+            let settled_size = resize.requested_size.unwrap_or(released_frame.size);
+            start_rubber_spring(
+                &resize.window,
+                released_frame,
+                Rectangle::new(settled_location, settled_size),
+            );
+            self.redraw_requested = true;
+        }
     }
 }

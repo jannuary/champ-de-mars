@@ -97,13 +97,16 @@ pub fn workspace_regions(
         .collect()
 }
 
+fn slot_scale(monitor: Rectangle<i32, Logical>, slot: Rectangle<i32, Logical>) -> f64 {
+    (slot.size.w as f64 / monitor.size.w as f64).min(slot.size.h as f64 / monitor.size.h as f64)
+}
+
 fn shown_in_slot(
     region: Rectangle<i32, Logical>,
     monitor: Rectangle<i32, Logical>,
     slot: Rectangle<i32, Logical>,
 ) -> Rectangle<i32, Logical> {
-    let scale = (slot.size.w as f64 / monitor.size.w as f64)
-        .min(slot.size.h as f64 / monitor.size.h as f64);
+    let scale = slot_scale(monitor, slot);
     let shown_width = monitor.size.w as f64 * scale;
     let shown_height = monitor.size.h as f64 * scale;
     let origin_x = slot.loc.x as f64 + (slot.size.w as f64 - shown_width) / 2.0;
@@ -122,12 +125,28 @@ fn shown_in_slot(
     )
 }
 
+struct OverviewPlacement {
+    window: Window,
+    /// Where the window is shown once the overview is open.
+    in_slot: Rectangle<i32, Logical>,
+    /// Where it sits at full size, with its workspace beside the current one
+    /// as it would be if the overview's strip of workspaces were not zoomed out.
+    at_full_size: Rectangle<i32, Logical>,
+}
+
 /// Each workspace is shown as a scaled-down copy of its own layout, so opening
 /// the overview only zooms out and no window changes place.
 pub fn window_regions(
     desktop: &Desktop,
     output: &Output,
 ) -> Vec<(Window, Rectangle<i32, Logical>)> {
+    overview_placements(desktop, output)
+        .into_iter()
+        .map(|placement| (placement.window, placement.in_slot))
+        .collect()
+}
+
+fn overview_placements(desktop: &Desktop, output: &Output) -> Vec<OverviewPlacement> {
     let Some(geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
@@ -145,11 +164,22 @@ pub fn window_regions(
                 && slot.loc.x + slot.size.w > geometry.loc.x
         })
         .flat_map(|(workspace_index, slot)| {
+            let current_slot_x = geometry.loc.x + (geometry.size.w - slot.size.w) / 2;
+            let full_size_shift =
+                ((slot.loc.x - current_slot_x) as f64 / slot_scale(geometry, slot)).round() as i32;
             desktop
                 .workspace_layout(monitor_index, workspace_index)
                 .into_iter()
                 .filter(|(window, _)| window.wl_surface().is_some())
-                .map(move |(window, region)| (window, shown_in_slot(region, geometry, slot)))
+                .map(move |(window, region)| {
+                    let mut at_full_size = region;
+                    at_full_size.loc.x += full_size_shift;
+                    OverviewPlacement {
+                        in_slot: shown_in_slot(region, geometry, slot),
+                        at_full_size,
+                        window,
+                    }
+                })
         })
         .collect()
 }
@@ -159,14 +189,19 @@ pub fn animated_window_regions(
     output: &Output,
     progress: f64,
 ) -> Vec<(Window, Rectangle<i32, Logical>)> {
-    window_regions(desktop, output)
+    overview_placements(desktop, output)
         .into_iter()
-        .map(|(window, target)| {
+        .map(|placement| {
+            let OverviewPlacement {
+                window,
+                in_slot: target,
+                at_full_size,
+            } = placement;
             let source = desktop
                 .space
                 .element_geometry(&window)
                 .or_else(|| crate::tiling::miniature_region(&window))
-                .unwrap_or(target);
+                .unwrap_or(at_full_size);
             let interpolate = |start: i32, end: i32| {
                 (start as f64 + (end - start) as f64 * progress).round() as i32
             };

@@ -63,6 +63,7 @@ struct SessionDisplay {
     needs_redraw: bool,
     page_flip_is_pending: bool,
     idle_frame_callback_is_scheduled: bool,
+    queued_frame_hides_desktop: bool,
 }
 
 struct ConnectedDisplay {
@@ -132,6 +133,7 @@ pub fn start(
             needs_redraw: true,
             page_flip_is_pending: false,
             idle_frame_callback_is_scheduled: false,
+            queued_frame_hides_desktop: false,
         });
     }
 
@@ -311,6 +313,9 @@ fn handle_page_flip(
             tracing::warn!("failed to finish page flip: {flip_error}");
         }
         display.page_flip_is_pending = false;
+        if display.queued_frame_hides_desktop {
+            desktop.note_blank_frame_shown(&display.output);
+        }
         send_frame_callbacks(desktop, &display.output);
         complete_pending_screencopies(
             desktop,
@@ -330,6 +335,7 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
         }
     }
     if !backend_ref.session_is_active {
+        desktop.note_every_output_is_blank();
         return;
     }
     complete_pending_screencopies(
@@ -350,7 +356,13 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
 
         match backend_ref.render_and_queue_frame(display_index, desktop) {
             Ok(true) => backend_ref.displays[display_index].page_flip_is_pending = true,
-            Ok(false) => schedule_idle_frame_callbacks(backend, &mut backend_ref, display_index),
+            Ok(false) => {
+                if desktop.session_is_locked() {
+                    let output = backend_ref.displays[display_index].output.clone();
+                    desktop.note_blank_frame_shown(&output);
+                }
+                schedule_idle_frame_callbacks(backend, &mut backend_ref, display_index)
+            }
             Err(render_error) => tracing::warn!("failed to render frame: {render_error}"),
         }
     }
@@ -443,6 +455,7 @@ impl SessionBackend {
         display
             .scanout_surface
             .queue_buffer(Some(sync_point), Some(damage), NO_USER_DATA)?;
+        display.queued_frame_hides_desktop = desktop.session_is_locked();
         Ok(true)
     }
 }

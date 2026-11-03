@@ -229,10 +229,7 @@ impl Desktop {
         let window = modal_dialog.as_ref().or(window);
         let serial = SERIAL_COUNTER.next_serial();
         let keyboard = self.seat.get_keyboard().unwrap();
-        let focus_target = match self.layer_wanting_keyboard_exclusively() {
-            Some(layer) => Some(KeyboardFocusTarget::Surface(layer.wl_surface().clone())),
-            None => window.map(KeyboardFocusTarget::for_window),
-        };
+        let focus_target = self.keyboard_focus_target_for(window);
         keyboard.set_focus(self, focus_target, serial);
         self.focused_window = window.cloned();
 
@@ -253,6 +250,16 @@ impl Desktop {
             toplevel.send_pending_configure();
         }
         self.refresh_pointer_focus();
+    }
+
+    fn keyboard_focus_target_for(&self, window: Option<&Window>) -> Option<KeyboardFocusTarget> {
+        if self.session_is_locked() {
+            return self.lock_surface_for_keyboard();
+        }
+        if let Some(layer) = self.layer_wanting_keyboard_exclusively() {
+            return Some(KeyboardFocusTarget::Surface(layer.wl_surface().clone()));
+        }
+        window.map(KeyboardFocusTarget::for_window)
     }
 
     fn move_window_to_top_of_its_workspace(&mut self, window: &Window) {
@@ -294,6 +301,9 @@ impl Desktop {
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if self.session_is_locked() {
+            return self.lock_surface_under(location);
+        }
         self.surface_under_layers_above_windows(location)
             .or_else(|| self.window_surface_under(location))
             .or_else(|| self.surface_under_layers_below_windows(location))

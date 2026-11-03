@@ -161,6 +161,9 @@ fn style_for_backdrop(
 }
 
 pub fn refresh_panel_styles(desktop: &mut Desktop, renderer: &mut GlesRenderer) {
+    if desktop.desktop_is_hidden() {
+        return;
+    }
     let now = Instant::now();
     if desktop
         .last_panel_sample

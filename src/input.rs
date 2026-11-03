@@ -57,6 +57,7 @@ enum CompositorAction {
     StartRegionScreenshot,
     CancelRegionScreenshot,
     CycleKeyboardLayout,
+    LockSession,
     RunCustomShortcut(String),
     FocusNextWindow,
     CloseFocusedWindow,
@@ -136,7 +137,6 @@ fn compositor_action_for_keysym(
 impl Desktop {
     pub fn process_input_event<Backend: InputBackend>(&mut self, event: InputEvent<Backend>) {
         self.redraw_requested = true;
-        match event {
         let comes_from_the_user = !matches!(
             event,
             InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
@@ -144,6 +144,7 @@ impl Desktop {
         if comes_from_the_user {
             self.note_user_activity();
         }
+        match event {
             InputEvent::Keyboard { event } => self.process_key::<Backend>(event),
             InputEvent::PointerMotion { event } => self.process_relative_motion::<Backend>(event),
             InputEvent::PointerMotionAbsolute { event } => {
@@ -182,6 +183,18 @@ impl Desktop {
                 }
                 let swap_modifier_is_held = compositor_modifier.swap_modifier_is_held(modifiers);
                 let has_extra_modifier = modifiers.ctrl || swap_modifier_is_held;
+                if desktop.session_is_locked() {
+                    return match keysym == Keysym::space && modifiers.shift {
+                        true => FilterResult::Intercept(CompositorAction::CycleKeyboardLayout),
+                        false => FilterResult::Forward,
+                    };
+                }
+                let is_lock_shortcut = !modifiers.shift
+                    && !has_extra_modifier
+                    && keysym_handle.raw_latin_sym_or_raw_current_sym() == Some(Keysym::l);
+                if is_lock_shortcut {
+                    return FilterResult::Intercept(CompositorAction::LockSession);
+                }
                 compositor_action_for_keysym(keysym, modifiers.shift, swap_modifier_is_held)
                     .or_else(|| {
                         desktop
@@ -205,6 +218,9 @@ impl Desktop {
             CompositorAction::StartRegionScreenshot => self.start_region_screenshot(),
             CompositorAction::CancelRegionScreenshot => self.cancel_region_screenshot(),
             CompositorAction::CycleKeyboardLayout => self.cycle_keyboard_layout(),
+            CompositorAction::LockSession => {
+                self.lock_session();
+            }
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
@@ -305,7 +321,13 @@ impl Desktop {
             self.swallowed_pointer_button = None;
             return;
         }
-        if button_state == ButtonState::Pressed && !pointer.is_grabbed() {
+        if button_state == ButtonState::Pressed && self.session_is_locked() {
+            self.focus_lock_surface_under_pointer();
+        }
+        if button_state == ButtonState::Pressed
+            && !pointer.is_grabbed()
+            && !self.session_is_locked()
+        {
             if let Some(miniature) = self.miniature_under(pointer.current_location()) {
                 self.swallowed_pointer_button = Some(button);
                 self.focus_window(Some(&miniature));
@@ -386,7 +408,9 @@ impl Desktop {
 
     fn process_pointer_axis<Backend: InputBackend>(&mut self, event: Backend::PointerAxisEvent) {
         let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
-        if self.compositor_modifier.is_held(&modifiers) || self.dragged_window.is_some() {
+        let scroll_switches_workspace =
+            self.compositor_modifier.is_held(&modifiers) || self.dragged_window.is_some();
+        if scroll_switches_workspace && !self.session_is_locked() {
             self.switch_workspace_by_scrolling::<Backend>(&event);
             return;
         }

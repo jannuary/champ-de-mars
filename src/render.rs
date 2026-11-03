@@ -39,6 +39,7 @@ use crate::{
 };
 
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
+const HIDDEN_DESKTOP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const DRAG_PREVIEW_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.2];
 const DRAG_PREVIEW_BORDER_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.8];
 const DRAG_PREVIEW_BORDER_WIDTH: i32 = 2;
@@ -452,12 +453,51 @@ fn without_panel_pieces_unless(
         .collect()
 }
 
+fn clear_color(desktop: &Desktop) -> [f32; 4] {
+    match desktop.desktop_is_hidden() {
+        true => HIDDEN_DESKTOP_COLOR,
+        false => BACKGROUND_COLOR,
+    }
+}
+
+fn lock_screen_elements(
+    desktop: &mut Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Vec<DesktopElement> {
+    let cursors = match desktop.session_is_locked() {
+        true => cursor_elements(desktop, output, renderer),
+        false => Vec::new(),
+    };
+    let lock_surface_elements = desktop
+        .lock_surface_on(output)
+        .map(|lock_surface| {
+            render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
+                renderer,
+                &lock_surface,
+                (0, 0),
+                Scale::from(OUTPUT_SCALE),
+                FULLY_OPAQUE,
+                Kind::Unspecified,
+            )
+        })
+        .unwrap_or_default();
+    cursors
+        .into_iter()
+        .map(DesktopElement::from)
+        .chain(lock_surface_elements.into_iter().map(DesktopElement::Surface))
+        .collect()
+}
+
 pub fn desktop_elements(
     desktop: &mut Desktop,
     output: &Output,
     renderer: &mut GlesRenderer,
     include_panel_pieces: bool,
 ) -> Result<Vec<DesktopElement>, DamageError<GlesError>> {
+    if desktop.desktop_is_hidden() {
+        return Ok(lock_screen_elements(desktop, output, renderer));
+    }
     let cursor_elements = cursor_elements(desktop, output, renderer);
     let foreground = foreground_program(desktop, renderer);
     let layers_above_list = without_panel_pieces_unless(
@@ -711,7 +751,7 @@ pub fn render_desktop<'tracker>(
         framebuffer,
         buffer_age,
         &elements_front_to_back,
-        BACKGROUND_COLOR,
+        clear_color(desktop),
     )
 }
 
@@ -753,11 +793,28 @@ pub fn render_monitors_side_by_side<'tracker>(
         framebuffer,
         buffer_age,
         &elements_front_to_back,
-        BACKGROUND_COLOR,
+        clear_color(desktop),
     )
 }
 
+fn send_frame_callbacks_to_lock_surface(desktop: &Desktop, output: &Output) {
+    let Some(lock_surface) = desktop.lock_surface_on(output) else {
+        return;
+    };
+    send_frames_surface_tree(
+        &lock_surface,
+        output,
+        desktop.start_time.elapsed(),
+        Some(NO_FRAME_CALLBACK_THROTTLE),
+        |_, _| Some(output.clone()),
+    );
+}
+
 pub fn send_frame_callbacks(desktop: &Desktop, output: &Output) {
+    if desktop.desktop_is_hidden() {
+        send_frame_callbacks_to_lock_surface(desktop, output);
+        return;
+    }
     let elapsed = desktop.start_time.elapsed();
     let visible_windows = desktop
         .monitors

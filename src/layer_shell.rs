@@ -181,6 +181,9 @@ impl Desktop {
     }
 
     pub fn focus_layer(&mut self, layer: &LayerSurface) {
+        if self.session_is_locked() {
+            return;
+        }
         let keyboard = self.seat.get_keyboard().unwrap();
         let target = KeyboardFocusTarget::Surface(layer.wl_surface().clone());
         keyboard.set_focus(self, Some(target), SERIAL_COUNTER.next_serial());

@@ -18,6 +18,7 @@ mod rounded;
 mod screencopy;
 mod screenshot;
 mod session;
+mod session_lock;
 mod state;
 mod tiling;
 mod wallpaper;
@@ -127,13 +128,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         starts_graphical_session: is_login_session,
     });
     desktop.start_xwayland();
-
-    event_loop.run(None, &mut desktop, |desktop| {
-        after_dispatch(desktop);
     let loop_handle = event_loop.handle();
     idle::watch_idle_settings(&loop_handle);
     idle::watch_for_idle_and_dead_lockers(&loop_handle);
     logind::watch_logind(&loop_handle, &mut desktop);
+
+    event_loop.run(None, &mut desktop, |desktop| {
+        after_dispatch(desktop);
         desktop.space.refresh();
         desktop.popups.cleanup();
         if let Err(flush_error) = desktop.display_handle.flush_clients() {

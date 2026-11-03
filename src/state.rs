@@ -34,7 +34,9 @@ use smithay::{
         dmabuf::DmabufState,
         idle_inhibit::IdleInhibitManagerState,
         output::OutputManagerState,
+        security_context::{SecurityContext, SecurityContextState},
         selection::data_device::DataDeviceState,
+        session_lock::SessionLockManagerState,
         shell::wlr_layer::WlrLayerShellState,
         shell::xdg::{XdgShellState, dialog::XdgDialogState},
         xdg_foreign::XdgForeignState,
@@ -43,7 +45,6 @@ use smithay::{
         xwayland_shell::XWaylandShellState,
     },
     utils::{Logical, Rectangle},
-        security_context::{SecurityContext, SecurityContextState},
     xwayland::{X11Wm, XWaylandClientData},
 };
 
@@ -51,14 +52,15 @@ use crate::{
     cursor::CursorTheme,
     custom_shortcuts::{CustomShortcut, load_custom_shortcuts},
     graphical_session,
-    input::CompositorModifier,
     idle::IdleSettings,
+    input::CompositorModifier,
     keymap::SystemKeymap,
     panel::PanelStyle,
     render::new_fallback_cursor_buffer,
     resize::WindowResize,
     screenshot::RegionSelection,
     screencopy::{PendingScreencopy, advertise_screencopy},
+    session_lock::ActiveLock,
     wallpaper::Wallpaper,
     windows::WindowAwaitingFirstBuffer,
     workspace_protocol::{WorkspaceProtocolState, advertise_workspace_protocol},
@@ -128,8 +130,6 @@ pub struct Desktop {
     pub pending_screencopies: Vec<PendingScreencopy>,
     pub region_selection: Option<RegionSelection>,
     pub pending_screenshot: Option<Rectangle<i32, Logical>>,
-}
-
     pub session_lock_state: SessionLockManagerState,
     pub active_lock: Option<ActiveLock>,
     pub idle_settings: IdleSettings,
@@ -139,6 +139,8 @@ pub struct Desktop {
     pub idle_inhibiting_surfaces: Vec<WlSurface>,
     pub sleep_inhibitor: Option<Child>,
     pub is_preparing_for_sleep: bool,
+}
+
 impl Desktop {
     pub fn new(
         display: Display<Desktop>,
@@ -161,10 +163,10 @@ impl Desktop {
         CursorShapeManagerState::new::<Desktop>(&display_handle);
         advertise_screencopy(&display_handle);
         advertise_workspace_protocol(&display_handle);
-
-        let socket_name = listen_for_clients(display, event_loop)?;
         SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);
         IdleInhibitManagerState::new::<Desktop>(&display_handle);
+
+        let socket_name = listen_for_clients(display, event_loop)?;
 
         Ok(Self {
             start_time: Instant::now(),
@@ -217,8 +219,6 @@ impl Desktop {
             pending_screencopies: Vec::new(),
             region_selection: None,
             pending_screenshot: None,
-            display_handle,
-        })
             session_lock_state: SessionLockManagerState::new::<Desktop, _>(
                 &display_handle,
                 client_is_outside_any_sandbox,
@@ -231,6 +231,8 @@ impl Desktop {
             idle_inhibiting_surfaces: Vec::new(),
             sleep_inhibitor: None,
             is_preparing_for_sleep: false,
+            display_handle,
+        })
     }
 
     pub fn finish_startup(&mut self) {
@@ -244,11 +246,11 @@ impl Desktop {
         self.spawn_command(&startup.command);
     }
 
-    pub fn spawn_command(&self, command: &[String]) {
+    pub fn spawn_command(&self, command: &[String]) -> bool {
         let Some((program, arguments)) = command.split_first() else {
-            return;
+            return false;
         };
-        self.spawn_client(program, arguments);
+        self.spawn_client(program, arguments)
     }
 
     pub fn spawn_terminal(&self) {
@@ -261,7 +263,7 @@ impl Desktop {
         self.spawn_command(&words);
     }
 
-    fn spawn_client(&self, program: &str, arguments: &[String]) {
+    fn spawn_client(&self, program: &str, arguments: &[String]) -> bool {
         let mut command = Command::new(program);
         command
             .args(arguments)
@@ -279,8 +281,12 @@ impl Desktop {
         match spawn_result {
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
+                true
             }
-            Err(spawn_error) => tracing::error!("failed to start {program}: {spawn_error}"),
+            Err(spawn_error) => {
+                tracing::error!("failed to start {program}: {spawn_error}");
+                false
+            }
         }
     }
 }
@@ -317,6 +323,13 @@ fn listen_for_clients(
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    pub security_context: Option<SecurityContext>,
+}
+
+pub fn client_is_outside_any_sandbox(client: &Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|client_state| client_state.security_context.is_none())
 }
 
 pub fn client_compositor_state(client: &Client) -> &CompositorClientState {
@@ -330,10 +343,3 @@ impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
 }
-    pub security_context: Option<SecurityContext>,
-}
-
-pub fn client_is_outside_any_sandbox(client: &Client) -> bool {
-    client
-        .get_data::<ClientState>()
-        .is_some_and(|client_state| client_state.security_context.is_none())

@@ -85,6 +85,10 @@ impl CompositorHandler for Desktop {
         while let Some(parent) = get_parent(&root_surface) {
             root_surface = parent;
         }
+        if self.is_lock_surface(&root_surface) {
+            self.refresh_pointer_focus();
+            return;
+        }
         if let Some(window) = self.window_for_surface(&root_surface) {
             window.on_commit();
         }
@@ -239,6 +243,9 @@ impl XdgShellHandler for Desktop {
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
+        if self.session_is_locked() {
+            return;
+        }
         let Some(seat) = Seat::<Desktop>::from_resource(&seat) else {
             return;
         };
@@ -276,6 +283,9 @@ impl XdgShellHandler for Desktop {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: WlSeat, serial: Serial) {
+        if self.session_is_locked() {
+            return;
+        }
         if let Some(seat) = Seat::<Desktop>::from_resource(&seat) {
             self.start_window_move(&surface, &seat, serial);
         }
@@ -288,6 +298,9 @@ impl XdgShellHandler for Desktop {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
+        if self.session_is_locked() {
+            return;
+        }
         if let Some(seat) = Seat::<Desktop>::from_resource(&seat) {
             self.start_window_resize(&surface, &seat, serial, edges.into());
         }
@@ -381,19 +394,6 @@ impl ServerDndGrabHandler for Desktop {}
 
 impl OutputHandler for Desktop {}
 
-impl TabletSeatHandler for Desktop {}
-
-delegate_compositor!(Desktop);
-delegate_shm!(Desktop);
-delegate_dmabuf!(Desktop);
-delegate_xdg_shell!(Desktop);
-delegate_xdg_foreign!(Desktop);
-delegate_xdg_dialog!(Desktop);
-
-impl XdgForeignHandler for Desktop {
-    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
-        &mut self.xdg_foreign_state
-    }
 impl SecurityContextHandler for Desktop {
     fn context_created(
         &mut self,
@@ -420,6 +420,19 @@ impl SecurityContextHandler for Desktop {
     }
 }
 
+impl TabletSeatHandler for Desktop {}
+
+delegate_compositor!(Desktop);
+delegate_shm!(Desktop);
+delegate_dmabuf!(Desktop);
+delegate_xdg_shell!(Desktop);
+delegate_xdg_foreign!(Desktop);
+delegate_xdg_dialog!(Desktop);
+
+impl XdgForeignHandler for Desktop {
+    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
+        &mut self.xdg_foreign_state
+    }
 }
 
 impl XdgDialogHandler for Desktop {}

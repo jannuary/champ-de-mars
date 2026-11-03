@@ -237,6 +237,9 @@ pub fn render_output_region(
     draws_cursor: bool,
     include_panel_pieces: bool,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
+    if desktop.desktop_is_hidden() {
+        return Err("the desktop is hidden".into());
+    }
     let output_size = desktop
         .output_size(&output)
         .ok_or("the captured output is gone")?;

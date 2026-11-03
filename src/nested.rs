@@ -60,6 +60,7 @@ pub fn start(
                 damage_tracker = damage_tracker_for_window(size);
                 desktop.arrange_layers();
                 desktop.retile_every_monitor();
+                desktop.resize_lock_surfaces();
             }
             WinitEvent::Input(input_event) => desktop.process_input_event(input_event),
             WinitEvent::CloseRequested => desktop.loop_signal.stop(),
@@ -99,6 +100,7 @@ pub fn start(
                     .iter()
                     .map(|monitor| monitor.output.clone())
                     .collect();
+                desktop.note_every_output_is_blank();
                 for output in &outputs {
                     send_frame_callbacks(desktop, output);
                 }

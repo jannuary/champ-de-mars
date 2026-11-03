@@ -385,8 +385,10 @@ def check_file_dialog_floats(scenario: Scenario, editor: Image.Image) -> None:
         "the file dialog opens over the editor",
         lambda screen: not monitor_matches(editor, screen, RIGHT_MONITOR),
     )
-    if visible_difference_ratio(dialog_screen.crop(editor_body_strip), editor.crop(editor_body_strip)) > FLOATING_DIALOG_MAXIMUM_EDITOR_CHANGE_RATIO:
-        raise RuntimeError("the file dialog pushed the editor out of its place in the mosaic")
+    change_ratio = visible_difference_ratio(dialog_screen.crop(editor_body_strip), editor.crop(editor_body_strip))
+    if change_ratio > FLOATING_DIALOG_MAXIMUM_EDITOR_CHANGE_RATIO:
+        dialog_screen.save(ARTIFACTS_DIRECTORY / "file-dialog.png")
+        raise RuntimeError(f"the file dialog pushed the editor out of its place in the mosaic: strip {editor_body_strip} changed by {change_ratio:.3f}")
     print("ok: the file dialog floats and leaves the editor in the mosaic", flush=True)
 
     press_keys(KEY_ESCAPE)
@@ -436,9 +438,20 @@ def check_theme_cursor(scenario: Scenario) -> None:
     save_cursor_artifact(cursor_crop(screen, WALLPAPER_SPOT_ON_LEFT_MONITOR), "arrow")
 
 
+def compositor_socket_name() -> str:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while True:
+        log_text = (ARTIFACTS_DIRECTORY / "compositor.log").read_text()
+        socket_match = re.search(r'WAYLAND_DISPLAY="([^"]+)"', log_text)
+        if socket_match:
+            return socket_match.group(1)
+        if time.monotonic() > deadline:
+            raise RuntimeError("the compositor never reported its WAYLAND_DISPLAY")
+        time.sleep(POLL_INTERVAL_SECONDS)
+
+
 def capture_with_grim(work_directory: Path, *grim_arguments: str) -> Image.Image:
-    log_text = (ARTIFACTS_DIRECTORY / "compositor.log").read_text()
-    socket_name = re.search(r'WAYLAND_DISPLAY="([^"]+)"', log_text).group(1)
+    socket_name = compositor_socket_name()
     capture_path = work_directory / "grim.png"
     subprocess.run(
         ["grim", *grim_arguments, str(capture_path)],

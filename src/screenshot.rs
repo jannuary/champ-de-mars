@@ -15,6 +15,7 @@ use smithay::{
             gles::GlesRenderer,
         },
     },
+    input::pointer::CursorIcon,
     output::Output,
     utils::{Logical, Physical, Point, Rectangle, Scale},
 };
@@ -81,11 +82,13 @@ impl Desktop {
 
     pub fn start_region_screenshot(&mut self) {
         self.region_selection = Some(RegionSelection::Choosing);
+        self.grab_cursor_icon = Some(CursorIcon::Crosshair);
         self.redraw_requested = true;
     }
 
     pub fn cancel_region_screenshot(&mut self) {
         self.region_selection = None;
+        self.grab_cursor_icon = None;
         self.redraw_requested = true;
     }
 
@@ -102,6 +105,7 @@ impl Desktop {
             }
             (Some(RegionSelection::Dragging { anchor }), ButtonState::Released) => {
                 self.region_selection = None;
+                self.grab_cursor_icon = None;
                 self.pending_screenshot = self.selected_region(anchor, pointer_location);
             }
             _ => {}

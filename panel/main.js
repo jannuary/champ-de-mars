@@ -116,32 +116,85 @@ function bluetoothIcon() {
     return icon;
 }
 
+const ANIMATION_DURATION_MICROSECONDS = 250_000;
+const ANIMATION_FRAME_MILLISECONDS = 16;
+const MICROSECONDS_PER_MILLISECOND = 1000;
+
+function easeOutCubic(progress) {
+    return 1 - Math.pow(1 - progress, 3);
+}
+
 function workspaceBox(connector) {
     const box = new Gtk.Box({ spacing: WORKSPACE_INDICATOR_GAP_PIXELS, valign: Gtk.Align.CENTER, css_classes: ['panel-workspaces'] });
-    workspaceBoxesByConnector.set(connector, box);
+    workspaceBoxesByConnector.set(connector, { box, cells: [] });
     return box;
 }
 
+function targetSize(isActive) {
+    return {
+        width: isActive ? ACTIVE_WORKSPACE_WIDTH_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
+        height: isActive ? WORKSPACE_INDICATOR_HEIGHT_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
+    };
+}
+
+function animateCell(cell, toWidth, toOpacity, onDone) {
+    if (cell.animationTimer) GLib.source_remove(cell.animationTimer);
+    const fromWidth = cell.width;
+    const fromOpacity = cell.widget.get_opacity();
+    const startTime = GLib.get_monotonic_time();
+    cell.animationTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ANIMATION_FRAME_MILLISECONDS, () => {
+        const progress = Math.min(1, (GLib.get_monotonic_time() - startTime) / ANIMATION_DURATION_MICROSECONDS);
+        const eased = easeOutCubic(progress);
+        cell.width = fromWidth + (toWidth - fromWidth) * eased;
+        cell.widget.set_size_request(Math.round(cell.width), cell.height);
+        cell.widget.set_opacity(fromOpacity + (toOpacity - fromOpacity) * eased);
+        if (progress < 1) return GLib.SOURCE_CONTINUE;
+        cell.animationTimer = null;
+        if (onDone) onDone();
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+function createCell(connector, box, cells) {
+    const widget = new Gtk.Box({ css_classes: [WORKSPACE_DOT_CLASS], valign: Gtk.Align.CENTER });
+    const cell = { widget, width: 0, height: WORKSPACE_DOT_DIAMETER_PIXELS, animationTimer: null, removing: false };
+    const click = new Gtk.GestureClick();
+    click.connect('pressed', () => {
+        if (cell.removing) return;
+        const index = cells.indexOf(cell);
+        GLib.spawn_async(null, [WORKSPACE_HELPER, 'activate', connector, String(index)], null, GLib.SpawnFlags.SEARCH_PATH, null);
+    });
+    widget.add_controller(click);
+    widget.set_size_request(0, cell.height);
+    widget.set_opacity(0);
+    box.append(widget);
+    cells.push(cell);
+    return cell;
+}
+
 function updateWorkspaces(connector, count, activeIndex) {
-    const box = workspaceBoxesByConnector.get(connector);
-    if (!box) return;
-    for (let child = box.get_first_child(); child; child = box.get_first_child()) box.remove(child);
-    for (let index = 0; index < count; index++) {
-        const isActive = index === activeIndex;
-        const cell = new Gtk.Box({
-            css_classes: [WORKSPACE_DOT_CLASS, ...(isActive ? [ACTIVE_WORKSPACE_DOT_CLASS] : [])],
-            valign: Gtk.Align.CENTER,
-        });
-        cell.set_size_request(
-            isActive ? ACTIVE_WORKSPACE_WIDTH_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
-            isActive ? WORKSPACE_INDICATOR_HEIGHT_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
-        );
-        const click = new Gtk.GestureClick();
-        click.connect('pressed', () => {
-            GLib.spawn_async(null, [WORKSPACE_HELPER, 'activate', connector, String(index)], null, GLib.SpawnFlags.SEARCH_PATH, null);
-        });
-        cell.add_controller(click);
-        box.append(cell);
+    const entry = workspaceBoxesByConnector.get(connector);
+    if (!entry) return;
+    const { box, cells } = entry;
+    for (let index = 0; index < Math.max(count, cells.length); index++) {
+        if (index < count) {
+            const isActive = index === activeIndex;
+            let cell = cells[index];
+            if (!cell || cell.removing) cell = createCell(connector, box, cells);
+            const { width, height } = targetSize(isActive);
+            cell.height = height;
+            cell.widget.set_css_classes(isActive ? [WORKSPACE_DOT_CLASS, ACTIVE_WORKSPACE_DOT_CLASS] : [WORKSPACE_DOT_CLASS]);
+            if (cell.width !== width || cell.animationTimer || cell.widget.get_opacity() !== 1) {
+                animateCell(cell, width, 1);
+            }
+        } else if (cells[index] && !cells[index].removing) {
+            const cell = cells[index];
+            cell.removing = true;
+            animateCell(cell, 0, 0, () => {
+                box.remove(cell.widget);
+                cells.splice(cells.indexOf(cell), 1);
+            });
+        }
     }
 }
 

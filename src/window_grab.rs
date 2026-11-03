@@ -61,10 +61,13 @@ impl PointerGrab<Desktop> for WindowGrab {
         desktop
             .space
             .map_element(self.window.clone(), dragged_location.to_i32_round(), true);
-        let monitor_index = desktop.monitor_index_under_pointer();
+        // The pointer's lock is held during grab callbacks, so asking the seat's pointer
+        // for its location here would deadlock. The event already has it.
         let edge_zone = desktop
             .space
-            .output_geometry(&desktop.monitors[monitor_index].output)
+            .output_under(event.location)
+            .next()
+            .and_then(|output| desktop.space.output_geometry(output))
             .is_some_and(|geometry| {
                 event.location.x - geometry.loc.x as f64 <= SCREEN_EDGE_DROP_ZONE
                     || geometry.loc.x as f64 + geometry.size.w as f64 - event.location.x

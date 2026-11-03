@@ -945,7 +945,7 @@ impl Desktop {
             return;
         };
         if edge_zone
-            || self.monitor_index_under_pointer() != monitor_index
+            || self.monitor_index_at(pointer) != Some(monitor_index)
             || tiling_mode(dragged_window) != TilingMode::Mosaic
             || !self.monitors[monitor_index]
                 .active_workspace()

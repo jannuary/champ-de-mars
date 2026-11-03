@@ -161,11 +161,6 @@ window {
 }
 
 .notification-count {
-  min-width: 18px;
-  min-height: 18px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: #3584e4;
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;

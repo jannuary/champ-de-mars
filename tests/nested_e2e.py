@@ -59,6 +59,7 @@ DIALOG_BODY_SAMPLE_RADIUS_PIXELS = 60
 DIALOG_RESIZE_DISTANCE_PIXELS = 40
 SELECTION_COLOR_TOLERANCE = 3
 PREMULTIPLIED_SELECTION_COLOR = (0.05, 0.1375, 0.25, 0.25)
+SCREENSHOT_DIMMING_OPACITY = 0.5
 COLOR_CHANNEL_MAXIMUM = 255
 DIALOG_REACTION_SETTLE_SECONDS = 1.0
 DOUBLE_CLICK_PRESS_COUNT = 2
@@ -543,6 +544,19 @@ def check_selection_is_translucent(scenario: Scenario, region: tuple[int, int, i
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
+def check_outside_selection_is_dimmed(scenario: Scenario, outside_point: tuple[int, int], moment: str) -> None:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    expected = tuple(round(wallpaper * (1 - SCREENSHOT_DIMMING_OPACITY)) for wallpaper in BACKGROUND_PIXEL)
+    while True:
+        shown = capture_screen(scenario.work_directory).getpixel(outside_point)
+        if all(abs(shown[index] - expected[index]) <= SELECTION_COLOR_TOLERANCE for index in range(3)):
+            print(f"ok: the screen is dimmed outside the selection {moment}", flush=True)
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the screen should be dimmed to {expected} {moment}, not {shown}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+
+
 def check_keyboard_layout_switch() -> None:
     state_path = Path(os.environ["XDG_RUNTIME_DIR"]) / f"champ-de-mars-{compositor_socket_name()}.keyboard-layout"
 
@@ -567,9 +581,11 @@ def check_region_screenshot(scenario: Scenario) -> None:
 
     press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_S)
     move_pointer((region[0], region[1]))
+    check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while choosing a region")
     send_pointer_button("PRESSED")
     move_pointer_in_steps((region[0], region[1]), (region[2], region[3]))
     check_selection_is_translucent(scenario, region)
+    check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while dragging a region")
     send_pointer_button("RELEASED")
 
     saved_path = wait_for_saved_screenshot(screenshot_directory)

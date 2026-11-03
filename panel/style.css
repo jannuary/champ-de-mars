@@ -26,3 +26,147 @@ window {
 .workspace-dot-active {
   background-color: #ffffff;
 }
+
+.panel-status-button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 32px;
+}
+
+.quick-menu {
+  background: #242424;
+  color: #ffffff;
+  border-radius: 28px;
+  padding: 18px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.quick-header {
+  min-height: 40px;
+}
+
+.battery-label {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.round-action,
+.slider-icon,
+.notification-close {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: #3c3c3c;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.quick-slider {
+  background: #3c3c3c;
+  border-radius: 24px;
+  padding-right: 14px;
+}
+
+.quick-slider scale trough {
+  min-height: 6px;
+  border-radius: 999px;
+  background: #666666;
+}
+
+.quick-slider scale highlight {
+  border-radius: 999px;
+  background: #3584e4;
+}
+
+.quick-slider scale slider {
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+.quick-action {
+  min-height: 48px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 24px;
+  background: #3c3c3c;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.quick-active {
+  background: #3584e4;
+  color: #ffffff;
+}
+
+.media-card,
+.notification-card {
+  background: #3c3c3c;
+  border-radius: 18px;
+  padding: 14px;
+}
+
+.notification-card {
+  background: #505050;
+}
+
+.media-title,
+.notification-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.media-artist,
+.notification-app,
+.notification-time {
+  color: #c0c0c0;
+  font-size: 12px;
+}
+
+.notification-app {
+  font-weight: 700;
+}
+
+.notification-body {
+  font-size: 13px;
+}
+
+.notification-close {
+  min-width: 22px;
+  min-height: 22px;
+  background: transparent;
+}
+
+.expand-button,
+.notification-action {
+  min-height: 28px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: #505050;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.empty-notifications {
+  padding: 12px;
+  color: #b9b9b9;
+}
+
+.notification-count {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #3584e4;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}

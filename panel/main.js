@@ -7,6 +7,9 @@ import Gio from 'gi://Gio?version=2.0';
 import GLib from 'gi://GLib?version=2.0';
 import Gtk from 'gi://Gtk?version=4.0';
 
+import { Notifications } from './notifications.js';
+import { createQuickSettings } from './quick-settings.js';
+
 const APPLICATION_ID = 'app.champdemars.panel';
 const PIECE_NAMESPACE_PREFIX = 'champ-de-mars-panel';
 const PIECE_TOP_MARGIN_PIXELS = 0;
@@ -75,12 +78,6 @@ function volumeIcon() {
         refresh();
         return GLib.SOURCE_CONTINUE;
     });
-    const click = new Gtk.GestureClick();
-    click.connect('pressed', () => {
-        GLib.spawn_command_line_async(`wpctl set-mute ${SINK} toggle`);
-        refresh();
-    });
-    icon.add_controller(click);
     return icon;
 }
 
@@ -244,17 +241,26 @@ function monitorsOfDisplay() {
 }
 
 application.connect('activate', () => {
+    const notifications = new Notifications();
     monitorsOfDisplay().forEach((gdkMonitor, index) => {
         const connector = gdkMonitor.get_connector();
         pieceWindow(gdkMonitor, `left-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.LEFT, [workspaceBox(connector)]);
-        pieceWindow(gdkMonitor, `right-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT, [
-            keyboardLayoutLabel(),
-            bluetoothIcon(),
-            networkIcon(),
-            volumeIcon(),
-            batteryIcon(),
-            clockLabel(),
-        ]);
+        const menu = createQuickSettings(application, gdkMonitor, index, notifications, network, bluetooth, battery);
+        const status = new Gtk.Box({ spacing: 12, css_classes: ['panel-status'] });
+        [keyboardLayoutLabel(), bluetoothIcon(), networkIcon(), volumeIcon(), batteryIcon()].forEach((item) => status.append(item));
+        const notificationCount = new Gtk.Label({ css_classes: ['notification-count'] });
+        notifications.subscribe(() => {
+            notificationCount.set_visible(notifications.items.length > 0);
+            notificationCount.set_label(String(notifications.items.length));
+        });
+        status.append(notificationCount);
+        status.append(clockLabel());
+        const statusButton = new Gtk.Button({ child: status, css_classes: ['panel-status-button'] });
+        statusButton.connect('clicked', () => {
+            if (menu.get_visible()) menu.set_visible(false);
+            else menu.present();
+        });
+        pieceWindow(gdkMonitor, `right-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT, [statusButton]);
     });
     watchWorkspaces();
     const provider = new Gtk.CssProvider();

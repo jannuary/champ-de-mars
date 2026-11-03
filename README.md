@@ -49,7 +49,8 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or to a quarter if a window is already there, or back to the mosaic if it's on that side already |
 | Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it. In a quarter, move it to the other quarter on its side |
 | Super+Alt+arrows | Swap the focused window with its neighbour (Ctrl+Alt+arrows in a window) |
-| Mod+Shift+S | Select a region with the left mouse button and save it to `~/Pictures/Screenshots`; Escape cancels |
+| Mod+Shift+S | Select a region with the left mouse button, save it to `~/Pictures/Screenshots` and copy it to the clipboard; Escape cancels |
+| Mod+Shift+Space | Switch to the next keyboard layout |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 
@@ -68,6 +69,7 @@ Opening a window packs it into a centred mosaic at its natural size. When the wi
 When even that isn't enough, the window you used longest ago becomes a miniature: a live thumbnail, at most 256 pixels on its longest side, that keeps its place in the mosaic. More windows become miniatures, oldest first, until everything fits, but the one you used last always stays a full window. Click a miniature, or focus it with Mod+N, to bring it back; the window you used longest ago then takes its turn as a miniature. Miniatures grow back into windows on their own once there's room again. A window that still can't fit, even with the others as miniatures, overflows to the next workspace, and you follow it.
 
 - Drag a window by its header bar, or anywhere with Mod held, to preview its place in the mosaic as the other windows move aside. Drop it to swap places, or drag it to the left or right screen edge to tile it to that half.
+- Dialogs, such as file pickers, float over the window that opened them instead of joining the mosaic. Drag or resize them freely. Clicking a modal dialog's parent leaves the keyboard on the dialog.
 - Resize a window by its edges or with Mod+right drag. It keeps the new size in the mosaic, which rearranges itself as you resize.
 - Resizing a tiled window moves the divider next to it, and whatever shares the divider follows as you drag. The divider stops when a neighbour reaches its minimum size, and goes back to the middle once nothing is tiled there.
 - Once a side holds a window, dropping on the top or bottom third of that edge splits the side into quarters. The window already there takes the other quarter. Dropping in the middle third takes the whole half and sends the windows there back to the mosaic.
@@ -88,7 +90,7 @@ The wallpaper is your GNOME one, zoomed to fill the display. The cursor theme an
 
 Layer surfaces whose namespace starts with `champ-de-mars-panel` are panel pieces. They sit above windows and reserve no space, so windows can run under them. `panel/main.js` (GJS with the Astal libraries) makes one piece on the left and one on the right of each monitor, showing the clock, and on the right the Wi-Fi or wired icon, the battery and the clock.
 
-- Windowed: each piece is white, black or white with a scrim. It samples the backdrop under it about twice a second, and uses white on dark backdrops and black on light ones. Where the backdrop is busy it adds a subtle dark scrim.
+- Windowed: each piece has no background of its own. Its icons and text are white or black, chosen from the brightness of the backdrop under it, sampled about twice a second.
 - Maximized: the monitor gets a full-width black bar 32 pixels high, the pieces are white on it, and the maximized window starts below it.
 
 Workspaces are published with the `ext-workspace` protocol. `champ-de-mars-workspaces` (built with the compositor) reads them and prints one line per monitor, and `champ-de-mars-workspaces activate OUTPUT INDEX` switches to a workspace. The left piece shows a dot per workspace of its monitor. The right piece shows the keyboard layout, Bluetooth, network, speaker, battery, notification count and clock. Click it to open quick settings and notifications. The menu includes volume, network, Bluetooth, power profile, appearance and media controls; brightness appears when `brightnessctl` is installed.

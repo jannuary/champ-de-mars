@@ -33,6 +33,7 @@ LEFT_MONITOR_CENTER = (MONITOR_WIDTH // 2, HOST_HEIGHT // 2)
 RIGHT_MONITOR_CENTER = (MONITOR_WIDTH + MONITOR_WIDTH // 2, HOST_HEIGHT // 2)
 PANEL_BAR_HEIGHT_PIXELS = 32
 RIGHT_MONITOR_BELOW_PANEL_BAR = (MONITOR_WIDTH, PANEL_BAR_HEIGHT_PIXELS, HOST_WIDTH, HOST_HEIGHT)
+RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR = (MONITOR_WIDTH + MONITOR_WIDTH // 2, 60)
 RIGHT_MONITOR_LEFT_HALF = (MONITOR_WIDTH, 0, MONITOR_WIDTH + MONITOR_WIDTH // 2, HOST_HEIGHT)
 RIGHT_MONITOR_RIGHT_HALF = (MONITOR_WIDTH + MONITOR_WIDTH // 2, 0, HOST_WIDTH, HOST_HEIGHT)
 EMPTY_HEADER_BAR_SPOT_OF_TILED_CALCULATOR = (MONITOR_WIDTH + 120, 30)
@@ -45,6 +46,20 @@ WALLPAPER_COLOR_TOLERANCE = 1
 WINDOW_BODY_DIFFERENCE_FROM_WALLPAPER = 40
 SAME_LENGTH_TOLERANCE_PIXELS = 6
 EDITOR_BODY_STRIP_INSET_PIXELS = 20
+EDITOR_HEADER_HEIGHT_PIXELS = 46
+DIALOG_HEADER_CENTER_OFFSET_PIXELS = 22
+DIALOG_BLANK_HEADER_OFFSET_PIXELS = 100
+DIALOG_DRAG_DISTANCE_PIXELS = 20
+DIALOG_TOP_EDGE_SAMPLE_OFFSET_PIXELS = 3
+BLACK_HOLE_MAXIMUM_CHANNEL = 40
+SAME_ROW_TOLERANCE_PIXELS = 2
+DIALOG_BODY_SAMPLE_RADIUS_PIXELS = 60
+DIALOG_RESIZE_DISTANCE_PIXELS = 40
+SELECTION_COLOR_TOLERANCE = 3
+PREMULTIPLIED_SELECTION_COLOR = (0.05, 0.1375, 0.25, 0.25)
+COLOR_CHANNEL_MAXIMUM = 255
+DIALOG_REACTION_SETTLE_SECONDS = 1.0
+DOUBLE_CLICK_PRESS_COUNT = 2
 REGION_SCREENSHOT_ON_RIGHT_MONITOR = (MONITOR_WIDTH + 20, 690, MONITOR_WIDTH + 220, 790)
 EDITOR_BODY_STRIP_TOP_PIXELS = 480
 EDITOR_BODY_STRIP_HEIGHT_PIXELS = 20
@@ -385,6 +400,17 @@ def calculator_bounds_in_mosaic(screen: Image.Image) -> tuple[int, int, int, int
     return window_bounds(screen, RIGHT_MONITOR_RIGHT_HALF)
 
 
+def dialog_header_spot(dialog_screen: Image.Image, editor_bounds: tuple[int, int, int, int]) -> tuple[int, int]:
+    blank_header_column = (editor_bounds[0] + editor_bounds[2]) // 2 + DIALOG_BLANK_HEADER_OFFSET_PIXELS
+    gray_screen = dialog_screen.convert("L")
+    rows_below_editor_header = range(editor_bounds[1] + EDITOR_HEADER_HEIGHT_PIXELS, HOST_HEIGHT // 2)
+    dialog_top = max(
+        rows_below_editor_header,
+        key=lambda row: gray_screen.getpixel((blank_header_column, row + 1)) - gray_screen.getpixel((blank_header_column, row)),
+    )
+    return (blank_header_column, dialog_top + DIALOG_HEADER_CENTER_OFFSET_PIXELS)
+
+
 def check_file_dialog_floats(scenario: Scenario, editor: Image.Image) -> None:
     editor_bounds = window_bounds(editor, RIGHT_MONITOR)
     editor_body_strip = (
@@ -404,11 +430,102 @@ def check_file_dialog_floats(scenario: Scenario, editor: Image.Image) -> None:
         raise RuntimeError(f"the file dialog pushed the editor out of its place in the mosaic: strip {editor_body_strip} changed by {change_ratio:.3f}")
     print("ok: the file dialog floats and leaves the editor in the mosaic", flush=True)
 
+    def dialog_still_floats(screen: Image.Image) -> bool:
+        return visible_difference_ratio(screen.crop(editor_body_strip), editor.crop(editor_body_strip)) <= FLOATING_DIALOG_MAXIMUM_EDITOR_CHANGE_RATIO
+
+    move_pointer(RIGHT_MONITOR_CENTER)
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    scenario.wait_for_settled("clicking inside the file dialog keeps it floating", dialog_still_floats)
+
+    dialog_header = dialog_header_spot(dialog_screen, editor_bounds)
+    row_inside_dialog_top = dialog_header[1] - DIALOG_HEADER_CENTER_OFFSET_PIXELS + DIALOG_TOP_EDGE_SAMPLE_OFFSET_PIXELS
+    for column in range(RIGHT_MONITOR[0], RIGHT_MONITOR[2]):
+        if max(dialog_screen.getpixel((column, row_inside_dialog_top))) < BLACK_HOLE_MAXIMUM_CHANNEL:
+            raise RuntimeError(f"the file dialog's top edge has a black hole at x={column}")
+    print("ok: a window cropped by the monitor edge has no black holes in its corners", flush=True)
+
+    move_pointer(dialog_header)
+    for _ in range(DOUBLE_CLICK_PRESS_COUNT):
+        send_pointer_button("PRESSED")
+        send_pointer_button("RELEASED")
+    time.sleep(DIALOG_REACTION_SETTLE_SECONDS)
+    scenario.wait_for_settled("double-clicking the file dialog's header keeps it floating", dialog_still_floats)
+
+    dragged_header = (dialog_header[0], dialog_header[1] - DIALOG_DRAG_DISTANCE_PIXELS)
+    drag_pointer(dialog_header, dragged_header)
+    time.sleep(DIALOG_REACTION_SETTLE_SECONDS)
+    dragged_screen = scenario.wait_for_settled("dragging the file dialog by its header keeps it floating", dialog_still_floats)
+    moved_header = dialog_header_spot(dragged_screen, editor_bounds)
+    if abs(moved_header[1] - dragged_header[1]) > SAME_ROW_TOLERANCE_PIXELS:
+        raise RuntimeError(f"the dragged file dialog should have its header at {dragged_header}, not {moved_header}")
+    print("ok: the file dialog stays where it was dragged", flush=True)
+
+    x, y = RIGHT_MONITOR_CENTER
+    dialog_body = (x - DIALOG_BODY_SAMPLE_RADIUS_PIXELS, y, x + DIALOG_BODY_SAMPLE_RADIUS_PIXELS, y + DIALOG_BODY_SAMPLE_RADIUS_PIXELS)
+    move_pointer((editor_bounds[0] + EDITOR_BODY_STRIP_INSET_PIXELS, editor_bounds[1] + EDITOR_BODY_STRIP_TOP_PIXELS))
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    move_pointer(RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR)
+    time.sleep(DIALOG_REACTION_SETTLE_SECONDS)
+    scenario.wait_for_settled(
+        "clicking the editor keeps its file dialog on top",
+        lambda screen: dialog_still_floats(screen)
+        and visible_difference_ratio(screen.crop(dialog_body), dragged_screen.crop(dialog_body)) <= FLOATING_DIALOG_MAXIMUM_EDITOR_CHANGE_RATIO,
+    )
+
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    move_pointer(RIGHT_MONITOR_CENTER)
+    send_pointer_button("PRESSED", CLUTTER_SECONDARY_BUTTON)
+    move_pointer_in_steps(RIGHT_MONITOR_CENTER, (x, y - DIALOG_RESIZE_DISTANCE_PIXELS))
+    send_pointer_button("RELEASED", CLUTTER_SECONDARY_BUTTON)
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    time.sleep(DIALOG_REACTION_SETTLE_SECONDS)
+    resized_screen = scenario.wait_for_settled("resizing the file dialog keeps it floating", dialog_still_floats)
+    if abs(dialog_header_spot(resized_screen, editor_bounds)[1] - moved_header[1]) <= SAME_ROW_TOLERANCE_PIXELS and resized_screen.crop(RIGHT_MONITOR) == dragged_screen.crop(RIGHT_MONITOR):
+        raise RuntimeError("Mod+right drag did not resize the file dialog")
+    print("ok: Mod+right drag resizes the file dialog", flush=True)
+
     press_keys(KEY_ESCAPE)
     scenario.wait_for_settled(
         "closing the file dialog gives the editor its place back",
         lambda screen: monitor_matches(editor, screen, RIGHT_MONITOR),
     )
+
+
+def check_selection_is_translucent(scenario: Scenario, region: tuple[int, int, int, int]) -> None:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    red, green, blue, alpha = PREMULTIPLIED_SELECTION_COLOR
+    expected = tuple(
+        round(channel * COLOR_CHANNEL_MAXIMUM + wallpaper * (1 - alpha))
+        for channel, wallpaper in zip((red, green, blue), BACKGROUND_PIXEL)
+    )
+    center = center_of(region)
+    while True:
+        shown = capture_screen(scenario.work_directory).getpixel(center)
+        if all(abs(shown[index] - expected[index]) <= SELECTION_COLOR_TOLERANCE for index in range(3)):
+            print("ok: the screenshot selection tints the screen instead of covering it", flush=True)
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the selection should blend to {expected}, not {shown}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+
+
+def check_keyboard_layout_switch() -> None:
+    state_path = Path(os.environ["XDG_RUNTIME_DIR"]) / f"champ-de-mars-{compositor_socket_name()}.keyboard-layout"
+
+    def wait_for_layout(expected: str) -> None:
+        deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+        while not state_path.exists() or state_path.read_text() != expected:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the active keyboard layout should become {expected}")
+            time.sleep(POLL_INTERVAL_SECONDS)
+
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_SPACE)
+    wait_for_layout("1")
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_SPACE)
+    wait_for_layout("0")
+    print("ok: Mod+Shift+Space switches the keyboard layout", flush=True)
 
 
 def check_region_screenshot(scenario: Scenario) -> None:
@@ -420,6 +537,7 @@ def check_region_screenshot(scenario: Scenario) -> None:
     move_pointer((region[0], region[1]))
     send_pointer_button("PRESSED")
     move_pointer_in_steps((region[0], region[1]), (region[2], region[3]))
+    check_selection_is_translucent(scenario, region)
     send_pointer_button("RELEASED")
 
     saved_path = wait_for_saved_screenshot(screenshot_directory)
@@ -679,19 +797,16 @@ def check_modifier_resize(scenario: Scenario) -> None:
     send_pointer_button("PRESSED", CLUTTER_SECONDARY_BUTTON)
     move_pointer_in_steps(lower_right_corner_area, resized_to)
 
-    def grew_from_the_corner_with_the_far_edges_still(screen: Image.Image) -> bool:
+    def grew_and_stayed_centered(screen: Image.Image) -> bool:
         bounds = window_bounds(screen, LEFT_MONITOR)
         return (
-            nearly_equal(bounds[0], start_bounds[0])
-            and nearly_equal(bounds[1], start_bounds[1])
-            and nearly_equal(size_of(bounds)[0], start_width + MODIFIER_RESIZE_GROWTH[0])
+            nearly_equal(size_of(bounds)[0], start_width + MODIFIER_RESIZE_GROWTH[0])
             and nearly_equal(size_of(bounds)[1], start_height + MODIFIER_RESIZE_GROWTH[1])
+            and nearly_equal(center_of(bounds)[0], MONITOR_WIDTH // 2)
+            and nearly_equal(center_of(bounds)[1], HOST_HEIGHT // 2)
         )
 
-    screen = scenario.wait_for_settled(
-        "the resize button grows the window from the nearest corner, with the far edges still",
-        grew_from_the_corner_with_the_far_edges_still,
-    )
+    screen = scenario.wait_for_settled("the resize button grows the window live, and the mosaic keeps it centred", grew_and_stayed_centered)
     save_cursor_artifact(cursor_crop(screen, resized_to), "resize")
     send_pointer_button("RELEASED", CLUTTER_SECONDARY_BUTTON)
     send_key(KEY_LEFT_ALT, "RELEASED")
@@ -742,6 +857,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
 
     check_file_dialog_floats(scenario, editor)
     check_region_screenshot(scenario)
+    check_keyboard_layout_switch()
 
     press_keys(KEY_LEFT_ALT, KEY_PAGE_DOWN)
     scenario.wait_for_settled(
@@ -985,7 +1101,7 @@ switch-to-workspace-down=@as []
                     "WAYLAND_DISPLAY": HOST_WAYLAND_DISPLAY,
                     "GTK_A11Y": "none",
                     "TERMINAL": EDITOR_COMMAND,
-                    "XKB_DEFAULT_LAYOUT": "us",
+                    "XKB_DEFAULT_LAYOUT": "us,ru",
                     "GDK_DEBUG": "no-portals",
                 },
                 stdout=compositor_log,

@@ -95,6 +95,9 @@ impl Desktop {
             self.window_resize = None;
         }
         let owning_monitor_index = self.monitor_index_holding(&closed_window);
+        if let Some(monitor_index) = owning_monitor_index {
+            self.clear_mosaic_drag_preview(monitor_index);
+        }
         for monitor in &mut self.monitors {
             monitor.forget_window(&closed_window);
         }

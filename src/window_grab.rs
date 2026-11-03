@@ -61,6 +61,16 @@ impl PointerGrab<Desktop> for WindowGrab {
         desktop
             .space
             .map_element(self.window.clone(), dragged_location.to_i32_round(), true);
+        let monitor_index = desktop.monitor_index_under_pointer();
+        let edge_zone = desktop
+            .space
+            .output_geometry(&desktop.monitors[monitor_index].output)
+            .is_some_and(|geometry| {
+                event.location.x - geometry.loc.x as f64 <= SCREEN_EDGE_DROP_ZONE
+                    || geometry.loc.x as f64 + geometry.size.w as f64 - event.location.x
+                        <= SCREEN_EDGE_DROP_ZONE
+            });
+        desktop.update_mosaic_drag_preview(&self.window, event.location, edge_zone);
         desktop.redraw_requested = true;
     }
 
@@ -287,6 +297,12 @@ impl Desktop {
         let Some(source_index) = self.monitor_index_holding(window) else {
             return;
         };
+        let preview_target = self.monitors[source_index]
+            .drag_preview
+            .as_ref()
+            .filter(|preview| preview.dragged_window == *window)
+            .map(|preview| preview.swap_with.clone());
+        self.clear_mosaic_drag_preview(source_index);
         let was_carried = stop_carrying_window(window);
         let is_floating = tiling_mode(window) == TilingMode::Dialog;
         if is_floating {
@@ -335,7 +351,12 @@ impl Desktop {
             return;
         }
 
-        let window_under_drop = self.mosaic_window_under(pointer_location, window, target_index);
+        let window_under_drop = if source_index == target_index {
+            preview_target
+                .unwrap_or_else(|| self.mosaic_window_under(pointer_location, window, target_index))
+        } else {
+            self.mosaic_window_under(pointer_location, window, target_index)
+        };
         match window_under_drop {
             Some(window_under_drop) => self.swap_places(target_index, window, &window_under_drop),
             None => set_tiling_mode(window, TilingMode::Mosaic),

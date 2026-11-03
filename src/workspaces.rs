@@ -51,6 +51,33 @@ impl WindowSwapAnimation {
     }
 }
 
+#[derive(Clone)]
+pub struct DragCandidate {
+    pub swap_with: Option<Window>,
+    pub placeholder: Rectangle<i32, Logical>,
+    pub target_positions: Vec<(Window, Point<i32, Logical>)>,
+}
+
+pub struct DragPreview {
+    pub dragged_window: Window,
+    pub candidates: Vec<DragCandidate>,
+    pub swap_with: Option<Window>,
+    pub placeholder: Rectangle<i32, Logical>,
+    pub target_positions: Vec<(Window, Point<i32, Logical>)>,
+    pub animation: WindowSwapAnimation,
+}
+
+impl DragPreview {
+    pub fn position(&self, window: &Window, original: Point<i32, Logical>) -> Point<i32, Logical> {
+        let destination = self
+            .target_positions
+            .iter()
+            .find(|(candidate, _)| candidate == window)
+            .map_or(original, |(_, location)| *location);
+        self.animation.position(window, destination)
+    }
+}
+
 pub struct WorkspaceSlide {
     pub started_at: Instant,
     pub direction: i32,
@@ -75,7 +102,7 @@ pub enum MonitorDirection {
     Right,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Workspace {
     pub windows_bottom_to_top: Vec<Window>,
     pub mosaic_order: Vec<Window>,
@@ -89,6 +116,7 @@ pub struct Monitor {
     pub usable_area: Option<Rectangle<i32, Logical>>,
     pub workspace_slide: Option<WorkspaceSlide>,
     pub window_swap_animation: Option<WindowSwapAnimation>,
+    pub drag_preview: Option<DragPreview>,
 }
 
 impl Workspace {
@@ -142,6 +170,7 @@ impl Monitor {
             usable_area: None,
             workspace_slide: None,
             window_swap_animation: None,
+            drag_preview: None,
         }
     }
 
@@ -305,6 +334,7 @@ impl Desktop {
             return;
         }
         monitor.window_swap_animation = None;
+        monitor.drag_preview = None;
         let direction = if target_index > monitor.active_workspace_index {
             1
         } else {

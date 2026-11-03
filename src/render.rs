@@ -28,8 +28,8 @@ use smithay::{
 };
 
 use crate::{
-    layer_shell::{layers_above_windows, layers_below_windows},
     foreground::{ForegroundElement, compile_foreground},
+    layer_shell::{layers_above_windows, layers_below_windows},
     panel::{is_panel_piece, maximized_bar_element, style_for_piece},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
     screenshot::selection_element,
@@ -39,6 +39,9 @@ use crate::{
 };
 
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
+const DRAG_PREVIEW_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.2];
+const DRAG_PREVIEW_BORDER_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.8];
+const DRAG_PREVIEW_BORDER_WIDTH: i32 = 2;
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const FALLBACK_CURSOR_SIZE: (i32, i32) = (8, 8);
 const FULLY_OPAQUE: f32 = 1.0;
@@ -408,12 +411,14 @@ fn layer_elements(
                     FULLY_OPAQUE,
                 )
                 .into_iter()
-                .map(move |surface| match (piece_foreground, foreground_program) {
-                    (Some(foreground), Some(program)) => DesktopElement::Foreground(
-                        ForegroundElement::new(surface, program.clone(), foreground.rgb()),
-                    ),
-                    _ => DesktopElement::Surface(surface),
-                })
+                .map(
+                    move |surface| match (piece_foreground, foreground_program) {
+                        (Some(foreground), Some(program)) => DesktopElement::Foreground(
+                            ForegroundElement::new(surface, program.clone(), foreground.rgb()),
+                        ),
+                        _ => DesktopElement::Surface(surface),
+                    },
+                )
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -427,7 +432,10 @@ fn top_layer_is_shown(desktop: &Desktop, output: &Output) -> bool {
         .is_some_and(|monitor| monitor.active_workspace().is_fullscreen())
 }
 
-fn foreground_program(desktop: &mut Desktop, renderer: &mut GlesRenderer) -> Option<GlesTexProgram> {
+fn foreground_program(
+    desktop: &mut Desktop,
+    renderer: &mut GlesRenderer,
+) -> Option<GlesTexProgram> {
     desktop
         .foreground_program
         .get_or_insert_with(|| compile_foreground(renderer))
@@ -504,10 +512,66 @@ pub fn desktop_elements(
                     .and_then(|monitor| monitor.window_swap_animation.as_ref())
                     .filter(|_| desktop.dragged_window.as_ref() != Some(window))
                     .map_or(location, |animation| animation.position(window, location));
+                let location = monitor
+                    .and_then(|monitor| monitor.drag_preview.as_ref())
+                    .filter(|preview| preview.dragged_window != *window)
+                    .map_or(location, |preview| preview.position(window, location));
                 (window.clone(), location)
             })
         })
         .collect();
+    let drag_preview = monitor.and_then(|monitor| monitor.drag_preview.as_ref());
+    let drag_animation_active =
+        drag_preview.is_some_and(|preview| !preview.animation.is_finished());
+    let preview_elements = drag_preview
+        .map(|preview| {
+            let region = preview.placeholder;
+            let location = region.loc - output_geometry.loc;
+            let border = DRAG_PREVIEW_BORDER_WIDTH
+                .min(region.size.w / 2)
+                .min(region.size.h / 2);
+            let rectangles = [
+                (
+                    Rectangle::new(location, (region.size.w, border).into()),
+                    DRAG_PREVIEW_BORDER_COLOR,
+                ),
+                (
+                    Rectangle::new(
+                        (location.x, location.y + region.size.h - border).into(),
+                        (region.size.w, border).into(),
+                    ),
+                    DRAG_PREVIEW_BORDER_COLOR,
+                ),
+                (
+                    Rectangle::new(location, (border, region.size.h).into()),
+                    DRAG_PREVIEW_BORDER_COLOR,
+                ),
+                (
+                    Rectangle::new(
+                        (location.x + region.size.w - border, location.y).into(),
+                        (border, region.size.h).into(),
+                    ),
+                    DRAG_PREVIEW_BORDER_COLOR,
+                ),
+                (Rectangle::new(location, region.size), DRAG_PREVIEW_COLOR),
+            ];
+            rectangles
+                .into_iter()
+                .map(|(rectangle, color)| {
+                    let buffer = SolidColorBuffer::new(rectangle.size, color);
+                    DesktopElement::Solid(SolidColorRenderElement::from_buffer(
+                        &buffer,
+                        rectangle
+                            .loc
+                            .to_physical_precise_round(Scale::from(OUTPUT_SCALE)),
+                        Scale::from(OUTPUT_SCALE),
+                        FULLY_OPAQUE,
+                        Kind::Unspecified,
+                    ))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let swap_animation_active = monitor
         .and_then(|monitor| monitor.window_swap_animation.as_ref())
         .is_some_and(|animation| !animation.is_finished());
@@ -520,7 +584,18 @@ pub fn desktop_elements(
                 .iter()
                 .rev()
         })
-        .filter_map(|window| miniature_region(window).map(|region| (window.clone(), region)))
+        .filter_map(|window| {
+            let mut region = miniature_region(window)?;
+            region.loc = monitor
+                .and_then(|monitor| monitor.window_swap_animation.as_ref())
+                .map_or(region.loc, |animation| {
+                    animation.position(window, region.loc)
+                });
+            region.loc = monitor
+                .and_then(|monitor| monitor.drag_preview.as_ref())
+                .map_or(region.loc, |preview| preview.position(window, region.loc));
+            Some((window.clone(), region))
+        })
         .collect();
     let mut incoming = window_elements(
         desktop,
@@ -589,7 +664,7 @@ pub fn desktop_elements(
         );
         desktop.redraw_requested = true;
     }
-    if swap_animation_active {
+    if swap_animation_active || drag_animation_active {
         desktop.redraw_requested = true;
     }
     if progress >= 1.0 || !swap_animation_active {
@@ -616,6 +691,7 @@ pub fn desktop_elements(
         .chain(layers_above)
         .chain(maximized_bar_element(desktop, output).map(DesktopElement::Solid))
         .chain(workspace_elements)
+        .chain(preview_elements)
         .chain(layers_below)
         .chain(wallpaper_element.map(DesktopElement::from))
         .collect())

@@ -18,10 +18,10 @@ use smithay::{
 };
 
 use crate::{
-    panel::below_panel_bar,
     mosaic::{MosaicCandidate, WINDOW_SPACING, WindowBounds, allocate_mosaic_with_miniatures},
+    panel::below_panel_bar,
     state::Desktop,
-    workspaces::{WindowSwapAnimation, Workspace},
+    workspaces::{DragCandidate, DragPreview, WindowSwapAnimation, Workspace},
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -446,10 +446,9 @@ fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<V
                 window,
                 quarter_region(area, splits, &workspace.mosaic_order, side, half),
             )),
-            TilingMode::Maximized => regions.push(Placement::window(
-                window,
-                below_panel_bar(areas.usable),
-            )),
+            TilingMode::Maximized => {
+                regions.push(Placement::window(window, below_panel_bar(areas.usable)))
+            }
             TilingMode::Fullscreen => regions.push(Placement::window(window, areas.whole)),
             TilingMode::Dialog => regions.push(Placement::window(
                 window,
@@ -936,6 +935,166 @@ impl Desktop {
         .is_some()
     }
 
+    pub fn update_mosaic_drag_preview(
+        &mut self,
+        dragged_window: &Window,
+        pointer: Point<f64, Logical>,
+        edge_zone: bool,
+    ) {
+        let Some(monitor_index) = self.monitor_index_holding(dragged_window) else {
+            return;
+        };
+        if edge_zone
+            || self.monitor_index_under_pointer() != monitor_index
+            || tiling_mode(dragged_window) != TilingMode::Mosaic
+            || !self.monitors[monitor_index]
+                .active_workspace()
+                .holds_window(dragged_window)
+        {
+            self.clear_mosaic_drag_preview(monitor_index);
+            return;
+        }
+        let Some(areas) = self.monitor_areas(monitor_index) else {
+            return;
+        };
+        let monitor = &self.monitors[monitor_index];
+        let workspace = monitor.active_workspace();
+        let old_preview = monitor
+            .drag_preview
+            .as_ref()
+            .filter(|preview| preview.dragged_window == *dragged_window);
+        let candidates = old_preview
+            .map(|preview| preview.candidates.clone())
+            .unwrap_or_else(|| {
+                std::iter::once(None)
+                    .chain(
+                        workspace
+                            .mosaic_order
+                            .iter()
+                            .filter(|window| {
+                                *window != dragged_window
+                                    && tiling_mode(window) == TilingMode::Mosaic
+                            })
+                            .map(|window| Some(window.clone())),
+                    )
+                    .filter_map(|target| {
+                        let mut candidate_workspace = workspace.clone();
+                        if let Some(window) = &target {
+                            candidate_workspace.swap_windows(dragged_window, window);
+                        }
+                        let placements = regions_for_workspace(&candidate_workspace, areas)?;
+                        let placeholder = placements
+                            .iter()
+                            .find(|placement| {
+                                placement.window == *dragged_window && !placement.is_miniature
+                            })?
+                            .region;
+                        if placements.iter().any(|placement| {
+                            placement.window != *dragged_window
+                                && placement.is_miniature
+                                    != miniature_region(&placement.window).is_some()
+                        }) {
+                            return None;
+                        }
+                        let target_positions = placements
+                            .into_iter()
+                            .filter(|placement| placement.window != *dragged_window)
+                            .map(|placement| (placement.window, placement.region.loc))
+                            .collect();
+                        Some(DragCandidate {
+                            swap_with: target,
+                            placeholder,
+                            target_positions,
+                        })
+                    })
+                    .collect()
+            });
+        let distance = |candidate: &DragCandidate| {
+            let region = candidate.placeholder;
+            let center = Point::<f64, Logical>::from((
+                region.loc.x as f64 + region.size.w as f64 / 2.0,
+                region.loc.y as f64 + region.size.h as f64 / 2.0,
+            ));
+            (pointer.x - center.x).powi(2) + (pointer.y - center.y).powi(2)
+        };
+        let Some(best) = candidates
+            .iter()
+            .min_by(|first, second| distance(first).total_cmp(&distance(second)))
+        else {
+            self.clear_mosaic_drag_preview(monitor_index);
+            return;
+        };
+        if let Some(old) = old_preview {
+            if old.swap_with == best.swap_with {
+                return;
+            }
+            let current_distance = candidates
+                .iter()
+                .find(|candidate| candidate.swap_with == old.swap_with)
+                .map(&distance)
+                .unwrap_or(f64::INFINITY);
+            const SWITCH_DISTANCE_RATIO_SQUARED: f64 = 0.25;
+            if distance(best) > current_distance * SWITCH_DISTANCE_RATIO_SQUARED {
+                return;
+            }
+        }
+        let starting_positions = best
+            .target_positions
+            .iter()
+            .filter_map(|(window, _)| {
+                let location = self
+                    .space
+                    .element_location(window)
+                    .or_else(|| miniature_region(window).map(|region| region.loc))?;
+                let location = old_preview.map_or_else(
+                    || {
+                        monitor
+                            .window_swap_animation
+                            .as_ref()
+                            .map_or(location, |animation| animation.position(window, location))
+                    },
+                    |preview| preview.position(window, location),
+                );
+                Some((window.clone(), location))
+            })
+            .collect();
+        self.monitors[monitor_index].drag_preview = Some(DragPreview {
+            dragged_window: dragged_window.clone(),
+            candidates: candidates.clone(),
+            swap_with: best.swap_with.clone(),
+            placeholder: best.placeholder,
+            target_positions: best.target_positions.clone(),
+            animation: WindowSwapAnimation {
+                started_at: Instant::now(),
+                starting_positions,
+            },
+        });
+        self.redraw_requested = true;
+    }
+
+    pub fn clear_mosaic_drag_preview(&mut self, monitor_index: usize) {
+        let monitor = &mut self.monitors[monitor_index];
+        let Some(preview) = monitor.drag_preview.take() else {
+            return;
+        };
+        let starting_positions = preview
+            .target_positions
+            .iter()
+            .filter_map(|(window, _)| {
+                let location = self
+                    .space
+                    .element_location(window)
+                    .or_else(|| miniature_region(window).map(|region| region.loc))?;
+                Some((window.clone(), preview.position(window, location)))
+            })
+            .collect();
+        monitor.window_swap_animation = Some(WindowSwapAnimation {
+            started_at: Instant::now(),
+            starting_positions,
+        });
+        self.redraw_requested = true;
+    }
+
     pub fn swap_places(&mut self, monitor_index: usize, first: &Window, second: &Window) {
         let monitor = &self.monitors[monitor_index];
         if tiling_mode(first) == TilingMode::Mosaic && tiling_mode(second) == TilingMode::Mosaic {
@@ -950,7 +1109,10 @@ impl Desktop {
             let starting_positions = animated_windows
                 .into_iter()
                 .filter_map(|window| {
-                    let location = self.space.element_location(&window)?;
+                    let location = self
+                        .space
+                        .element_location(&window)
+                        .or_else(|| miniature_region(&window).map(|region| region.loc))?;
                     let location = monitor
                         .window_swap_animation
                         .as_ref()

@@ -423,6 +423,25 @@ def check_region_screenshot(scenario: Scenario) -> None:
     if saved.size != expected.size or visible_difference_ratio(saved, expected) > GRIM_CAPTURE_MAXIMUM_DIFFERENCE_RATIO:
         raise RuntimeError(f"the saved screenshot {saved_path} doesn't show the selected region")
     print("ok: Mod+Shift+S saves the selected region to Pictures/Screenshots", flush=True)
+    wait_for_clipboard_image()
+    print("ok: the saved region is on the clipboard as image/png", flush=True)
+
+
+def wait_for_clipboard_image() -> None:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while True:
+        listing = subprocess.run(
+            ["wl-paste", "--list-types"],
+            env=os.environ | {"WAYLAND_DISPLAY": compositor_socket_name()},
+            capture_output=True,
+            text=True,
+            timeout=STEP_TIMEOUT_SECONDS,
+        )
+        if "image/png" in listing.stdout.split():
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError("the screenshot never reached the clipboard as image/png")
+        time.sleep(POLL_INTERVAL_SECONDS)
 
 
 def wait_for_saved_screenshot(screenshot_directory: Path) -> Path:

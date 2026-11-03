@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -26,6 +26,10 @@ use crate::{
 };
 
 const SCREENSHOT_DIRECTORY_FROM_HOME: &str = "Pictures/Screenshots";
+const CLIPBOARD_COPY_PROGRAM: &str = "wl-copy";
+const SCREENSHOT_MIME_TYPE: &str = "image/png";
+const SHELL_PROGRAM: &str = "sh";
+const SHELL_COMMAND_FLAG: &str = "-c";
 const SELECTION_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.25];
 const FULLY_OPAQUE: f32 = 1.0;
 const BYTES_PER_PIXEL: usize = 4;
@@ -147,6 +151,18 @@ pub fn selection_element(desktop: &Desktop, output: &Output) -> Option<SolidColo
     ))
 }
 
+fn copy_png_to_clipboard(desktop: &Desktop, path: &Path) {
+    let copy_command = format!(
+        "{CLIPBOARD_COPY_PROGRAM} --type {SCREENSHOT_MIME_TYPE} < '{}'",
+        path.display()
+    );
+    desktop.spawn_command(&[
+        SHELL_PROGRAM.to_string(),
+        SHELL_COMMAND_FLAG.to_string(),
+        copy_command,
+    ]);
+}
+
 pub fn save_pending_screenshot(desktop: &mut Desktop, renderer: &mut GlesRenderer) {
     let Some(region) = desktop.pending_screenshot.take() else {
         return;
@@ -168,7 +184,10 @@ pub fn save_pending_screenshot(desktop: &mut Desktop, renderer: &mut GlesRendere
         (region.size.w, region.size.h).into(),
     );
     match capture_region_to_png(desktop, renderer, &output, region_on_output) {
-        Ok(path) => tracing::info!("saved screenshot to {}", path.display()),
+        Ok(path) => {
+            tracing::info!("saved screenshot to {}", path.display());
+            copy_png_to_clipboard(desktop, &path);
+        }
         Err(capture_error) => tracing::warn!("failed to save screenshot: {capture_error}"),
     }
 }

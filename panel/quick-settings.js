@@ -1,5 +1,6 @@
 import Astal from 'gi://Astal?version=4.0';
 import AstalPowerProfiles from 'gi://AstalPowerProfiles?version=0.1';
+import AstalNetwork from 'gi://AstalNetwork?version=0.1';
 import Gio from 'gi://Gio?version=2.0';
 import Gdk from 'gi://Gdk?version=4.0';
 import GdkPixbuf from 'gi://GdkPixbuf?version=2.0';
@@ -8,7 +9,10 @@ import GLib from 'gi://GLib?version=2.0';
 import Gtk from 'gi://Gtk?version=4.0';
 
 const MENU_WIDTH_PIXELS = 390;
+const MENU_CLOSE_DELAY_MILLISECONDS = 350;
 const MENU_TOP_MARGIN_PIXELS = 40;
+const MENU_SIDE_MARGIN_PIXELS = 6;
+const PANEL_HORIZONTAL_PADDING_PIXELS = 12;
 const REFRESH_SECONDS = 2;
 const PERCENTAGE_MULTIPLIER = 100;
 const AUDIO_SINK = '@DEFAULT_AUDIO_SINK@';
@@ -18,6 +22,7 @@ const SLIDER_HEIGHT_PIXELS = 40;
 const SECTION_TRANSITION_MILLISECONDS = 180;
 const MAXIMUM_SUMMARY_LINES = 2;
 const ICON_SIZE_PIXELS = 16;
+const MAXIMUM_VISIBLE_NETWORKS = 8;
 
 function run(argumentsList) {
     try {
@@ -92,7 +97,7 @@ function clear(box) {
     for (let child = box.get_first_child(); child; child = box.get_first_child()) box.remove(child);
 }
 
-export function createQuickSettings(application, monitor, index, notifications, network, bluetooth, battery) {
+export function createQuickSettings(application, monitor, index, anchor, notifications, network, bluetooth, battery) {
     let notificationsExpanded = false;
     let volumeBeingChanged = false;
     const interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
@@ -101,23 +106,67 @@ export function createQuickSettings(application, monitor, index, notifications, 
     const brightnessAvailable = GLib.find_program_in_path('brightnessctl') !== null;
     const root = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 12, css_classes: ['quick-menu'] });
     root.set_size_request(MENU_WIDTH_PIXELS, -1);
+    const background = new Gtk.Box({ hexpand: true, vexpand: true });
+    const overlay = new Gtk.Overlay({ child: background });
+    root.set_halign(Gtk.Align.END);
+    root.set_valign(Gtk.Align.START);
+    root.set_margin_top(MENU_TOP_MARGIN_PIXELS);
+    root.set_margin_end(MENU_SIDE_MARGIN_PIXELS);
+    overlay.add_overlay(root);
     const menu = new Astal.Window({
         application,
         namespace: `champ-de-mars-quick-settings-${index}`,
         gdkmonitor: monitor,
-        anchor: Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT,
+        anchor: Astal.WindowAnchor.TOP | Astal.WindowAnchor.BOTTOM | Astal.WindowAnchor.LEFT | Astal.WindowAnchor.RIGHT,
         exclusivity: Astal.Exclusivity.IGNORE,
         layer: Astal.Layer.OVERLAY,
-        margin_top: MENU_TOP_MARGIN_PIXELS,
-        margin_right: 6,
-        child: root,
+        child: overlay,
     });
+    let closeTimer = null;
+    function cancelClose() {
+        if (closeTimer === null) return;
+        GLib.source_remove(closeTimer);
+        closeTimer = null;
+    }
+    function closeMenu() {
+        cancelClose();
+        menu.set_visible(false);
+    }
+    function scheduleClose() {
+        if (closeTimer !== null) return;
+        closeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MENU_CLOSE_DELAY_MILLISECONDS, () => {
+            closeTimer = null;
+            closeMenu();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+    const anchorMotion = new Gtk.EventControllerMotion();
+    anchorMotion.connect('enter', () => { cancelClose(); menu.present(); });
+    anchorMotion.connect('leave', scheduleClose);
+    anchor.add_controller(anchorMotion);
+    const overlayMotion = new Gtk.EventControllerMotion();
+    function updateHover(_controller, x, y) {
+        const width = overlay.get_allocated_width();
+        const overMenu = x >= width - MENU_SIDE_MARGIN_PIXELS - root.get_allocated_width()
+            && y >= MENU_TOP_MARGIN_PIXELS && y < MENU_TOP_MARGIN_PIXELS + root.get_allocated_height();
+        const overAnchor = x >= width - MENU_SIDE_MARGIN_PIXELS - PANEL_HORIZONTAL_PADDING_PIXELS - anchor.get_allocated_width()
+            && y < MENU_TOP_MARGIN_PIXELS;
+        if (overMenu || overAnchor) cancelClose();
+        else scheduleClose();
+    }
+    overlayMotion.connect('enter', updateHover);
+    overlayMotion.connect('motion', updateHover);
+    overlayMotion.connect('leave', scheduleClose);
+    overlay.add_controller(overlayMotion);
+    const backgroundClick = new Gtk.GestureClick();
+    backgroundClick.connect('pressed', closeMenu);
+    background.add_controller(backgroundClick);
 
     const header = new Gtk.Box({ spacing: 8, css_classes: ['quick-header'] });
     const batteryLabel = new Gtk.Label({ label: '', css_classes: ['battery-label'], xalign: 0 });
     header.append(batteryLabel);
     header.append(new Gtk.Box({ hexpand: true }));
-    header.append(button('preferences-system-symbolic', null, () => run(['gnome-control-center']), 'round-action'));
+    header.append(button('preferences-system-symbolic', null, () => { closeMenu(); run(['gnome-control-center']); }, 'round-action'));
     const powerConfirmation = new Gtk.Box({ spacing: 8, homogeneous: true });
     const confirmPowerOff = new Gtk.Button({ label: 'Power Off', css_classes: ['notification-action'] });
     confirmPowerOff.connect('clicked', () => run(['systemctl', 'poweroff']));
@@ -163,7 +212,46 @@ export function createQuickSettings(application, monitor, index, notifications, 
     }
 
     const toggles = new Gtk.Grid({ column_spacing: 10, row_spacing: 10, column_homogeneous: true });
-    const wifi = button('network-wireless-symbolic', 'Wi-Fi', () => run(['nmcli', 'radio', 'wifi', network.wifi?.enabled ? 'off' : 'on']));
+    const networkDetails = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4, css_classes: ['network-details'] });
+    const networkDetailsReveal = new Gtk.Revealer({ child: networkDetails, reveal_child: false, transition_type: Gtk.RevealerTransitionType.SLIDE_DOWN, transition_duration: SECTION_TRANSITION_MILLISECONDS });
+    let openNetwork = null;
+    let networkDetailsSignature = null;
+    function toggleWifi() {
+        if (network.wifi) network.wifi.enabled = !network.wifi.enabled;
+    }
+    function toggleWired() {
+        const device = network.wired?.device;
+        if (!device) return;
+        const operation = network.wired.state === AstalNetwork.DeviceState.ACTIVATED ? 'disconnect' : 'connect';
+        run(['nmcli', 'device', operation, device.get_iface()]);
+    }
+    function openNetworkDetails(kind) {
+        openNetwork = openNetwork === kind ? null : kind;
+        networkDetailsSignature = null;
+        if (openNetwork === 'wifi' && network.wifi?.enabled) network.wifi.scan();
+        updateNetworkDetails();
+    }
+    function networkToggle(iconName, title, activate, kind) {
+        const container = new Gtk.Box({ css_classes: ['network-toggle'] });
+        container.set_overflow(Gtk.Overflow.HIDDEN);
+        const content = new Gtk.Box({ spacing: 8, hexpand: true });
+        const icon = image(iconName);
+        icon.set_valign(Gtk.Align.CENTER);
+        content.append(icon);
+        const labels = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, hexpand: true, valign: Gtk.Align.CENTER });
+        labels.append(textLabel(title, 'network-title'));
+        const subtitle = textLabel('', 'network-subtitle');
+        labels.append(subtitle);
+        content.append(labels);
+        const main = new Gtk.Button({ child: content, hexpand: true, css_classes: ['network-main'] });
+        main.connect('clicked', activate);
+        container.append(main);
+        const more = button('pan-end-symbolic', null, () => openNetworkDetails(kind), 'network-more');
+        container.append(more);
+        return { widget: container, icon, subtitle };
+    }
+    const wired = networkToggle('network-wired-symbolic', 'Wired', toggleWired, 'wired');
+    const wifi = networkToggle('network-wireless-symbolic', 'Wi-Fi', toggleWifi, 'wifi');
     const bluetoothButton = button('bluetooth-active-symbolic', 'Bluetooth', () => run(['bluetoothctl', 'power', bluetooth.is_powered ? 'off' : 'on']));
     const dark = button('weather-clear-night-symbolic', 'Dark Style', () => interfaceSettings.set_string('color-scheme', interfaceSettings.get_string('color-scheme') === 'prefer-dark' ? 'default' : 'prefer-dark'));
     const night = button('display-brightness-symbolic', 'Night Light', () => colorSettings.set_boolean('night-light-enabled', !colorSettings.get_boolean('night-light-enabled')));
@@ -176,24 +264,115 @@ export function createQuickSettings(application, monitor, index, notifications, 
         const isBlocked = output(['rfkill', '--noheadings', '--output', 'SOFT']).split('\n').some((state) => state.trim() === 'blocked');
         run(['rfkill', isBlocked ? 'unblock' : 'block', 'all']);
     });
-    toggles.attach(wifi, 0, 0, 1, 1);
-    toggles.attach(bluetoothButton, 1, 0, 1, 1);
-    toggles.attach(power, 0, 1, 1, 1);
-    toggles.attach(night, 1, 1, 1, 1);
-    toggles.attach(dark, 0, 2, 1, 1);
-    toggles.attach(airplane, 1, 2, 1, 1);
+    const expandedToggleButtons = [wired.widget, wifi.widget, bluetoothButton, power, night, dark, airplane];
+    let previousNetworkDevices = null;
+    function arrangeToggles() {
+        const wifiAvailable = Boolean(network.wifi) && network.wifi.state !== AstalNetwork.DeviceState.UNMANAGED;
+        const wiredAvailable = Boolean(network.wired?.device?.get_carrier())
+            && network.wired.state !== AstalNetwork.DeviceState.UNMANAGED
+            && network.wired.state !== AstalNetwork.DeviceState.UNAVAILABLE;
+        const devices = `${wifiAvailable}:${wiredAvailable}`;
+        if (devices === previousNetworkDevices) return;
+        previousNetworkDevices = devices;
+        for (const toggle of expandedToggleButtons) {
+            if (toggle.get_parent() === toggles) toggles.remove(toggle);
+        }
+        const availableButtons = expandedToggleButtons.filter((toggle) =>
+            (toggle !== wifi.widget || wifiAvailable) && (toggle !== wired.widget || wiredAvailable));
+        availableButtons.forEach((toggle, index) => toggles.attach(toggle, index % 2, Math.floor(index / 2), 1, 1));
+        compactWifi.set_visible(wifiAvailable);
+        compactWired.set_visible(wiredAvailable);
+        if ((openNetwork === 'wifi' && !wifiAvailable) || (openNetwork === 'wired' && !wiredAvailable)) {
+            openNetwork = null;
+            updateNetworkDetails();
+        }
+    }
     settings.append(toggles);
+    settings.append(networkDetailsReveal);
     const settingsReveal = new Gtk.Revealer({ child: settings, reveal_child: true, transition_type: Gtk.RevealerTransitionType.SLIDE_DOWN, transition_duration: SECTION_TRANSITION_MILLISECONDS });
     root.append(settingsReveal);
 
+    function updateNetworkDetails() {
+        networkDetailsReveal.set_reveal_child(openNetwork !== null);
+        if (!openNetwork) return;
+        const isWifi = openNetwork === 'wifi';
+        const accessPoints = isWifi && network.wifi?.enabled ? [...(network.wifi.get_access_points() ?? [])] : [];
+        accessPoints.sort((first, second) => {
+            const connectedFirst = Number(second.ssid === network.wifi.ssid) - Number(first.ssid === network.wifi.ssid);
+            return connectedFirst || second.strength - first.strength;
+        });
+        const distinctAccessPoints = [];
+        const seenNames = new Set();
+        for (const accessPoint of accessPoints) {
+            if (!accessPoint.ssid || seenNames.has(accessPoint.ssid)) continue;
+            seenNames.add(accessPoint.ssid);
+            distinctAccessPoints.push(accessPoint);
+            if (distinctAccessPoints.length >= MAXIMUM_VISIBLE_NETWORKS) break;
+        }
+        const wiredDevice = network.wired?.device;
+        const activeWired = wiredDevice?.get_active_connection();
+        const wiredConnected = network.wired?.state === AstalNetwork.DeviceState.ACTIVATED;
+        const wiredProfiles = wiredDevice?.get_available_connections() ?? [];
+        const signature = JSON.stringify([openNetwork, activeWired?.get_uuid(), wiredConnected,
+            wiredProfiles.map((profile) => [profile.get_uuid(), profile.get_id()]),
+            network.wifi?.enabled, network.wifi?.ssid, distinctAccessPoints.map((point) => point.ssid)]);
+        if (signature === networkDetailsSignature) return;
+        networkDetailsSignature = signature;
+        clear(networkDetails);
+        networkDetails.append(textLabel(isWifi ? 'Wi-Fi' : 'Wired Connections', 'network-details-title'));
+        if (isWifi) {
+            if (!network.wifi?.enabled) {
+                networkDetails.append(textLabel('Wi-Fi is off', 'network-details-status'));
+            } else if (distinctAccessPoints.length === 0) {
+                networkDetails.append(textLabel('No networks found', 'network-details-status'));
+            }
+            for (const accessPoint of distinctAccessPoints) {
+                const isConnected = accessPoint.ssid === network.wifi.ssid;
+                const row = button(accessPoint.icon_name || 'network-wireless-symbolic', accessPoint.ssid, () => {
+                    if (isConnected) return;
+                    if (accessPoint.requires_password && (accessPoint.get_connections() ?? []).length === 0) {
+                        closeMenu();
+                        run(['gnome-control-center', 'wifi']);
+                        return;
+                    }
+                    accessPoint.activate(null, null, (point, result) => {
+                        try { point.activate_finish(result); } catch (error) { logError(error); }
+                    });
+                }, 'network-detail-button');
+                if (isConnected) row.add_css_class('network-detail-active');
+                networkDetails.append(row);
+            }
+        } else {
+            if (wiredProfiles.length === 0) {
+                networkDetails.append(button('network-wired-symbolic', 'Connect', toggleWired, 'network-detail-button'));
+            }
+            for (const profile of wiredProfiles) {
+                const isConnected = wiredConnected && activeWired?.get_uuid() === profile.get_uuid();
+                const connection = button('network-wired-symbolic', profile.get_id(), () => {
+                    if (isConnected) toggleWired();
+                    else run(['nmcli', 'connection', 'up', 'uuid', profile.get_uuid(), 'ifname', wiredDevice.get_iface()]);
+                }, 'network-detail-button');
+                if (isConnected) connection.add_css_class('network-detail-active');
+                networkDetails.append(connection);
+            }
+        }
+        const settingsButton = button('emblem-system-symbolic', isWifi ? 'Wi-Fi Settings' : 'Wired Settings', () => {
+            closeMenu();
+            run(['gnome-control-center', isWifi ? 'wifi' : 'network']);
+        }, 'network-detail-button');
+        networkDetails.append(settingsButton);
+    }
+
     const compactToggles = new Gtk.Box({ spacing: 8, homogeneous: true });
-    const compactWifi = button('network-wireless-symbolic', null, () => run(['nmcli', 'radio', 'wifi', network.wifi?.enabled ? 'off' : 'on']), 'round-action');
+    const compactWired = button('network-wired-symbolic', null, toggleWired, 'round-action');
+    const compactWifi = button('network-wireless-symbolic', null, toggleWifi, 'round-action');
     const compactBluetooth = button('bluetooth-active-symbolic', null, () => run(['bluetoothctl', 'power', bluetooth.is_powered ? 'off' : 'on']), 'round-action');
     const compactPower = button('power-profile-balanced-symbolic', null, () => power.emit('clicked'), 'round-action');
     const compactAirplane = button('airplane-mode-symbolic', null, () => airplane.emit('clicked'), 'round-action');
     const compactDark = button('weather-clear-night-symbolic', null, () => interfaceSettings.set_string('color-scheme', interfaceSettings.get_string('color-scheme') === 'prefer-dark' ? 'default' : 'prefer-dark'), 'round-action');
     const compactNight = button('display-brightness-symbolic', null, () => colorSettings.set_boolean('night-light-enabled', !colorSettings.get_boolean('night-light-enabled')), 'round-action');
-    [compactWifi, compactBluetooth, compactPower, compactNight, compactDark, compactAirplane].forEach((item) => compactToggles.append(item));
+    [compactWired, compactWifi, compactBluetooth, compactPower, compactNight, compactDark, compactAirplane].forEach((item) => compactToggles.append(item));
+    arrangeToggles();
     const compactReveal = new Gtk.Revealer({ child: compactToggles, reveal_child: false, transition_type: Gtk.RevealerTransitionType.SLIDE_DOWN, transition_duration: SECTION_TRANSITION_MILLISECONDS });
     root.append(compactReveal);
 
@@ -302,9 +481,19 @@ export function createQuickSettings(application, monitor, index, notifications, 
 
     const refresh = () => {
         if (!menu.get_visible()) return GLib.SOURCE_CONTINUE;
+        arrangeToggles();
         batteryLabel.set_visible(battery.is_present);
         if (battery.is_present) batteryLabel.set_label(`▣  ${Math.round(battery.percentage * PERCENTAGE_MULTIPLIER)}%`);
-        appendClass(wifi, 'quick-active', Boolean(network.wifi?.enabled));
+        const wiredConnected = network.wired?.state === AstalNetwork.DeviceState.ACTIVATED;
+        const wiredName = network.wired?.device?.get_active_connection()?.get_id() ?? '';
+        wired.subtitle.set_label(wiredConnected ? wiredName : 'Disconnected');
+        wired.icon.set_from_icon_name(network.wired?.icon_name ?? 'network-wired-symbolic');
+        wifi.subtitle.set_label(network.wifi?.enabled ? (network.wifi.ssid || 'Not Connected') : 'Off');
+        wifi.icon.set_from_icon_name(network.wifi?.icon_name ?? 'network-wireless-symbolic');
+        appendClass(wired.widget, 'quick-active', wiredConnected);
+        appendClass(compactWired, 'quick-active', wiredConnected);
+        appendClass(wifi.widget, 'quick-active', Boolean(network.wifi?.enabled));
+        updateNetworkDetails();
         appendClass(compactWifi, 'quick-active', Boolean(network.wifi?.enabled));
         appendClass(bluetoothButton, 'quick-active', bluetooth.is_powered);
         appendClass(compactBluetooth, 'quick-active', bluetooth.is_powered);

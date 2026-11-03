@@ -264,7 +264,6 @@ application.connect('activate', () => {
     monitorsOfDisplay().forEach((gdkMonitor, index) => {
         const connector = gdkMonitor.get_connector();
         pieceWindow(gdkMonitor, `left-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.LEFT, [workspaceBox(connector)]);
-        const menu = createQuickSettings(application, gdkMonitor, index, notifications, network, bluetooth, battery);
         const status = new Gtk.Box({ spacing: 12, css_classes: ['panel-status'] });
         [keyboardLayoutLabel(), bluetoothIcon(), networkIcon(), volumeIcon(), batteryIcon()].forEach((item) => status.append(item));
         const notificationCount = new Gtk.Label({ css_classes: ['notification-count'] });
@@ -275,6 +274,7 @@ application.connect('activate', () => {
         status.append(notificationCount);
         status.append(clockLabel());
         const statusButton = new Gtk.Button({ child: status, css_classes: ['panel-status-button'] });
+        const menu = createQuickSettings(application, gdkMonitor, index, statusButton, notifications, network, bluetooth, battery);
         statusButton.connect('clicked', () => {
             if (menu.get_visible()) menu.set_visible(false);
             else menu.present();

@@ -1,10 +1,10 @@
-use std::os::fd::OwnedFd;
+use std::{os::fd::OwnedFd, sync::Arc};
 
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
-    delegate_output, delegate_seat, delegate_shm, delegate_xdg_dialog, delegate_xdg_foreign,
-    delegate_xdg_shell,
+    delegate_output, delegate_seat, delegate_security_context, delegate_shm, delegate_xdg_dialog,
+    delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
         find_popup_root_surface, get_popup_toplevel_coords,
@@ -32,6 +32,7 @@ use smithay::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         seat::WaylandFocus,
+        security_context::{SecurityContext, SecurityContextHandler, SecurityContextListenerSource},
         selection::{
             SelectionHandler, SelectionSource, SelectionTarget,
             data_device::{
@@ -51,7 +52,7 @@ use smithay::{
 
 use crate::{
     focus::KeyboardFocusTarget,
-    state::{Desktop, client_compositor_state},
+    state::{ClientState, Desktop, client_compositor_state},
     tiling::{TilingMode, set_tiling_mode},
 };
 
@@ -393,6 +394,32 @@ impl XdgForeignHandler for Desktop {
     fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
         &mut self.xdg_foreign_state
     }
+impl SecurityContextHandler for Desktop {
+    fn context_created(
+        &mut self,
+        source: SecurityContextListenerSource,
+        context: SecurityContext,
+    ) {
+        let inserted = self
+            .loop_handle
+            .insert_source(source, move |client_stream, _, desktop| {
+                let client_state = ClientState {
+                    security_context: Some(context.clone()),
+                    ..ClientState::default()
+                };
+                let insert_result = desktop
+                    .display_handle
+                    .insert_client(client_stream, Arc::new(client_state));
+                if let Err(insert_error) = insert_result {
+                    tracing::warn!("failed to accept a sandboxed client: {insert_error}");
+                }
+            });
+        if let Err(insert_error) = inserted {
+            tracing::warn!("failed to listen for sandboxed clients: {insert_error}");
+        }
+    }
+}
+
 }
 
 impl XdgDialogHandler for Desktop {}
@@ -400,3 +427,4 @@ delegate_seat!(Desktop);
 delegate_cursor_shape!(Desktop);
 delegate_data_device!(Desktop);
 delegate_output!(Desktop);
+delegate_security_context!(Desktop);

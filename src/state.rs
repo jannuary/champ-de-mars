@@ -16,7 +16,7 @@ use smithay::{
             generic::Generic,
         },
         wayland_server::{
-            Display, DisplayHandle,
+            Client, Display, DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
         },
     },
@@ -34,6 +34,7 @@ use smithay::{
         xwayland_shell::XWaylandShellState,
     },
     utils::{Logical, Rectangle},
+        security_context::{SecurityContext, SecurityContextState},
     xwayland::{X11Wm, XWaylandClientData},
 };
 
@@ -162,10 +163,15 @@ impl Desktop {
             popups: PopupManager::default(),
             compositor_state: CompositorState::new::<Desktop>(&display_handle),
             xdg_shell_state: XdgShellState::new::<Desktop>(&display_handle),
+        SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);
+        IdleInhibitManagerState::new::<Desktop>(&display_handle);
             xdg_foreign_state: XdgForeignState::new::<Desktop>(&display_handle),
             xdg_dialog_state: XdgDialogState::new::<Desktop>(&display_handle),
             xwayland_shell_state: XWaylandShellState::new::<Desktop>(&display_handle),
-            layer_shell_state: WlrLayerShellState::new::<Desktop>(&display_handle),
+            layer_shell_state: WlrLayerShellState::new_with_filter::<Desktop, _>(
+                &display_handle,
+                client_is_outside_any_sandbox,
+            ),
             xwm: None,
             x_display: None,
             pending_startup: None,
@@ -213,6 +219,18 @@ impl Desktop {
         };
         self.spawn_client(program, arguments);
     }
+            session_lock_state: SessionLockManagerState::new::<Desktop, _>(
+                &display_handle,
+                client_is_outside_any_sandbox,
+            ),
+            active_lock: None,
+            idle_settings: IdleSettings::default(),
+            last_user_activity: Instant::now(),
+            screen_is_blanked_by_idle: false,
+            idle_lock_was_attempted: false,
+            idle_inhibiting_surfaces: Vec::new(),
+            sleep_inhibitor: None,
+            is_preparing_for_sleep: false,
 
     pub fn spawn_terminal(&self) {
         let terminal_command =
@@ -282,9 +300,7 @@ pub struct ClientState {
     pub compositor_state: CompositorClientState,
 }
 
-pub fn client_compositor_state(
-    client: &smithay::reexports::wayland_server::Client,
-) -> &CompositorClientState {
+pub fn client_compositor_state(client: &Client) -> &CompositorClientState {
     if let Some(xwayland) = client.get_data::<XWaylandClientData>() {
         return &xwayland.compositor_state;
     }
@@ -295,3 +311,10 @@ impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
 }
+    pub security_context: Option<SecurityContext>,
+}
+
+pub fn client_is_outside_any_sandbox(client: &Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|client_state| client_state.security_context.is_none())

@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     render::{BACKGROUND_COLOR, DesktopElement, OUTPUT_SCALE, desktop_elements},
-    state::Desktop,
+    state::{Desktop, client_is_outside_any_sandbox},
 };
 
 const MANAGER_VERSION: u32 = 3;
@@ -77,6 +77,10 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Desktop {
         data_init: &mut DataInit<'_, Desktop>,
     ) {
         data_init.init(manager, ());
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        client_is_outside_any_sandbox(&client)
     }
 }
 

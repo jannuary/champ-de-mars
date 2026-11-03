@@ -13,7 +13,7 @@ use smithay::{
     },
 };
 
-use crate::state::Desktop;
+use crate::state::{Desktop, client_is_outside_any_sandbox};
 
 const MANAGER_VERSION: u32 = 1;
 
@@ -228,6 +228,10 @@ impl GlobalDispatch<ExtWorkspaceManagerV1, ()> for Desktop {
             groups: Vec::new(),
         });
         sync_workspace_protocol(desktop);
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        client_is_outside_any_sandbox(&client)
     }
 }
 

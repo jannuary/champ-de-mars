@@ -361,11 +361,21 @@ impl Desktop {
         } else {
             self.mosaic_window_under(pointer_location, window, target_index)
         };
-        match window_under_drop {
-            Some(window_under_drop) => self.swap_places(target_index, window, &window_under_drop),
-            None => set_tiling_mode(window, TilingMode::Mosaic),
-        }
+        let cancelled_from = match window_under_drop {
+            Some(window_under_drop) => {
+                self.swap_places(target_index, window, &window_under_drop);
+                None
+            }
+            None => {
+                let dropped_at = self.space.element_location(window);
+                set_tiling_mode(window, TilingMode::Mosaic);
+                dropped_at
+            }
+        };
         self.retile_monitor(target_index);
+        if let Some(dropped_at) = cancelled_from {
+            self.glide_window_from(target_index, window, dropped_at);
+        }
     }
 
     fn mosaic_window_under(

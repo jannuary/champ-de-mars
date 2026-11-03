@@ -872,10 +872,18 @@ impl Desktop {
         window: &Window,
         starting_location: Point<i32, Logical>,
     ) {
-        self.monitors[monitor_index].window_swap_animation = Some(WindowSwapAnimation {
-            started_at: Instant::now(),
-            starting_positions: vec![(window.clone(), starting_location)],
-        });
+        let monitor = &mut self.monitors[monitor_index];
+        let mut animation = match monitor.window_swap_animation.take() {
+            Some(running) if !running.is_finished() => running,
+            _ => WindowSwapAnimation {
+                started_at: Instant::now(),
+                starting_positions: Vec::new(),
+            },
+        };
+        animation
+            .starting_positions
+            .push((window.clone(), starting_location));
+        monitor.window_swap_animation = Some(animation);
         self.redraw_requested = true;
     }
 

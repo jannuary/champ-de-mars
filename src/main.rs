@@ -10,6 +10,7 @@ mod layer_shell;
 mod logind;
 mod mosaic;
 mod nested;
+mod output_scale;
 mod overview;
 mod panel;
 mod protocols;
@@ -39,12 +40,14 @@ use crate::{
     state::{Desktop, PendingStartup},
 };
 
-const USAGE: &str =
-    "usage: champ-de-mars [--window [--monitors count] | --session] [-- command [arguments...]]";
+const USAGE: &str = "usage: champ-de-mars [--window [--monitors count] [--scale factor] | --session] [-- command [arguments...]]";
 const SINGLE_MONITOR: usize = 1;
+const UNSCALED: f64 = 1.0;
+const SMALLEST_SCALE: f64 = 0.5;
+const LARGEST_SCALE: f64 = 4.0;
 
 enum BackendKind {
-    Window { monitor_count: usize },
+    Window { monitor_count: usize, scale: f64 },
     Session,
 }
 
@@ -64,29 +67,48 @@ fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String>
         None => (&arguments[..], Vec::new()),
     };
 
-    let backend_kind = match flags {
-        [] if runs_inside_another_desktop() => BackendKind::Window {
-            monitor_count: SINGLE_MONITOR,
-        },
-        [] => BackendKind::Session,
-        [flag] if flag == "--window" => BackendKind::Window {
-            monitor_count: SINGLE_MONITOR,
-        },
-        [flag] if flag == "--session" => BackendKind::Session,
-        [window_flag, monitors_flag, count]
-            if window_flag == "--window" && monitors_flag == "--monitors" =>
-        {
-            BackendKind::Window {
-                monitor_count: parse_monitor_count(count)?,
+    let mut wants_window = None;
+    let mut monitor_count = SINGLE_MONITOR;
+    let mut scale = UNSCALED;
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        match flag.as_str() {
+            "--window" => wants_window = Some(true),
+            "--session" => wants_window = Some(false),
+            "--monitors" => {
+                monitor_count = parse_monitor_count(flags.next().ok_or(USAGE)?)?;
+                wants_window.get_or_insert(true);
             }
+            "--scale" => {
+                scale = parse_scale(flags.next().ok_or(USAGE)?)?;
+                wants_window.get_or_insert(true);
+            }
+            _ => return Err(USAGE.to_string()),
         }
-        _ => return Err(USAGE.to_string()),
+    }
+    let shows_window = wants_window.unwrap_or_else(runs_inside_another_desktop);
+    let uses_window_options = monitor_count != SINGLE_MONITOR || scale != UNSCALED;
+    let backend_kind = match shows_window {
+        true => BackendKind::Window {
+            monitor_count,
+            scale,
+        },
+        false if uses_window_options => return Err(USAGE.to_string()),
+        false => BackendKind::Session,
     };
 
     Ok(LaunchOptions {
         backend_kind,
         startup_command,
     })
+}
+
+fn parse_scale(factor: &str) -> Result<f64, String> {
+    factor
+        .parse()
+        .ok()
+        .filter(|scale| (SMALLEST_SCALE..=LARGEST_SCALE).contains(scale))
+        .ok_or_else(|| USAGE.to_string())
 }
 
 fn parse_monitor_count(count: &str) -> Result<usize, String> {
@@ -116,9 +138,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut desktop = Desktop::new(display, &event_loop, compositor_modifier)?;
 
     let mut after_dispatch = match launch_options.backend_kind {
-        BackendKind::Window { monitor_count } => {
-            nested::start(&event_loop, &mut desktop, monitor_count)?
-        }
+        BackendKind::Window {
+            monitor_count,
+            scale,
+        } => nested::start(&event_loop, &mut desktop, monitor_count, scale)?,
         BackendKind::Session => session::start(&event_loop, &mut desktop)?,
     };
 

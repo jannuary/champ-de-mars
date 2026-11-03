@@ -10,11 +10,11 @@ use smithay::{
     },
     desktop::{LayerSurface, layer_map_for_output},
     output::Output,
-    utils::{Logical, Physical, Rectangle, Scale},
+    utils::{Logical, Physical, Rectangle},
 };
 
 use crate::{
-    render::OUTPUT_SCALE,
+    render::output_scale,
     screencopy::render_output_region,
     state::Desktop,
     tiling::{TilingMode, tiling_mode},
@@ -121,7 +121,7 @@ pub fn maximized_bar_element(
     Some(SolidColorRenderElement::from_buffer(
         &buffer,
         (0, 0),
-        Scale::from(OUTPUT_SCALE),
+        output_scale(output),
         FULLY_OPAQUE,
         Kind::Unspecified,
     ))

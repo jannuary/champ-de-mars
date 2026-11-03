@@ -29,7 +29,7 @@ use smithay::{
 };
 
 use crate::{
-    render::{BACKGROUND_COLOR, DesktopElement, OUTPUT_SCALE, desktop_elements},
+    render::{BACKGROUND_COLOR, DesktopElement, desktop_elements, output_scale},
     state::{Desktop, client_is_outside_any_sandbox},
 };
 
@@ -273,7 +273,8 @@ pub fn render_output_rgba(
     let buffer_size: Size<i32, Buffer> = (output_size.w, output_size.h).into();
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, buffer_size)?;
     let mut framebuffer = renderer.bind(&mut texture)?;
-    let mut damage_tracker = OutputDamageTracker::new(output_size, OUTPUT_SCALE, Transform::Normal);
+    let mut damage_tracker =
+        OutputDamageTracker::new(output_size, output_scale(&output), Transform::Normal);
     let rendered_output = damage_tracker
         .render_output(
             renderer,

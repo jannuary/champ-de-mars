@@ -12,7 +12,7 @@ In a window, inside your current desktop:
 target/release/champ-de-mars --window -- gnome-calculator
 ```
 
-Anything after `--` is started once the compositor is ready. Add `--monitors 2` after `--window` to split the window into two monitors side by side.
+Anything after `--` is started once the compositor is ready. Add `--monitors 2` after `--window` to split the window into two monitors side by side, and `--scale 1.5` to show everything at that scale, as on a HiDPI display.
 
 As a session, from the login screen:
 

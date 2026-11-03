@@ -19,12 +19,12 @@ use smithay::{
     },
     input::pointer::CursorIcon,
     output::Output,
-    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
 };
 
 use crate::{
     input::EVDEV_LEFT_BUTTON,
-    render::OUTPUT_SCALE,
+    render::output_scale,
     screencopy::{crop_rgba, render_output_rgba},
     state::Desktop,
 };
@@ -265,12 +265,16 @@ pub fn region_being_selected_on(
 pub fn selection_element(desktop: &Desktop, output: &Output) -> Option<SolidColorRenderElement> {
     let output_geometry = desktop.space.output_geometry(output)?;
     let region = region_being_selected_on(desktop, output)?;
-    let location = region.loc - output_geometry.loc;
+    let scale = output_scale(output);
+    let location = (region.loc - output_geometry.loc)
+        .to_f64()
+        .to_physical(scale)
+        .to_i32_round();
     let buffer = SolidColorBuffer::new((region.size.w, region.size.h), SELECTION_COLOR);
     Some(SolidColorRenderElement::from_buffer(
         &buffer,
-        (location.x, location.y),
-        Scale::from(OUTPUT_SCALE),
+        location,
+        scale,
         FULLY_OPAQUE,
         Kind::Unspecified,
     ))

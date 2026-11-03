@@ -901,6 +901,7 @@ impl Desktop {
         }
 
         self.monitors[monitor_index].keep_workspaces_dynamic();
+        self.tell_surfaces_their_scale(monitor_index);
         self.redraw_requested = true;
         self.refresh_pointer_focus();
     }

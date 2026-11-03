@@ -5,7 +5,7 @@ use smithay::{
         renderer::{damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent},
     },
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
     reexports::calloop::EventLoop,
     utils::{Physical, Rectangle, Size, Transform},
 };
@@ -22,13 +22,13 @@ use crate::{
 const NESTED_REFRESH_MILLIHERTZ: i32 = 60_000;
 const OUTPUT_ORIGIN: (i32, i32) = (0, 0);
 const FULL_REDRAW_BUFFER_AGE: usize = 0;
-const OUTPUT_SCALE: f64 = 1.0;
 const WINDOW_TRANSFORM: Transform = Transform::Flipped180;
 
 pub fn start(
     event_loop: &EventLoop<'static, Desktop>,
     desktop: &mut Desktop,
     monitor_count: usize,
+    scale: f64,
 ) -> Result<AfterDispatch, Box<dyn Error>> {
     let (mut winit_backend, winit_events) = winit::init::<GlesRenderer>()?;
     winit_backend.window().set_cursor_visible(false);
@@ -48,16 +48,16 @@ pub fn start(
         desktop.add_monitor(&output, OUTPUT_ORIGIN);
     }
     let window_size = winit_backend.window_size();
-    split_window_between_monitors(desktop, window_size);
+    split_window_between_monitors(desktop, window_size, scale);
 
-    let mut damage_tracker = damage_tracker_for_window(window_size);
+    let mut damage_tracker = damage_tracker_for_window(window_size, scale);
 
     event_loop
         .handle()
         .insert_source(winit_events, move |event, _, desktop| match event {
             WinitEvent::Resized { size, .. } => {
-                split_window_between_monitors(desktop, size);
-                damage_tracker = damage_tracker_for_window(size);
+                split_window_between_monitors(desktop, size, scale);
+                damage_tracker = damage_tracker_for_window(size, scale);
                 desktop.arrange_layers();
                 desktop.retile_every_monitor();
                 desktop.resize_lock_surfaces();
@@ -112,11 +112,15 @@ pub fn start(
     Ok(Box::new(|_desktop| {}))
 }
 
-fn damage_tracker_for_window(window_size: Size<i32, Physical>) -> OutputDamageTracker {
-    OutputDamageTracker::new(window_size, OUTPUT_SCALE, WINDOW_TRANSFORM)
+fn damage_tracker_for_window(window_size: Size<i32, Physical>, scale: f64) -> OutputDamageTracker {
+    OutputDamageTracker::new(window_size, scale, WINDOW_TRANSFORM)
 }
 
-fn split_window_between_monitors(desktop: &mut Desktop, window_size: Size<i32, Physical>) {
+fn split_window_between_monitors(
+    desktop: &mut Desktop,
+    window_size: Size<i32, Physical>,
+    scale: f64,
+) {
     let monitor_width = window_size.w / desktop.monitors.len() as i32;
     let outputs: Vec<Output> = desktop
         .monitors
@@ -129,11 +133,12 @@ fn split_window_between_monitors(desktop: &mut Desktop, window_size: Size<i32, P
             size: (monitor_width, window_size.h).into(),
             refresh: NESTED_REFRESH_MILLIHERTZ,
         };
-        let location = (monitor_position as i32 * monitor_width, OUTPUT_ORIGIN.1);
+        let physical_x = monitor_position as i32 * monitor_width;
+        let location = ((physical_x as f64 / scale).round() as i32, OUTPUT_ORIGIN.1);
         output.change_current_state(
             Some(mode),
             Some(Transform::Normal),
-            None,
+            Some(OutputScale::Fractional(scale)),
             Some(location.into()),
         );
         output.set_preferred(mode);

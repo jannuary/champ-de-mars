@@ -138,6 +138,7 @@ impl Desktop {
             self.monitors[monitor_index].usable_area = usable_area;
             self.retile_monitor(monitor_index);
         }
+        self.tell_surfaces_their_scale(monitor_index);
         self.redraw_requested = true;
     }
 

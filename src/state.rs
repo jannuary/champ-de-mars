@@ -55,6 +55,7 @@ use crate::{
     idle::IdleSettings,
     input::CompositorModifier,
     keymap::SystemKeymap,
+    output_scale::advertise_output_scale_protocols,
     panel::PanelStyle,
     render::new_fallback_cursor_buffer,
     resize::WindowResize,
@@ -175,6 +176,7 @@ impl Desktop {
         advertise_workspace_protocol(&display_handle);
         SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);
         IdleInhibitManagerState::new::<Desktop>(&display_handle);
+        advertise_output_scale_protocols(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
 

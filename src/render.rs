@@ -53,7 +53,9 @@ const DRAG_PREVIEW_BORDER_WIDTH: i32 = 2;
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const FALLBACK_CURSOR_SIZE: (i32, i32) = (8, 8);
 const FULLY_OPAQUE: f32 = 1.0;
-pub const OUTPUT_SCALE: f64 = 1.0;
+pub fn output_scale(output: &Output) -> Scale<f64> {
+    Scale::from(output.current_scale().fractional_scale())
+}
 const NO_FRAME_CALLBACK_THROTTLE: Duration = Duration::ZERO;
 
 render_elements! {
@@ -118,6 +120,7 @@ fn cursor_elements(
     if !pointer_is_on_output(desktop, output) {
         return Vec::new();
     }
+    let scale = output_scale(output);
     let output_origin = desktop
         .space
         .output_geometry(output)
@@ -127,19 +130,25 @@ fn cursor_elements(
         desktop.seat.get_pointer().unwrap().current_location() - output_origin.to_f64();
 
     if let Some(icon) = desktop.grab_cursor_icon {
-        return named_cursor_elements(desktop, icon, pointer_location, renderer);
+        return named_cursor_elements(desktop, icon, pointer_location, scale, renderer);
     }
     match desktop.cursor_status.clone() {
         CursorImageStatus::Hidden => Vec::new(),
         CursorImageStatus::Named(icon) => {
-            named_cursor_elements(desktop, icon, pointer_location, renderer)
+            named_cursor_elements(desktop, icon, pointer_location, scale, renderer)
         }
         CursorImageStatus::Surface(cursor_surface) if !cursor_surface.is_alive() => {
             desktop.cursor_status = CursorImageStatus::default_named();
-            named_cursor_elements(desktop, CursorIcon::Default, pointer_location, renderer)
+            named_cursor_elements(
+                desktop,
+                CursorIcon::Default,
+                pointer_location,
+                scale,
+                renderer,
+            )
         }
         CursorImageStatus::Surface(cursor_surface) => {
-            client_cursor_elements(&cursor_surface, pointer_location, renderer)
+            client_cursor_elements(&cursor_surface, pointer_location, scale, renderer)
         }
     }
 }
@@ -147,6 +156,7 @@ fn cursor_elements(
 fn client_cursor_elements(
     cursor_surface: &WlSurface,
     pointer_location: Point<f64, Logical>,
+    scale: Scale<f64>,
     renderer: &mut GlesRenderer,
 ) -> Vec<CursorElement> {
     let hotspot = with_states(cursor_surface, |surface_states| {
@@ -156,7 +166,6 @@ fn client_cursor_elements(
             .map(|attributes| attributes.lock().unwrap().hotspot)
             .unwrap_or_default()
     });
-    let scale = Scale::from(OUTPUT_SCALE);
     let cursor_location = (pointer_location - hotspot.to_f64())
         .to_physical(scale)
         .to_i32_round();
@@ -174,17 +183,18 @@ fn named_cursor_elements(
     desktop: &mut Desktop,
     icon: CursorIcon,
     pointer_location: Point<f64, Logical>,
+    scale: Scale<f64>,
     renderer: &mut GlesRenderer,
 ) -> Vec<CursorElement> {
     if desktop.cursor_theme.is_animated(icon) {
         desktop.redraw_requested = true;
     }
     let elapsed = desktop.start_time.elapsed();
-    let Some(frame) = desktop.cursor_theme.frame(icon, elapsed) else {
-        return fallback_cursor_elements(desktop, pointer_location);
+    let buffer_scale = scale.x.ceil() as i32;
+    let Some(frame) = desktop.cursor_theme.frame(icon, elapsed, buffer_scale) else {
+        return fallback_cursor_elements(desktop, pointer_location, scale);
     };
-    let frame_location =
-        (pointer_location - frame.hotspot.to_f64()).to_physical(Scale::from(OUTPUT_SCALE));
+    let frame_location = (pointer_location - frame.hotspot.to_f64()).to_physical(scale);
     let element = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         frame_location,
@@ -198,7 +208,7 @@ fn named_cursor_elements(
         Ok(element) => vec![CursorElement::Themed(element)],
         Err(import_error) => {
             tracing::warn!("failed to draw the cursor: {import_error}");
-            fallback_cursor_elements(desktop, pointer_location)
+            fallback_cursor_elements(desktop, pointer_location, scale)
         }
     }
 }
@@ -206,8 +216,8 @@ fn named_cursor_elements(
 fn fallback_cursor_elements(
     desktop: &Desktop,
     pointer_location: Point<f64, Logical>,
+    scale: Scale<f64>,
 ) -> Vec<CursorElement> {
-    let scale = Scale::from(OUTPUT_SCALE);
     let cursor_location = pointer_location.to_physical(scale).to_i32_round();
     vec![CursorElement::FallbackSquare(
         SolidColorRenderElement::from_buffer(
@@ -285,6 +295,7 @@ fn rubber_band_surface_elements(
     surface: &WlSurface,
     frame: Rectangle<i32, Logical>,
     output_origin: Point<i32, Logical>,
+    scale: Scale<f64>,
 ) -> Vec<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> {
     let geometry = window.geometry();
     let stretch = Scale {
@@ -295,13 +306,13 @@ fn rubber_band_surface_elements(
         frame.loc.x as f64 - geometry.loc.x as f64 * stretch.x - output_origin.x as f64,
         frame.loc.y as f64 - geometry.loc.y as f64 * stretch.y - output_origin.y as f64,
     ))
-    .to_physical(Scale::from(OUTPUT_SCALE))
+    .to_physical(scale)
     .to_i32_round();
     render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
         renderer,
         surface,
         origin,
-        Scale::from(OUTPUT_SCALE),
+        scale,
         FULLY_OPAQUE,
         Kind::Unspecified,
     )
@@ -318,8 +329,8 @@ fn spawning_window_elements(
     appearance: SpawnAppearance,
     renderer: &mut GlesRenderer,
     rounded_corners: Option<&GlesTexProgram>,
+    scale: Scale<f64>,
 ) -> Vec<WorkspaceElement> {
-    let scale = Scale::from(OUTPUT_SCALE);
     let geometry = window.geometry();
     let render_location =
         (location - geometry.loc - output_geometry.loc).to_physical_precise_round(scale);
@@ -356,7 +367,7 @@ fn spawning_window_elements(
             let rounding = rounded_corners.map(|program| Rounding {
                 program: program.clone(),
                 window_rectangle: scaled_rectangle,
-                corner_radius: CORNER_RADIUS * appearance.scale * OUTPUT_SCALE,
+                corner_radius: CORNER_RADIUS * appearance.scale * scale.x,
             });
             let scaled = RescaleRenderElement::from_element(
                 surface_element,
@@ -378,7 +389,7 @@ fn window_elements(
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
-    let scale = Scale::from(OUTPUT_SCALE);
+    let scale = output_scale(output);
     let mut elements = Vec::new();
     for (window, location) in windows_front_to_back {
         let Some(surface) = window.wl_surface() else {
@@ -391,6 +402,7 @@ fn window_elements(
                 &surface,
                 frame,
                 output_geometry.loc,
+                scale,
             );
             elements.extend(rubber_elements.into_iter().map(WorkspaceElement::Rubber));
             continue;
@@ -406,6 +418,7 @@ fn window_elements(
                 appearance,
                 renderer,
                 rounded_corners,
+                scale,
             ));
             continue;
         }
@@ -437,7 +450,7 @@ fn window_elements(
             let rounding = Rounding {
                 program: program.clone(),
                 window_rectangle,
-                corner_radius: CORNER_RADIUS * OUTPUT_SCALE,
+                corner_radius: CORNER_RADIUS * scale.x,
             };
             let size = texture_size(&surface_element);
             WorkspaceElement::Window(RoundedElement::new(surface_element, size, Some(rounding)))
@@ -456,6 +469,7 @@ fn miniature_elements(
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
+    let display_scale = output_scale(output);
     let mut elements = Vec::new();
     for (window, region) in miniatures_front_to_back {
         let window_geometry = window.geometry();
@@ -472,9 +486,7 @@ fn miniature_elements(
             (region.loc.y - output_geometry.loc.y) as f64 + centering_y
                 - window_geometry.loc.y as f64 * scale,
         ));
-        let physical_location = location
-            .to_physical(Scale::from(OUTPUT_SCALE))
-            .to_i32_round();
+        let physical_location = location.to_physical(display_scale).to_i32_round();
         let Some(surface) = window.wl_surface() else {
             continue;
         };
@@ -483,7 +495,7 @@ fn miniature_elements(
                 renderer,
                 &surface,
                 physical_location,
-                Scale::from(OUTPUT_SCALE),
+                display_scale,
                 FULLY_OPAQUE,
                 Kind::Unspecified,
             );
@@ -492,18 +504,18 @@ fn miniature_elements(
                 (region.loc.x - output_geometry.loc.x) as f64 + centering_x,
                 (region.loc.y - output_geometry.loc.y) as f64 + centering_y,
             ))
-            .to_physical(Scale::from(OUTPUT_SCALE)),
+            .to_physical(display_scale),
             window_geometry
                 .size
                 .to_f64()
                 .upscale(scale)
-                .to_physical(Scale::from(OUTPUT_SCALE)),
+                .to_physical(display_scale),
         );
         elements.extend(unscaled_elements.into_iter().map(|element| {
             let rounding = rounded_corners.map(|program| Rounding {
                 program: program.clone(),
                 window_rectangle: thumbnail,
-                corner_radius: CORNER_RADIUS * scale * OUTPUT_SCALE,
+                corner_radius: CORNER_RADIUS * scale * display_scale.x,
             });
             let size = texture_size(&element);
             let scaled = RescaleRenderElement::from_element(element, physical_location, scale);
@@ -520,7 +532,7 @@ fn layer_elements(
     layers: Vec<(LayerSurface, Rectangle<i32, Logical>)>,
     foreground_program: Option<&GlesTexProgram>,
 ) -> Vec<DesktopElement> {
-    let scale = Scale::from(OUTPUT_SCALE);
+    let scale = output_scale(output);
     layers
         .into_iter()
         .flat_map(|(layer, geometry)| {
@@ -598,7 +610,7 @@ fn lock_screen_elements(
                 renderer,
                 &lock_surface,
                 (0, 0),
-                Scale::from(OUTPUT_SCALE),
+                output_scale(output),
                 FULLY_OPAQUE,
                 Kind::Unspecified,
             )
@@ -635,8 +647,8 @@ fn frozen_screen_elements(
                 &buffer,
                 rectangle
                     .loc
-                    .to_physical_precise_round(Scale::from(OUTPUT_SCALE)),
-                Scale::from(OUTPUT_SCALE),
+                    .to_physical_precise_round(output_scale(output)),
+                output_scale(output),
                 FULLY_OPAQUE,
                 Kind::Unspecified,
             ))
@@ -763,7 +775,7 @@ pub fn desktop_elements(
         let dim = SolidColorRenderElement::from_buffer(
             &dim_buffer,
             (0, 0),
-            Scale::from(OUTPUT_SCALE),
+            output_scale(output),
             FULLY_OPAQUE,
             Kind::Unspecified,
         );
@@ -820,10 +832,9 @@ pub fn desktop_elements(
         .unwrap_or(1.0);
     let eased = 1.0 - (1.0 - progress).powi(3);
     let direction = slide.map_or(0, |slide| slide.direction);
-    let incoming_offset =
-        (direction as f64 * output_geometry.size.w as f64 * (1.0 - eased)).round() as i32;
-    let outgoing_offset =
-        (-direction as f64 * output_geometry.size.w as f64 * eased).round() as i32;
+    let physical_width = output_geometry.size.w as f64 * output_scale(output).x;
+    let incoming_offset = (direction as f64 * physical_width * (1.0 - eased)).round() as i32;
+    let outgoing_offset = (-direction as f64 * physical_width * eased).round() as i32;
     let current_windows: Vec<_> = desktop
         .space
         .elements()
@@ -886,8 +897,8 @@ pub fn desktop_elements(
                         &buffer,
                         rectangle
                             .loc
-                            .to_physical_precise_round(Scale::from(OUTPUT_SCALE)),
-                        Scale::from(OUTPUT_SCALE),
+                            .to_physical_precise_round(output_scale(output)),
+                        output_scale(output),
                         FULLY_OPAQUE,
                         Kind::Unspecified,
                     ))
@@ -942,12 +953,18 @@ pub fn desktop_elements(
         .into_iter()
         .map(WorkspaceElement::Scaled),
     );
-    let crop = Rectangle::from_size(output_geometry.size.to_physical(OUTPUT_SCALE as i32));
+    let scale = output_scale(output);
+    let crop = Rectangle::from_size(
+        output_geometry
+            .size
+            .to_f64()
+            .to_physical(scale)
+            .to_i32_round(),
+    );
     let wrap = |element, offset| {
         let relocated =
             RelocateRenderElement::from_element(element, (offset, 0), Relocate::Relative);
-        CropRenderElement::from_element(relocated, OUTPUT_SCALE, crop)
-            .map(DesktopElement::Workspace)
+        CropRenderElement::from_element(relocated, scale, crop).map(DesktopElement::Workspace)
     };
     let mut workspace_elements: Vec<_> = incoming
         .into_iter()
@@ -1061,14 +1078,23 @@ pub fn render_monitors_side_by_side<'tracker>(
         let Some(output_geometry) = desktop.space.output_geometry(output) else {
             continue;
         };
-        let output_origin = output_geometry.loc.to_physical(OUTPUT_SCALE as i32);
+        let scale = output_scale(output);
+        let output_origin = output_geometry
+            .loc
+            .to_f64()
+            .to_physical(scale)
+            .to_i32_round();
+        let output_bounds = Rectangle::from_size(
+            output_geometry
+                .size
+                .to_f64()
+                .to_physical(scale)
+                .to_i32_round(),
+        );
         let monitor_elements = desktop_elements(desktop, output, renderer, true)?;
         for element in monitor_elements {
             let is_cursor = matches!(element, DesktopElement::Cursor(_));
-            let output_bounds =
-                Rectangle::from_size(output_geometry.size.to_physical(OUTPUT_SCALE as i32));
-            let Some(cropped) =
-                CropRenderElement::from_element(element, OUTPUT_SCALE, output_bounds)
+            let Some(cropped) = CropRenderElement::from_element(element, scale, output_bounds)
             else {
                 continue;
             };

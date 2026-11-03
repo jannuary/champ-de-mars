@@ -12,6 +12,7 @@ use smithay::{
 
 use crate::{
     focus::KeyboardFocusTarget,
+    output_scale::tell_window_its_scale,
     state::Desktop,
     tiling::{
         dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
@@ -54,7 +55,8 @@ impl Desktop {
 
     pub fn output_size(&self, output: &Output) -> Option<Size<i32, Physical>> {
         let geometry = self.space.output_geometry(output)?;
-        Some((geometry.size.w, geometry.size.h).into())
+        let scale = output.current_scale().fractional_scale();
+        Some(geometry.size.to_f64().to_physical(scale).to_i32_round())
     }
 
     pub fn placed_windows(&self) -> impl Iterator<Item = &Window> {
@@ -65,9 +67,11 @@ impl Desktop {
 
     pub fn add_window(&mut self, toplevel: ToplevelSurface) {
         let monitor_index = self.monitor_index_under_pointer();
+        let window = Window::new_wayland_window(toplevel);
+        tell_window_its_scale(&window, &self.monitors[monitor_index].output);
         self.windows_awaiting_first_buffer
             .push(WindowAwaitingFirstBuffer {
-                window: Window::new_wayland_window(toplevel),
+                window,
                 monitor_index,
             });
     }

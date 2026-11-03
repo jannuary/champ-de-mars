@@ -52,6 +52,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+Shift+S | Freeze and dim the screen, then select a region with the left mouse button. The region is saved to `~/Pictures/Screenshots` and copied to the clipboard; Escape cancels |
 | Mod+Shift+Space | Switch to the next keyboard layout |
 | Mod+L | Lock the screen (see below) |
+| Mod+O, or Super on its own | Open or close the overview, where every workspace shows as a scaled copy of its layout |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 
@@ -136,7 +137,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 ## Limitations
 
 - A session uses every display connected at startup on the primary GPU, at its preferred mode, left to right in connector-name order. GNOME's monitor arrangement is not read, and displays plugged in later are ignored.
-- Retiling is instant except when swapping mosaic windows, and there is no workspace overview.
+- Retiling is instant except when swapping mosaic windows or opening one, when the other windows glide aside while the new one grows.
 - From MosaicWM, there are no per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
 - A quarter that was maximized comes back to the mosaic, not to its quarter.

@@ -9,7 +9,8 @@ use smithay::{
 use crate::{
     state::Desktop,
     tiling::{
-        EdgeSplits, TilingMode, is_dialog, set_tiling_mode, start_carrying_window, tiling_mode,
+        EdgeSplits, SPAWN_ANIMATION_DURATION, TilingMode, is_dialog, set_tiling_mode,
+        spawn_spring_scale, start_carrying_window, tiling_mode,
     },
 };
 
@@ -17,14 +18,58 @@ const FIRST_MONITOR_INDEX: usize = 0;
 pub const WORKSPACE_SLIDE_DURATION: Duration = Duration::from_millis(250);
 const WINDOW_SWAP_DURATION: Duration = Duration::from_millis(180);
 
+#[derive(Clone, Copy)]
+enum GlidePace {
+    Swap,
+    AlongsideOpeningWindow,
+}
+
 pub struct WindowSwapAnimation {
     pub started_at: Instant,
     pub starting_positions: Vec<(Window, Point<i32, Logical>)>,
+    pace: GlidePace,
 }
 
 impl WindowSwapAnimation {
+    pub fn swap(starting_positions: Vec<(Window, Point<i32, Logical>)>) -> Self {
+        Self {
+            started_at: Instant::now(),
+            starting_positions,
+            pace: GlidePace::Swap,
+        }
+    }
+
+    /// Moves windows aside on the same spring a new window grows out on, so
+    /// both finish together.
+    pub fn alongside_opening_window(
+        starting_positions: Vec<(Window, Point<i32, Logical>)>,
+    ) -> Self {
+        Self {
+            started_at: Instant::now(),
+            starting_positions,
+            pace: GlidePace::AlongsideOpeningWindow,
+        }
+    }
+
+    fn duration(&self) -> Duration {
+        match self.pace {
+            GlidePace::Swap => WINDOW_SWAP_DURATION,
+            GlidePace::AlongsideOpeningWindow => SPAWN_ANIMATION_DURATION,
+        }
+    }
+
+    fn eased_progress(&self) -> f64 {
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let progress = (elapsed / self.duration().as_secs_f64()).min(1.0);
+        match self.pace {
+            GlidePace::Swap => progress * progress * (3.0 - 2.0 * progress),
+            GlidePace::AlongsideOpeningWindow if progress >= 1.0 => 1.0,
+            GlidePace::AlongsideOpeningWindow => spawn_spring_scale(elapsed),
+        }
+    }
+
     pub fn is_finished(&self) -> bool {
-        self.started_at.elapsed() >= WINDOW_SWAP_DURATION
+        self.started_at.elapsed() >= self.duration()
     }
 
     pub fn position(
@@ -39,9 +84,7 @@ impl WindowSwapAnimation {
         else {
             return destination;
         };
-        let progress =
-            (self.started_at.elapsed().as_secs_f64() / WINDOW_SWAP_DURATION.as_secs_f64()).min(1.0);
-        let eased = progress * progress * (3.0 - 2.0 * progress);
+        let eased = self.eased_progress();
         (
             (start.x as f64 + (destination.x - start.x) as f64 * eased).round() as i32,
             (start.y as f64 + (destination.y - start.y) as f64 * eased).round() as i32,
@@ -294,7 +337,9 @@ impl Desktop {
             self.show_workspace(monitor_index, target_index);
             return;
         }
+        let shown_before = self.shown_window_positions(monitor_index, &window);
         self.retile_monitor(monitor_index);
+        self.glide_aside_for_opening_window(monitor_index, shown_before);
 
         let monitor = &self.monitors[monitor_index];
         let overflowed_to = monitor
@@ -304,6 +349,52 @@ impl Desktop {
         if let Some(overflowed_to) = overflowed_to {
             self.show_workspace(monitor_index, overflowed_to);
         }
+    }
+
+    fn shown_window_positions(
+        &self,
+        monitor_index: usize,
+        excluded: &Window,
+    ) -> Vec<(Window, Point<i32, Logical>)> {
+        let monitor = &self.monitors[monitor_index];
+        let running = monitor
+            .window_swap_animation
+            .as_ref()
+            .filter(|animation| !animation.is_finished());
+        monitor
+            .active_workspace()
+            .windows_bottom_to_top
+            .iter()
+            .filter(|window| *window != excluded)
+            .filter_map(|window| {
+                let location = self.space.element_location(window)?;
+                let shown =
+                    running.map_or(location, |animation| animation.position(window, location));
+                Some((window.clone(), shown))
+            })
+            .collect()
+    }
+
+    fn glide_aside_for_opening_window(
+        &mut self,
+        monitor_index: usize,
+        shown_before: Vec<(Window, Point<i32, Logical>)>,
+    ) {
+        let starting_positions: Vec<_> = shown_before
+            .into_iter()
+            .filter(|(window, shown)| {
+                self.space
+                    .element_location(window)
+                    .is_some_and(|now| now != *shown)
+            })
+            .collect();
+        if starting_positions.is_empty() {
+            return;
+        }
+        self.monitors[monitor_index].window_swap_animation = Some(
+            WindowSwapAnimation::alongside_opening_window(starting_positions),
+        );
+        self.redraw_requested = true;
     }
 
     pub fn switch_workspace(&mut self, target: WorkspaceTarget) {

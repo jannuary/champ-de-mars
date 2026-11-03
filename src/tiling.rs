@@ -381,14 +381,14 @@ pub fn rubber_band_frame(window: &Window) -> Option<Rectangle<i32, Logical>> {
 const SPAWN_SPRING_FREQUENCY_PER_SECOND: f64 = 3.5;
 const SPAWN_SPRING_DAMPING_RATIO: f64 = 0.75;
 const SPAWN_FADE_DURATION: Duration = Duration::from_millis(150);
-const SPAWN_ANIMATION_DURATION: Duration = Duration::from_millis(380);
+pub const SPAWN_ANIMATION_DURATION: Duration = Duration::from_millis(380);
 
 pub struct SpawnAppearance {
     pub scale: f64,
     pub alpha: f32,
 }
 
-fn spawn_spring_scale(elapsed_seconds: f64) -> f64 {
+pub fn spawn_spring_scale(elapsed_seconds: f64) -> f64 {
     let angular_frequency = std::f64::consts::TAU * SPAWN_SPRING_FREQUENCY_PER_SECOND;
     let damping = SPAWN_SPRING_DAMPING_RATIO;
     let damped_frequency = angular_frequency * (1.0 - damping * damping).sqrt();
@@ -914,10 +914,7 @@ impl Desktop {
         let monitor = &mut self.monitors[monitor_index];
         let mut animation = match monitor.window_swap_animation.take() {
             Some(running) if !running.is_finished() => running,
-            _ => WindowSwapAnimation {
-                started_at: Instant::now(),
-                starting_positions: Vec::new(),
-            },
+            _ => WindowSwapAnimation::swap(Vec::new()),
         };
         animation
             .starting_positions
@@ -1315,10 +1312,7 @@ impl Desktop {
             swap_with: best.swap_with.clone(),
             placeholder: best.placeholder,
             target_positions: best.target_positions.clone(),
-            animation: WindowSwapAnimation {
-                started_at: Instant::now(),
-                starting_positions,
-            },
+            animation: WindowSwapAnimation::swap(starting_positions),
         });
         self.redraw_requested = true;
     }
@@ -1339,10 +1333,7 @@ impl Desktop {
                 Some((window.clone(), preview.position(window, location)))
             })
             .collect();
-        monitor.window_swap_animation = Some(WindowSwapAnimation {
-            started_at: Instant::now(),
-            starting_positions,
-        });
+        monitor.window_swap_animation = Some(WindowSwapAnimation::swap(starting_positions));
         self.redraw_requested = true;
     }
 
@@ -1374,10 +1365,8 @@ impl Desktop {
                     Some((window, location))
                 })
                 .collect();
-            self.monitors[monitor_index].window_swap_animation = Some(WindowSwapAnimation {
-                started_at: Instant::now(),
-                starting_positions,
-            });
+            self.monitors[monitor_index].window_swap_animation =
+                Some(WindowSwapAnimation::swap(starting_positions));
         }
         self.monitors[monitor_index]
             .active_workspace_mut()

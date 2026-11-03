@@ -39,7 +39,10 @@ struct State {
 
 impl State {
     fn is_active(&self, workspace: &WorkspaceInfo) -> bool {
-        self.workspace_active.get(&workspace.handle.id()).copied().unwrap_or(false)
+        self.workspace_active
+            .get(&workspace.handle.id())
+            .copied()
+            .unwrap_or(false)
     }
 }
 
@@ -53,8 +56,16 @@ impl State {
                 .position(|workspace| self.is_active(workspace))
                 .map_or(NO_WORKSPACE_ACTIVE, |index| index as i64);
             for output_id in &group.output_ids {
-                let name = self.output_names.get(output_id).cloned().unwrap_or_default();
-                let _ = writeln!(stdout, "workspaces {name} {} {active}", group.workspaces.len());
+                let name = self
+                    .output_names
+                    .get(output_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = writeln!(
+                    stdout,
+                    "workspaces {name} {} {active}",
+                    group.workspaces.len()
+                );
             }
         }
         let _ = writeln!(stdout, "done");
@@ -66,10 +77,17 @@ impl State {
             .iter()
             .filter(|group| {
                 group.output_ids.iter().any(|id| {
-                    self.output_names.get(id).is_some_and(|name| name == output_name)
+                    self.output_names
+                        .get(id)
+                        .is_some_and(|name| name == output_name)
                 })
             })
-            .find_map(|group| group.workspaces.get(index).map(|workspace| workspace.handle.clone()))
+            .find_map(|group| {
+                group
+                    .workspaces
+                    .get(index)
+                    .map(|workspace| workspace.handle.clone())
+            })
     }
 }
 
@@ -151,7 +169,8 @@ impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for State {
                 info.workspaces.push(WorkspaceInfo { handle: workspace });
             }
             ext_workspace_group_handle_v1::Event::WorkspaceLeave { workspace } => {
-                info.workspaces.retain(|candidate| candidate.handle != workspace);
+                info.workspaces
+                    .retain(|candidate| candidate.handle != workspace);
             }
             _ => {}
         }
@@ -191,7 +210,12 @@ fn run_watch(connection: &Connection) -> Result<(), Box<dyn Error>> {
     let registry = globals.registry();
     for global in globals.contents().clone_list() {
         if global.interface == WlOutput::interface().name {
-            registry.bind::<WlOutput, _, _>(global.name, OUTPUT_VERSION.min(global.version), &queue_handle, ());
+            registry.bind::<WlOutput, _, _>(
+                global.name,
+                OUTPUT_VERSION.min(global.version),
+                &queue_handle,
+                (),
+            );
         }
     }
     globals.bind::<ExtWorkspaceManagerV1, _, _>(&queue_handle, 1..=MANAGER_VERSION, ())?;
@@ -205,16 +229,26 @@ fn run_watch(connection: &Connection) -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn run_activate(connection: &Connection, output_name: &str, index: usize) -> Result<(), Box<dyn Error>> {
+fn run_activate(
+    connection: &Connection,
+    output_name: &str,
+    index: usize,
+) -> Result<(), Box<dyn Error>> {
     let (globals, mut queue) = registry_queue_init::<State>(connection)?;
     let queue_handle = queue.handle();
     let registry = globals.registry();
     for global in globals.contents().clone_list() {
         if global.interface == WlOutput::interface().name {
-            registry.bind::<WlOutput, _, _>(global.name, OUTPUT_VERSION.min(global.version), &queue_handle, ());
+            registry.bind::<WlOutput, _, _>(
+                global.name,
+                OUTPUT_VERSION.min(global.version),
+                &queue_handle,
+                (),
+            );
         }
     }
-    let manager = globals.bind::<ExtWorkspaceManagerV1, _, _>(&queue_handle, 1..=MANAGER_VERSION, ())?;
+    let manager =
+        globals.bind::<ExtWorkspaceManagerV1, _, _>(&queue_handle, 1..=MANAGER_VERSION, ())?;
     let mut state = State::default();
     while !state.report_pending {
         queue.blocking_dispatch(&mut state)?;

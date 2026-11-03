@@ -216,15 +216,13 @@ impl Desktop {
     pub fn lock_surface_for_keyboard(&self) -> Option<KeyboardFocusTarget> {
         let active_lock = self.active_lock.as_ref()?;
         let output_under_pointer = &self.monitors[self.monitor_index_under_pointer()].output;
-        let surface = active_lock
-            .surface_on(output_under_pointer)
-            .or_else(|| {
-                active_lock
-                    .surfaces
-                    .iter()
-                    .find(|candidate| candidate.surface.alive())
-                    .map(|candidate| &candidate.surface)
-            })?;
+        let surface = active_lock.surface_on(output_under_pointer).or_else(|| {
+            active_lock
+                .surfaces
+                .iter()
+                .find(|candidate| candidate.surface.alive())
+                .map(|candidate| &candidate.surface)
+        })?;
         Some(KeyboardFocusTarget::Surface(surface.wl_surface().clone()))
     }
 
@@ -322,7 +320,9 @@ impl SessionLockHandler for Desktop {
         surface.with_pending_state(|state| {
             state.size = Some((size.w as u32, size.h as u32).into());
         });
-        active_lock.surfaces.push(LockSurfaceOnOutput { output, surface });
+        active_lock
+            .surfaces
+            .push(LockSurfaceOnOutput { output, surface });
         if !self.keyboard_is_on_a_live_lock_surface() {
             self.focus_lock_surface();
         }

@@ -106,7 +106,10 @@ pub fn panel_pieces_on(output: &Output) -> Vec<(LayerSurface, Rectangle<i32, Log
         .collect()
 }
 
-pub fn maximized_bar_element(desktop: &Desktop, output: &Output) -> Option<SolidColorRenderElement> {
+pub fn maximized_bar_element(
+    desktop: &Desktop,
+    output: &Output,
+) -> Option<SolidColorRenderElement> {
     if !desktop.shows_maximized_window(output) {
         return None;
     }
@@ -141,8 +144,7 @@ fn style_for_backdrop(
     let mut sum = 0.0_f64;
     for row in region.loc.y..region.loc.y + region.size.h {
         for column in region.loc.x..region.loc.x + region.size.w {
-            let offset =
-                (row as usize * output_width as usize + column as usize) * BYTES_PER_PIXEL;
+            let offset = (row as usize * output_width as usize + column as usize) * BYTES_PER_PIXEL;
             let luminance = luminance_of(&bgra_pixels[offset..offset + BYTES_PER_PIXEL]);
             count += 1.0;
             sum += luminance;

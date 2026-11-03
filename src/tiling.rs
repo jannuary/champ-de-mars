@@ -309,9 +309,12 @@ impl RubberSpring {
     }
 
     fn frame_now(&self) -> Rectangle<i32, Logical> {
-        let progress = (self.started_at.elapsed().as_secs_f64() / RUBBER_SPRING_DURATION.as_secs_f64()).min(1.0);
+        let progress = (self.started_at.elapsed().as_secs_f64()
+            / RUBBER_SPRING_DURATION.as_secs_f64())
+        .min(1.0);
         let eased = ease_out_back(progress);
-        let between = |from: i32, to: i32| (from as f64 + (to - from) as f64 * eased).round() as i32;
+        let between =
+            |from: i32, to: i32| (from as f64 + (to - from) as f64 * eased).round() as i32;
         Rectangle::new(
             (
                 between(self.from.loc.x, self.to.loc.x),
@@ -391,7 +394,8 @@ fn spawn_spring_scale(elapsed_seconds: f64) -> f64 {
     let damped_frequency = angular_frequency * (1.0 - damping * damping).sqrt();
     let decay = (-damping * angular_frequency * elapsed_seconds).exp();
     let oscillation = (damped_frequency * elapsed_seconds).cos()
-        + (damping * angular_frequency / damped_frequency) * (damped_frequency * elapsed_seconds).sin();
+        + (damping * angular_frequency / damped_frequency)
+            * (damped_frequency * elapsed_seconds).sin();
     1.0 - decay * oscillation
 }
 
@@ -426,10 +430,11 @@ pub fn spawn_animation_is_running(window: &Window) -> bool {
 pub fn rubber_band_is_moving(window: &Window) -> bool {
     with_tiling(window, |tiling| {
         tiling.rubber_frame.is_some()
-            || tiling.rubber_spring.is_some_and(|spring| !spring.is_finished())
+            || tiling
+                .rubber_spring
+                .is_some_and(|spring| !spring.is_finished())
     })
 }
-
 
 pub fn start_carrying_window(window: &Window) {
     with_tiling(window, |tiling| {
@@ -761,6 +766,36 @@ fn apply_region_to_toplevel(
 }
 
 impl Desktop {
+    /// Where every window of a workspace sits when it is shown, front to back,
+    /// whether or not that workspace is the one on screen.
+    pub fn workspace_layout(
+        &self,
+        monitor_index: usize,
+        workspace_index: usize,
+    ) -> Vec<(Window, Rectangle<i32, Logical>)> {
+        let Some(workspace) = self.monitors[monitor_index].workspaces.get(workspace_index) else {
+            return Vec::new();
+        };
+        let placements = self
+            .monitor_areas(monitor_index)
+            .and_then(|areas| regions_for_workspace(workspace, areas))
+            .unwrap_or_default();
+        workspace
+            .windows_bottom_to_top
+            .iter()
+            .rev()
+            .filter_map(|window| {
+                let placed = placements
+                    .iter()
+                    .find(|placement| placement.window == *window);
+                let region = placed
+                    .map(|placement| placement.region)
+                    .or_else(|| self.space.element_geometry(window))?;
+                Some((window.clone(), region))
+            })
+            .collect()
+    }
+
     pub fn monitor_areas(&self, monitor_index: usize) -> Option<MonitorAreas> {
         let output = &self.monitors[monitor_index].output;
         Some(MonitorAreas {
@@ -815,8 +850,11 @@ impl Desktop {
         let Some(areas) = self.monitor_areas(monitor_index) else {
             return;
         };
-        let offset: Point<i32, Logical> =
-            (location.x - areas.usable.loc.x, location.y - areas.usable.loc.y).into();
+        let offset: Point<i32, Logical> = (
+            location.x - areas.usable.loc.x,
+            location.y - areas.usable.loc.y,
+        )
+            .into();
         with_tiling(dialog, |tiling| {
             tiling.floating_offset = Some(offset);
             tiling.floating_size = Some(size);
@@ -857,7 +895,8 @@ impl Desktop {
                 continue;
             }
             apply_region_to_window(&window, tiling_mode(&window), region);
-            let location = with_tiling(&window, |tiling| tiling.resize_location).unwrap_or(region.loc);
+            let location =
+                with_tiling(&window, |tiling| tiling.resize_location).unwrap_or(region.loc);
             self.space.map_element(window, location, false);
         }
 

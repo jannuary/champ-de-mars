@@ -7,11 +7,8 @@ use smithay::{
 
 use crate::state::Desktop;
 
-pub const MAXIMUM_THUMBNAIL_SCALE: f64 = 0.85;
-const OVERVIEW_SIDE_MARGIN: i32 = 24;
 const OVERVIEW_TOP_MARGIN: i32 = 70;
 const OVERVIEW_BOTTOM_MARGIN: i32 = 70;
-const OVERVIEW_WINDOW_GAP: i32 = 24;
 const WORKSPACE_GAP: i32 = 32;
 const WORKSPACE_WIDTH_FRACTION: f64 = 0.60;
 const OVERVIEW_TRANSITION: std::time::Duration = std::time::Duration::from_millis(240);
@@ -100,50 +97,33 @@ pub fn workspace_regions(
         .collect()
 }
 
-fn arrange_windows(
-    windows: &[Window],
+fn shown_in_slot(
     region: Rectangle<i32, Logical>,
-    gap: i32,
-) -> Vec<(Window, Rectangle<i32, Logical>)> {
-    if windows.is_empty() {
-        return Vec::new();
-    }
-    let columns = (windows.len() as f64).sqrt().ceil() as i32;
-    let rows = (windows.len() as i32 + columns - 1) / columns;
-    let width = ((region.size.w - gap * (columns - 1)) / columns).max(1);
-    let height = ((region.size.h - gap * (rows - 1)) / rows).max(1);
-    windows
-        .iter()
-        .enumerate()
-        .map(|(index, window)| {
-            let column = index as i32 % columns;
-            let row = index as i32 / columns;
-            (
-                window.clone(),
-                Rectangle::new(
-                    (
-                        region.loc.x + column * (width + gap),
-                        region.loc.y + row * (height + gap),
-                    )
-                        .into(),
-                    (width, height).into(),
-                ),
-            )
-        })
-        .collect()
+    monitor: Rectangle<i32, Logical>,
+    slot: Rectangle<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let scale = (slot.size.w as f64 / monitor.size.w as f64)
+        .min(slot.size.h as f64 / monitor.size.h as f64);
+    let shown_width = monitor.size.w as f64 * scale;
+    let shown_height = monitor.size.h as f64 * scale;
+    let origin_x = slot.loc.x as f64 + (slot.size.w as f64 - shown_width) / 2.0;
+    let origin_y = slot.loc.y as f64 + (slot.size.h as f64 - shown_height) / 2.0;
+    let left = origin_x + (region.loc.x - monitor.loc.x) as f64 * scale;
+    let top = origin_y + (region.loc.y - monitor.loc.y) as f64 * scale;
+    let right = left + region.size.w as f64 * scale;
+    let bottom = top + region.size.h as f64 * scale;
+    Rectangle::new(
+        (left.round() as i32, top.round() as i32).into(),
+        (
+            ((right.round() - left.round()) as i32).max(1),
+            ((bottom.round() - top.round()) as i32).max(1),
+        )
+            .into(),
+    )
 }
 
-fn workspace_windows(workspace: &crate::workspaces::Workspace) -> Vec<Window> {
-    let mut windows = workspace.mosaic_order.clone();
-    for window in &workspace.windows_bottom_to_top {
-        if !windows.contains(window) {
-            windows.push(window.clone());
-        }
-    }
-    windows.retain(|window| window.wl_surface().is_some());
-    windows
-}
-
+/// Each workspace is shown as a scaled-down copy of its own layout, so opening
+/// the overview only zooms out and no window changes place.
 pub fn window_regions(
     desktop: &Desktop,
     output: &Output,
@@ -151,61 +131,27 @@ pub fn window_regions(
     let Some(geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
-    let Some(monitor) = desktop
+    let Some(monitor_index) = desktop
         .monitors
         .iter()
-        .find(|monitor| monitor.output == *output)
+        .position(|monitor| monitor.output == *output)
     else {
         return Vec::new();
     };
     workspace_regions(desktop, output)
         .into_iter()
-        .filter(|(_, region)| {
-            region.loc.x < geometry.loc.x + geometry.size.w
-                && region.loc.x + region.size.w > geometry.loc.x
+        .filter(|(_, slot)| {
+            slot.loc.x < geometry.loc.x + geometry.size.w
+                && slot.loc.x + slot.size.w > geometry.loc.x
         })
-        .flat_map(|(index, region)| {
-            let inset = OVERVIEW_SIDE_MARGIN
-                .min(region.size.w / 4)
-                .min(region.size.h / 4);
-            let inner = Rectangle::new(
-                (region.loc.x + inset, region.loc.y + inset).into(),
-                (
-                    (region.size.w - inset * 2).max(1),
-                    (region.size.h - inset * 2).max(1),
-                )
-                    .into(),
-            );
-            arrange_windows(
-                &workspace_windows(&monitor.workspaces[index]),
-                inner,
-                OVERVIEW_WINDOW_GAP,
-            )
+        .flat_map(|(workspace_index, slot)| {
+            desktop
+                .workspace_layout(monitor_index, workspace_index)
+                .into_iter()
+                .filter(|(window, _)| window.wl_surface().is_some())
+                .map(move |(window, region)| (window, shown_in_slot(region, geometry, slot)))
         })
         .collect()
-}
-
-pub fn thumbnail_region(
-    window: &Window,
-    region: Rectangle<i32, Logical>,
-) -> Rectangle<i32, Logical> {
-    let size = window.geometry().size;
-    if size.w <= 0 || size.h <= 0 {
-        return region;
-    }
-    let scale = (region.size.w as f64 / size.w as f64)
-        .min(region.size.h as f64 / size.h as f64)
-        .min(MAXIMUM_THUMBNAIL_SCALE);
-    let width = (size.w as f64 * scale).round() as i32;
-    let height = (size.h as f64 * scale).round() as i32;
-    Rectangle::new(
-        (
-            region.loc.x + (region.size.w - width) / 2,
-            region.loc.y + (region.size.h - height) / 2,
-        )
-            .into(),
-        (width, height).into(),
-    )
 }
 
 pub fn animated_window_regions(
@@ -215,12 +161,11 @@ pub fn animated_window_regions(
 ) -> Vec<(Window, Rectangle<i32, Logical>)> {
     window_regions(desktop, output)
         .into_iter()
-        .map(|(window, region)| {
-            let target = thumbnail_region(&window, region);
+        .map(|(window, target)| {
             let source = desktop
                 .space
-                .element_location(&window)
-                .map(|location| Rectangle::new(location, window.geometry().size))
+                .element_geometry(&window)
+                .or_else(|| crate::tiling::miniature_region(&window))
                 .unwrap_or(target);
             let interpolate = |start: i32, end: i32| {
                 (start as f64 + (end - start) as f64 * progress).round() as i32
@@ -246,11 +191,7 @@ pub fn window_at(desktop: &Desktop, location: Point<f64, Logical>) -> Option<Win
     let output = desktop.space.output_under(location).next()?;
     window_regions(desktop, output)
         .into_iter()
-        .find(|(window, region)| {
-            thumbnail_region(window, *region)
-                .to_f64()
-                .contains(location)
-        })
+        .find(|(_, region)| region.to_f64().contains(location))
         .map(|(window, _)| window)
 }
 

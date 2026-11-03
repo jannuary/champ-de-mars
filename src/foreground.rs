@@ -18,7 +18,9 @@ pub fn compile_foreground(renderer: &mut GlesRenderer) -> Option<GlesTexProgram>
     renderer
         .compile_custom_texture_shader(SHADER, &uniforms)
         .inspect_err(|compile_error| {
-            tracing::warn!("panel pieces keep their own colours: the shader failed: {compile_error}")
+            tracing::warn!(
+                "panel pieces keep their own colours: the shader failed: {compile_error}"
+            )
         })
         .ok()
 }

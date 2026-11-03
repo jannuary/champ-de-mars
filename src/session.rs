@@ -28,12 +28,12 @@ use smithay::{
 };
 
 use crate::{
+    panel::refresh_panel_styles,
     render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
-    panel::refresh_panel_styles,
-    workspace_protocol::sync_workspace_protocol,
     screenshot::{freeze_screen_if_requested, save_pending_screenshot},
     state::{AfterDispatch, Desktop},
+    workspace_protocol::sync_workspace_protocol,
 };
 
 const SCANOUT_COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];

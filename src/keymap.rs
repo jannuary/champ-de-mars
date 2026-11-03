@@ -49,9 +49,10 @@ fn read_xorg_option(config_text: &str, option_name: &str) -> Option<String> {
 fn keyboard_layout_state_path(desktop: &Desktop) -> Option<PathBuf> {
     let runtime_directory = std::env::var_os("XDG_RUNTIME_DIR")?;
     let socket_name = desktop.socket_name.to_string_lossy();
-    Some(PathBuf::from(runtime_directory).join(format!(
-        "champ-de-mars-{socket_name}.keyboard-layout"
-    )))
+    Some(
+        PathBuf::from(runtime_directory)
+            .join(format!("champ-de-mars-{socket_name}.keyboard-layout")),
+    )
 }
 
 impl Desktop {

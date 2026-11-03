@@ -756,26 +756,6 @@ pub fn desktop_elements(
             }
         }
         let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
-        let workspace_backgrounds = crate::overview::workspace_regions(desktop, output)
-            .into_iter()
-            .map(|(_, region)| {
-                let color = [
-                    0.04 * progress as f32,
-                    0.04 * progress as f32,
-                    0.04 * progress as f32,
-                    0.32 * progress as f32,
-                ];
-                let buffer = SolidColorBuffer::new(region.size, color);
-                DesktopElement::Solid(SolidColorRenderElement::from_buffer(
-                    &buffer,
-                    (region.loc - output_geometry.loc)
-                        .to_physical_precise_round(Scale::from(OUTPUT_SCALE)),
-                    Scale::from(OUTPUT_SCALE),
-                    FULLY_OPAQUE,
-                    Kind::Unspecified,
-                ))
-            })
-            .collect::<Vec<_>>();
         let wallpaper =
             wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
         let dim_color = OVERVIEW_DIM_COLOR.map(|component| component * progress as f32);
@@ -797,7 +777,6 @@ pub fn desktop_elements(
             .chain(top_layers)
             .chain(icons)
             .chain(thumbnails.into_iter().map(DesktopElement::Miniature))
-            .chain(workspace_backgrounds)
             .chain(std::iter::once(DesktopElement::Solid(dim)))
             .chain(wallpaper.map(DesktopElement::from))
             .collect());

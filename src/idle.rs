@@ -14,9 +14,7 @@ use smithay::{
         },
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
-    wayland::{
-        compositor::get_parent, idle_inhibit::IdleInhibitHandler, seat::WaylandFocus,
-    },
+    wayland::{compositor::get_parent, idle_inhibit::IdleInhibitHandler, seat::WaylandFocus},
 };
 
 use crate::{logind::end_with_the_compositor, state::Desktop, wallpaper::read_gnome_setting};

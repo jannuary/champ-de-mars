@@ -118,8 +118,8 @@ impl Desktop {
             TilingMode::Mosaic
         };
         let transient_parent_id = surface.is_transient_for();
-        let is_x11_dialog = transient_parent_id.is_some()
-            || surface.window_type() == Some(WmWindowType::Dialog);
+        let is_x11_dialog =
+            transient_parent_id.is_some() || surface.window_type() == Some(WmWindowType::Dialog);
         let window = Window::new_x11_window(surface);
         set_tiling_mode(&window, mode);
         remember_preferred_size(&window);

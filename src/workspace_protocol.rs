@@ -75,7 +75,11 @@ fn create_group(
     output: &Output,
 ) -> Option<GroupInstance> {
     let handle = client
-        .create_resource::<ExtWorkspaceGroupHandleV1, _, Desktop>(display_handle, manager.version(), ())
+        .create_resource::<ExtWorkspaceGroupHandleV1, _, Desktop>(
+            display_handle,
+            manager.version(),
+            (),
+        )
         .ok()?;
     manager.workspace_group(&handle);
     handle.capabilities(ext_workspace_group_handle_v1::GroupCapabilities::empty());
@@ -131,7 +135,9 @@ fn sync_group(
             }
             Some(_) => {}
             None => {
-                if let Some(created) = create_workspace(manager, client, display_handle, index, *active) {
+                if let Some(created) =
+                    create_workspace(manager, client, display_handle, index, *active)
+                {
                     group.handle.workspace_enter(&created.handle);
                     group.workspaces.push(created);
                 }
@@ -258,7 +264,12 @@ impl Dispatch<ExtWorkspaceManagerV1, ()> for Desktop {
         }
     }
 
-    fn destroyed(desktop: &mut Desktop, _client: ClientId, manager: &ExtWorkspaceManagerV1, _data: &()) {
+    fn destroyed(
+        desktop: &mut Desktop,
+        _client: ClientId,
+        manager: &ExtWorkspaceManagerV1,
+        _data: &(),
+    ) {
         desktop
             .workspace_protocol
             .managers
@@ -278,9 +289,16 @@ impl Dispatch<ExtWorkspaceGroupHandleV1, ()> for Desktop {
     ) {
     }
 
-    fn destroyed(desktop: &mut Desktop, _client: ClientId, group: &ExtWorkspaceGroupHandleV1, _data: &()) {
+    fn destroyed(
+        desktop: &mut Desktop,
+        _client: ClientId,
+        group: &ExtWorkspaceGroupHandleV1,
+        _data: &(),
+    ) {
         for instance in &mut desktop.workspace_protocol.managers {
-            instance.groups.retain(|candidate| candidate.handle != *group);
+            instance
+                .groups
+                .retain(|candidate| candidate.handle != *group);
         }
     }
 }
@@ -300,10 +318,17 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for Desktop {
         }
     }
 
-    fn destroyed(desktop: &mut Desktop, _client: ClientId, workspace: &ExtWorkspaceHandleV1, _data: &()) {
+    fn destroyed(
+        desktop: &mut Desktop,
+        _client: ClientId,
+        workspace: &ExtWorkspaceHandleV1,
+        _data: &(),
+    ) {
         for instance in &mut desktop.workspace_protocol.managers {
             for group in &mut instance.groups {
-                group.workspaces.retain(|candidate| candidate.handle != *workspace);
+                group
+                    .workspaces
+                    .retain(|candidate| candidate.handle != *workspace);
             }
         }
     }

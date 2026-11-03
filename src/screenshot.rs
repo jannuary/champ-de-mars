@@ -162,7 +162,10 @@ fn capture_region_to_png(
     region: Rectangle<i32, Physical>,
     frozen_outputs: &[FrozenOutput],
 ) -> Result<PathBuf, Box<dyn Error>> {
-    let rgba_pixels = match frozen_outputs.iter().find(|frozen| frozen.output == *output) {
+    let rgba_pixels = match frozen_outputs
+        .iter()
+        .find(|frozen| frozen.output == *output)
+    {
         Some(frozen) => crop_rgba(&frozen.rgba_pixels, frozen.output_size, region),
         None => {
             let output_size = desktop
@@ -306,7 +309,13 @@ pub fn save_pending_screenshot(desktop: &mut Desktop, renderer: &mut GlesRendere
         (location_on_output.x, location_on_output.y).into(),
         (region.size.w, region.size.h).into(),
     );
-    match capture_region_to_png(desktop, renderer, &output, region_on_output, &frozen_outputs) {
+    match capture_region_to_png(
+        desktop,
+        renderer,
+        &output,
+        region_on_output,
+        &frozen_outputs,
+    ) {
         Ok(path) => {
             tracing::info!("saved screenshot to {}", path.display());
             copy_png_to_clipboard(desktop, &path);

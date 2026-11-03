@@ -32,7 +32,9 @@ use smithay::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         seat::WaylandFocus,
-        security_context::{SecurityContext, SecurityContextHandler, SecurityContextListenerSource},
+        security_context::{
+            SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
+        },
         selection::{
             SelectionHandler, SelectionSource, SelectionTarget,
             data_device::{
@@ -395,11 +397,7 @@ impl ServerDndGrabHandler for Desktop {}
 impl OutputHandler for Desktop {}
 
 impl SecurityContextHandler for Desktop {
-    fn context_created(
-        &mut self,
-        source: SecurityContextListenerSource,
-        context: SecurityContext,
-    ) {
+    fn context_created(&mut self, source: SecurityContextListenerSource, context: SecurityContext) {
         let inserted = self
             .loop_handle
             .insert_source(source, move |client_stream, _, desktop| {

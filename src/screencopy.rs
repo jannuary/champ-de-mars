@@ -240,7 +240,13 @@ pub fn render_output_region(
     let output_size = desktop
         .output_size(output)
         .ok_or("the captured output is gone")?;
-    let rendered_rgba = render_output_rgba(desktop, renderer, output, draws_cursor, include_panel_pieces)?;
+    let rendered_rgba = render_output_rgba(
+        desktop,
+        renderer,
+        output,
+        draws_cursor,
+        include_panel_pieces,
+    )?;
     Ok(cropped_xrgb_pixels(&rendered_rgba, output_size, region))
 }
 
@@ -257,11 +263,12 @@ pub fn render_output_rgba(
     let output_size = desktop
         .output_size(output)
         .ok_or("the captured output is gone")?;
-    let elements: Vec<DesktopElement> = desktop_elements(desktop, &output, renderer, include_panel_pieces)
-        .map_err(|render_error| format!("{render_error:?}"))?
-        .into_iter()
-        .filter(|element| draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
-        .collect();
+    let elements: Vec<DesktopElement> =
+        desktop_elements(desktop, &output, renderer, include_panel_pieces)
+            .map_err(|render_error| format!("{render_error:?}"))?
+            .into_iter()
+            .filter(|element| draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
+            .collect();
 
     let buffer_size: Size<i32, Buffer> = (output_size.w, output_size.h).into();
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, buffer_size)?;
@@ -352,8 +359,15 @@ pub fn complete_pending_screencopies(
     desktop.pending_screencopies = waiting;
 
     for copy in ready {
-        let copied = render_output_region(desktop, renderer, &copy.output, copy.region, copy.draws_cursor, true)
-            .and_then(|pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size));
+        let copied = render_output_region(
+            desktop,
+            renderer,
+            &copy.output,
+            copy.region,
+            copy.draws_cursor,
+            true,
+        )
+        .and_then(|pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size));
         match copied {
             Ok(()) => report_copied(&copy),
             Err(copy_error) => {

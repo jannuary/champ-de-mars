@@ -164,7 +164,11 @@ impl Desktop {
 
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
         let mut monitor_index = awaiting.monitor_index;
-        if let Some(toplevel) = awaiting.window.toplevel().filter(|toplevel| toplevel_is_dialog(toplevel)) {
+        if let Some(toplevel) = awaiting
+            .window
+            .toplevel()
+            .filter(|toplevel| toplevel_is_dialog(toplevel))
+        {
             let parent = toplevel.parent().and_then(|parent_surface| {
                 self.placed_windows()
                     .find(|window| {

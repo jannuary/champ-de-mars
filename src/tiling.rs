@@ -61,6 +61,7 @@ struct WindowTiling {
     floating_offset: Option<Point<i32, Logical>>,
     floating_size: Option<Size<i32, Logical>>,
     dialog_parent: Option<Window>,
+    resize_location: Option<Point<i32, Logical>>,
 }
 
 impl WindowTiling {
@@ -231,6 +232,7 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             floating_offset: None,
             floating_size: None,
             dialog_parent: None,
+            resize_location: None,
         })
     });
     read(&mut tiling.borrow_mut())
@@ -275,6 +277,14 @@ pub fn remember_preferred_size(window: &Window) {
 
 pub fn set_preferred_size(window: &Window, size: Size<i32, Logical>) {
     with_tiling(window, |tiling| tiling.preferred_size = size);
+}
+
+pub fn set_resize_location(window: &Window, location: Point<i32, Logical>) {
+    with_tiling(window, |tiling| tiling.resize_location = Some(location));
+}
+
+pub fn take_resize_location(window: &Window) -> Option<Point<i32, Logical>> {
+    with_tiling(window, |tiling| tiling.resize_location.take())
 }
 
 pub fn start_carrying_window(window: &Window) {
@@ -703,12 +713,26 @@ impl Desktop {
                 continue;
             }
             apply_region_to_window(&window, tiling_mode(&window), region);
-            self.space.map_element(window, region.loc, false);
+            let location = with_tiling(&window, |tiling| tiling.resize_location).unwrap_or(region.loc);
+            self.space.map_element(window, location, false);
         }
 
         self.monitors[monitor_index].keep_workspaces_dynamic();
         self.redraw_requested = true;
         self.refresh_pointer_focus();
+    }
+
+    pub fn glide_window_from(
+        &mut self,
+        monitor_index: usize,
+        window: &Window,
+        starting_location: Point<i32, Logical>,
+    ) {
+        self.monitors[monitor_index].window_swap_animation = Some(WindowSwapAnimation {
+            started_at: Instant::now(),
+            starting_positions: vec![(window.clone(), starting_location)],
+        });
+        self.redraw_requested = true;
     }
 
     fn show_as_miniature(&mut self, window: &Window, area: Rectangle<i32, Logical>) {

@@ -13,7 +13,8 @@ use crate::{
     state::Desktop,
     tiling::{
         EdgeSplits, Half, Side, TilingMode, client_maximum_size, client_minimum_size,
-        inset_by_spacing, set_preferred_size, tiling_mode, workspace_fits,
+        inset_by_spacing, set_preferred_size, set_resize_location, take_resize_location,
+        tiling_mode, workspace_fits,
     },
     window_grab::{WindowGrab, WindowGrabKind},
 };
@@ -164,6 +165,42 @@ fn length_within_limits(requested: i32, minimum: i32, maximum: i32, room: i32) -
     requested
         .min(upper_limit)
         .max(minimum.max(MINIMUM_LENGTH_WITHOUT_CLIENT_LIMIT))
+}
+
+fn anchored_location(
+    edges: ResizeEdges,
+    start: Rectangle<i32, Logical>,
+    size: Size<i32, Logical>,
+) -> Point<i32, Logical> {
+    Point::from((
+        match edges.horizontal {
+            Some(Side::Left) => start.loc.x + start.size.w - size.w,
+            _ => start.loc.x,
+        },
+        match edges.vertical {
+            Some(Half::Top) => start.loc.y + start.size.h - size.h,
+            _ => start.loc.y,
+        },
+    ))
+}
+
+fn room_for_resize(
+    edges: ResizeEdges,
+    start: Rectangle<i32, Logical>,
+    area: Rectangle<i32, Logical>,
+) -> Size<i32, Logical> {
+    Size::from((
+        match edges.horizontal {
+            Some(Side::Left) => start.loc.x + start.size.w - area.loc.x,
+            Some(Side::Right) => area.loc.x + area.size.w - start.loc.x,
+            None => area.size.w,
+        },
+        match edges.vertical {
+            Some(Half::Top) => start.loc.y + start.size.h - area.loc.y,
+            Some(Half::Bottom) => area.loc.y + area.size.h - start.loc.y,
+            None => area.size.h,
+        },
+    ))
 }
 
 fn set_window_is_resizing(window: &Window, is_resizing: bool) {
@@ -331,29 +368,22 @@ impl Desktop {
             Some(Half::Bottom) => start.size.h + offset.y,
             None => start.size.h,
         };
+        let room = room_for_resize(resize.edges, start, area);
         let size = Size::from((
-            length_within_limits(requested_width, minimum.w, maximum.w, area.size.w),
-            length_within_limits(requested_height, minimum.h, maximum.h, area.size.h),
+            length_within_limits(requested_width, minimum.w, maximum.w, room.w),
+            length_within_limits(requested_height, minimum.h, maximum.h, room.h),
         ));
         if resize.requested_size == Some(size) {
             return;
         }
         resize.requested_size = Some(size);
 
+        let location = anchored_location(resize.edges, start, size);
         if tiling_mode(window) == TilingMode::Dialog {
-            let location = Point::from((
-                match resize.edges.horizontal {
-                    Some(Side::Left) => start.loc.x + start.size.w - size.w,
-                    _ => start.loc.x,
-                },
-                match resize.edges.vertical {
-                    Some(Half::Top) => start.loc.y + start.size.h - size.h,
-                    _ => start.loc.y,
-                },
-            ));
             self.resize_dialog(window, monitor_index, location, size);
             return;
         }
+        set_resize_location(window, location);
         set_preferred_size(window, size);
         self.retile_monitor(monitor_index);
     }
@@ -410,13 +440,18 @@ impl Desktop {
             return;
         };
         set_window_is_resizing(&resize.window, false);
+        let released_location = take_resize_location(&resize.window);
         if tiling_mode(&resize.window) == TilingMode::Mosaic
             && let Some(size) = resize.requested_size
         {
             set_preferred_size(&resize.window, size);
         }
-        if let Some(monitor_index) = self.monitor_index_holding(&resize.window) {
-            self.retile_monitor(monitor_index);
+        let Some(monitor_index) = self.monitor_index_holding(&resize.window) else {
+            return;
+        };
+        if let Some(released_location) = released_location {
+            self.glide_window_from(monitor_index, &resize.window, released_location);
         }
+        self.retile_monitor(monitor_index);
     }
 }

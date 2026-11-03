@@ -77,7 +77,6 @@ function monitorsOfDisplay() {
 
 application.connect('activate', () => {
     monitorsOfDisplay().forEach((gdkMonitor, index) => {
-        pieceWindow(gdkMonitor, `left-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.LEFT, [clockLabel()]);
         pieceWindow(gdkMonitor, `right-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT, [
             networkIcon(),
             batteryIcon(),

@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use smithay::{
     desktop::{Window, space::SpaceElement},
     output::Output,
@@ -6,10 +8,23 @@ use smithay::{
 
 use crate::{
     state::Desktop,
-    tiling::{EdgeSplits, TilingMode, set_tiling_mode, start_carrying_window, tiling_mode},
+    tiling::{
+        EdgeSplits, TilingMode, set_tiling_mode, start_carrying_window, tiling_mode,
+    },
 };
 
 const FIRST_MONITOR_INDEX: usize = 0;
+pub const WORKSPACE_SLIDE_DURATION: Duration = Duration::from_millis(250);
+
+pub struct WorkspaceSlide {
+    pub started_at: Instant,
+    pub direction: i32,
+    pub outgoing_windows: Vec<(
+        Window,
+        Option<Point<i32, Logical>>,
+        Option<Rectangle<i32, Logical>>,
+    )>,
+}
 
 #[derive(Clone, Copy)]
 pub enum WorkspaceTarget {
@@ -37,6 +52,7 @@ pub struct Monitor {
     pub workspaces: Vec<Workspace>,
     pub active_workspace_index: usize,
     pub usable_area: Option<Rectangle<i32, Logical>>,
+    pub workspace_slide: Option<WorkspaceSlide>,
 }
 
 impl Workspace {
@@ -88,6 +104,7 @@ impl Monitor {
             workspaces: vec![Workspace::default()],
             active_workspace_index: 0,
             usable_area: None,
+            workspace_slide: None,
         }
     }
 
@@ -250,6 +267,28 @@ impl Desktop {
         if target_index == monitor.active_workspace_index {
             return;
         }
+        let direction = if target_index > monitor.active_workspace_index {
+            1
+        } else {
+            -1
+        };
+        let outgoing_windows = monitor
+            .active_workspace()
+            .windows_bottom_to_top
+            .iter()
+            .map(|window| {
+                (
+                    window.clone(),
+                    self.space.element_location(window),
+                    crate::tiling::miniature_region(window),
+                )
+            })
+            .collect();
+        monitor.workspace_slide = Some(WorkspaceSlide {
+            started_at: Instant::now(),
+            direction,
+            outgoing_windows,
+        });
         for window in &monitor.workspaces[monitor.active_workspace_index].windows_bottom_to_top {
             window.set_activate(false);
             self.space.unmap_elem(window);

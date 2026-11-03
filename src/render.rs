@@ -11,7 +11,7 @@ use smithay::{
                 memory::MemoryRenderBufferRenderElement,
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-                utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
+                utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
             },
             gles::{GlesError, GlesRenderer, GlesTarget, GlesTexProgram},
         },
@@ -32,6 +32,7 @@ use crate::{
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
     state::Desktop,
     tiling::{miniature_region, tiling_mode},
+    workspaces::WORKSPACE_SLIDE_DURATION,
 };
 
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
@@ -49,7 +50,15 @@ render_elements! {
 }
 
 render_elements! {
+    pub WorkspaceElement<=GlesRenderer>;
+    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
+}
+
+render_elements! {
     pub DesktopElement<=GlesRenderer>;
+    Workspace=CropRenderElement<RelocateRenderElement<WorkspaceElement>>,
     Cursor=CursorElement,
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
@@ -255,32 +264,25 @@ fn popup_elements(
 
 fn window_elements(
     desktop: &Desktop,
+    windows_front_to_back: Vec<(Window, Point<i32, Logical>)>,
     output: &Output,
     renderer: &mut GlesRenderer,
     rounded_corners: Option<&GlesTexProgram>,
-) -> Vec<DesktopElement> {
+) -> Vec<WorkspaceElement> {
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
     let scale = Scale::from(OUTPUT_SCALE);
-    let windows_front_to_back = desktop
-        .space
-        .elements()
-        .rev()
-        .filter(|window| desktop.space.outputs_for_element(window).contains(output));
-
     let mut elements = Vec::new();
-    for window in windows_front_to_back {
-        let (Some(location), Some(surface)) =
-            (desktop.space.element_location(window), window.wl_surface())
-        else {
+    for (window, location) in windows_front_to_back {
+        let Some(surface) = window.wl_surface() else {
             continue;
         };
         let geometry = window.geometry();
         let render_location =
             (location - geometry.loc - output_geometry.loc).to_physical_precise_round(scale);
-        let popups = popup_elements(window, renderer, render_location, scale);
-        elements.extend(popups.into_iter().map(DesktopElement::Surface));
+        let popups = popup_elements(&window, renderer, render_location, scale);
+        elements.extend(popups.into_iter().map(WorkspaceElement::Surface));
 
         let surface_elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
             renderer,
@@ -291,9 +293,9 @@ fn window_elements(
             Kind::Unspecified,
         );
         let rounded_corners =
-            rounded_corners.filter(|_| window_has_rounded_corners(desktop, window));
+            rounded_corners.filter(|_| window_has_rounded_corners(desktop, &window));
         let Some(program) = rounded_corners else {
-            elements.extend(surface_elements.into_iter().map(DesktopElement::Surface));
+            elements.extend(surface_elements.into_iter().map(WorkspaceElement::Surface));
             continue;
         };
         let window_rectangle = Rectangle::new(
@@ -307,7 +309,7 @@ fn window_elements(
                 corner_radius: CORNER_RADIUS * OUTPUT_SCALE,
             };
             let size = texture_size(&surface_element);
-            DesktopElement::Window(RoundedElement::new(surface_element, size, Some(rounding)))
+            WorkspaceElement::Window(RoundedElement::new(surface_element, size, Some(rounding)))
         }));
     }
     elements
@@ -315,6 +317,7 @@ fn window_elements(
 
 fn miniature_elements(
     desktop: &Desktop,
+    miniatures_front_to_back: Vec<(Window, Rectangle<i32, Logical>)>,
     output: &Output,
     renderer: &mut GlesRenderer,
     rounded_corners: Option<&GlesTexProgram>,
@@ -322,19 +325,6 @@ fn miniature_elements(
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
-    let miniatures_front_to_back = desktop
-        .monitors
-        .iter()
-        .filter(|monitor| monitor.output == *output)
-        .flat_map(|monitor| {
-            monitor
-                .active_workspace()
-                .windows_bottom_to_top
-                .iter()
-                .rev()
-        })
-        .filter_map(|window| Some((window, miniature_region(window)?)));
-
     let mut elements = Vec::new();
     for (window, region) in miniatures_front_to_back {
         let window_geometry = window.geometry();
@@ -431,9 +421,125 @@ pub fn desktop_elements(
     );
     let layers_below = layer_elements(renderer, layers_below_windows(output));
     let rounded_corners = rounded_corners_program(desktop, renderer);
-    let window_elements = window_elements(desktop, output, renderer, rounded_corners.as_ref());
-    let miniature_elements =
-        miniature_elements(desktop, output, renderer, rounded_corners.as_ref());
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Ok(Vec::new());
+    };
+    let monitor = desktop
+        .monitors
+        .iter()
+        .find(|monitor| monitor.output == *output);
+    let slide = monitor.and_then(|monitor| monitor.workspace_slide.as_ref());
+    let progress = slide
+        .map(|slide| {
+            (slide.started_at.elapsed().as_secs_f64() / WORKSPACE_SLIDE_DURATION.as_secs_f64())
+                .min(1.0)
+        })
+        .unwrap_or(1.0);
+    let eased = 1.0 - (1.0 - progress).powi(3);
+    let direction = slide.map_or(0, |slide| slide.direction);
+    let incoming_offset =
+        (direction as f64 * output_geometry.size.w as f64 * (1.0 - eased)).round() as i32;
+    let outgoing_offset =
+        (-direction as f64 * output_geometry.size.w as f64 * eased).round() as i32;
+    let current_windows: Vec<_> = desktop
+        .space
+        .elements()
+        .rev()
+        .filter(|window| desktop.space.outputs_for_element(window).contains(output))
+        .filter_map(|window| {
+            desktop
+                .space
+                .element_location(window)
+                .map(|location| (window.clone(), location))
+        })
+        .collect();
+    let current_miniatures = monitor
+        .into_iter()
+        .flat_map(|monitor| {
+            monitor
+                .active_workspace()
+                .windows_bottom_to_top
+                .iter()
+                .rev()
+        })
+        .filter_map(|window| miniature_region(window).map(|region| (window.clone(), region)))
+        .collect();
+    let mut incoming = window_elements(
+        desktop,
+        current_windows,
+        output,
+        renderer,
+        rounded_corners.as_ref(),
+    );
+    incoming.extend(
+        miniature_elements(
+            desktop,
+            current_miniatures,
+            output,
+            renderer,
+            rounded_corners.as_ref(),
+        )
+        .into_iter()
+        .map(WorkspaceElement::Miniature),
+    );
+    let crop = Rectangle::from_size(output_geometry.size.to_physical(OUTPUT_SCALE as i32));
+    let wrap = |element, offset| {
+        let relocated =
+            RelocateRenderElement::from_element(element, (offset, 0), Relocate::Relative);
+        CropRenderElement::from_element(relocated, OUTPUT_SCALE, crop)
+            .map(DesktopElement::Workspace)
+    };
+    let mut workspace_elements: Vec<_> = incoming
+        .into_iter()
+        .filter_map(|element| wrap(element, incoming_offset))
+        .collect();
+    if let Some(slide) = slide.filter(|_| progress < 1.0) {
+        let outgoing_windows = slide
+            .outgoing_windows
+            .iter()
+            .rev()
+            .filter_map(|(window, location, _)| location.map(|location| (window.clone(), location)))
+            .collect();
+        let outgoing_miniatures = slide
+            .outgoing_windows
+            .iter()
+            .rev()
+            .filter_map(|(window, _, region)| region.map(|region| (window.clone(), region)))
+            .collect();
+        let mut outgoing = window_elements(
+            desktop,
+            outgoing_windows,
+            output,
+            renderer,
+            rounded_corners.as_ref(),
+        );
+        outgoing.extend(
+            miniature_elements(
+                desktop,
+                outgoing_miniatures,
+                output,
+                renderer,
+                rounded_corners.as_ref(),
+            )
+            .into_iter()
+            .map(WorkspaceElement::Miniature),
+        );
+        workspace_elements.extend(
+            outgoing
+                .into_iter()
+                .filter_map(|element| wrap(element, outgoing_offset)),
+        );
+        desktop.redraw_requested = true;
+    }
+    if progress >= 1.0 {
+        if let Some(monitor) = desktop
+            .monitors
+            .iter_mut()
+            .find(|monitor| monitor.output == *output)
+        {
+            monitor.workspace_slide = None;
+        }
+    }
     let wallpaper_element =
         wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
 
@@ -441,12 +547,7 @@ pub fn desktop_elements(
         .into_iter()
         .map(DesktopElement::from)
         .chain(layers_above)
-        .chain(window_elements)
-        .chain(
-            miniature_elements
-                .into_iter()
-                .map(DesktopElement::Miniature),
-        )
+        .chain(workspace_elements)
         .chain(layers_below)
         .chain(wallpaper_element.map(DesktopElement::from))
         .collect())

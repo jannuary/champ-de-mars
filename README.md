@@ -204,7 +204,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 
 - [x] Copy and paste, including between X11 and Wayland apps
 - [x] Drag and drop between Wayland apps
-- [ ] Middle-click paste (`primary-selection`)
+- Middle-click paste (`primary-selection`) is left out on purpose, so pressing the middle button never pastes by accident.
 - [ ] Clipboard managers (`ext-data-control`)
 
 ### Windows and shell

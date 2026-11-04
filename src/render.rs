@@ -11,9 +11,10 @@ use smithay::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 solid::{SolidColorBuffer, SolidColorRenderElement},
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+                texture::TextureRenderElement,
                 utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
             },
-            gles::{GlesError, GlesRenderer, GlesTarget, GlesTexProgram},
+            gles::{GlesError, GlesRenderer, GlesTarget, GlesTexProgram, GlesTexture},
         },
     },
     desktop::{
@@ -28,6 +29,7 @@ use smithay::{
 };
 
 use crate::{
+    closing::{ClosingWindow, remember_window_contents},
     foreground::{ForegroundElement, compile_foreground},
     layer_shell::{layers_above_windows, layers_below_windows},
     panel::{is_panel_piece, maximized_bar_element, style_for_piece},
@@ -38,8 +40,8 @@ use crate::{
     },
     state::Desktop,
     tiling::{
-        SpawnAppearance, miniature_region, rubber_band_frame, rubber_band_is_moving,
-        spawn_animation_is_running, spawn_appearance, tiling_mode,
+        SpawnAppearance, closing_appearance, miniature_region, rubber_band_frame,
+        rubber_band_is_moving, spawn_animation_is_running, spawn_appearance, tiling_mode,
     },
     workspaces::WORKSPACE_SLIDE_DURATION,
 };
@@ -80,6 +82,7 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Miniature=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
+    Closing=RoundedElement<RescaleRenderElement<TextureRenderElement<GlesTexture>>>,
     Image=MemoryRenderBufferRenderElement<GlesRenderer>,
     Solid=SolidColorRenderElement,
     Foreground=ForegroundElement<WaylandSurfaceRenderElement<GlesRenderer>>,
@@ -321,6 +324,24 @@ fn rubber_band_surface_elements(
     .collect()
 }
 
+fn center_of(rectangle: Rectangle<f64, Physical>) -> Point<f64, Physical> {
+    Point::from((
+        rectangle.loc.x + rectangle.size.w / 2.0,
+        rectangle.loc.y + rectangle.size.h / 2.0,
+    ))
+}
+
+fn scaled_about_center(rectangle: Rectangle<f64, Physical>, factor: f64) -> Rectangle<f64, Physical> {
+    let center = center_of(rectangle);
+    Rectangle::new(
+        Point::from((
+            center.x + (rectangle.loc.x - center.x) * factor,
+            center.y + (rectangle.loc.y - center.y) * factor,
+        )),
+        Size::from((rectangle.size.w * factor, rectangle.size.h * factor)),
+    )
+}
+
 fn spawning_window_elements(
     window: &Window,
     surface: &WlSurface,
@@ -336,20 +357,8 @@ fn spawning_window_elements(
         location_on_output.to_f64().to_physical(scale),
         geometry.size.to_f64().to_physical(scale),
     );
-    let center = Point::<f64, Physical>::from((
-        window_rectangle.loc.x + window_rectangle.size.w / 2.0,
-        window_rectangle.loc.y + window_rectangle.size.h / 2.0,
-    ));
-    let scaled_rectangle = Rectangle::new(
-        Point::from((
-            center.x + (window_rectangle.loc.x - center.x) * appearance.scale,
-            center.y + (window_rectangle.loc.y - center.y) * appearance.scale,
-        )),
-        Size::from((
-            window_rectangle.size.w * appearance.scale,
-            window_rectangle.size.h * appearance.scale,
-        )),
-    );
+    let center = center_of(window_rectangle);
+    let scaled_rectangle = scaled_about_center(window_rectangle, appearance.scale);
     let surface_elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
         renderer,
         surface,
@@ -375,6 +384,84 @@ fn spawning_window_elements(
             WorkspaceElement::Scaled(RoundedElement::new(scaled, size, rounding))
         })
         .collect()
+}
+
+fn closing_pieces(
+    closing: &ClosingWindow,
+    output_origin: Point<i32, Logical>,
+    scale: Scale<f64>,
+    rounded_corners: Option<&GlesTexProgram>,
+) -> Vec<DesktopElement> {
+    let appearance = closing_appearance(closing.started_at.elapsed());
+    let window_rectangle = Rectangle::new(
+        (closing.location - output_origin).to_f64().to_physical(scale),
+        closing.contents.geometry.size.to_f64().to_physical(scale),
+    );
+    let center = center_of(window_rectangle);
+    let scaled_rectangle = scaled_about_center(window_rectangle, appearance.scale);
+    let surface_origin = closing.location - closing.contents.geometry.loc - output_origin;
+    closing
+        .contents
+        .pieces
+        .iter()
+        .map(|piece| {
+            let location = (surface_origin + piece.offset).to_f64().to_physical(scale);
+            let element = TextureRenderElement::from_texture_render_buffer(
+                location,
+                &piece.buffer,
+                Some(appearance.alpha),
+                None,
+                Some(piece.size),
+                Kind::Unspecified,
+            );
+            let scaled = RescaleRenderElement::from_element(
+                element,
+                center.to_i32_round(),
+                appearance.scale,
+            );
+            let rounding = rounded_corners
+                .filter(|_| closing.contents.has_rounded_corners)
+                .map(|program| Rounding {
+                    program: program.clone(),
+                    window_rectangle: scaled_rectangle,
+                    corner_radius: CORNER_RADIUS * appearance.scale * scale.x,
+                });
+            DesktopElement::Closing(RoundedElement::new(
+                scaled,
+                Some(piece.texture_size),
+                rounding,
+            ))
+        })
+        .collect()
+}
+
+fn closing_window_elements(
+    desktop: &Desktop,
+    output: &Output,
+    rounded_corners: Option<&GlesTexProgram>,
+) -> Vec<DesktopElement> {
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let scale = output_scale(output);
+    desktop
+        .closing_windows
+        .iter()
+        .filter(|closing| closing.output == *output)
+        .flat_map(|closing| closing_pieces(closing, output_geometry.loc, scale, rounded_corners))
+        .collect()
+}
+
+fn remember_contents_of_windows_on(desktop: &Desktop, output: &Output, renderer: &mut GlesRenderer) {
+    let windows_on_output: Vec<Window> = desktop
+        .space
+        .elements()
+        .filter(|window| desktop.space.outputs_for_element(window).contains(output))
+        .cloned()
+        .collect();
+    for window in &windows_on_output {
+        remember_window_contents(renderer, window, window_has_rounded_corners(desktop, window));
+    }
 }
 
 fn window_elements(
@@ -790,6 +877,7 @@ pub fn desktop_elements(
             .chain(wallpaper.map(DesktopElement::from))
             .collect());
     }
+    remember_contents_of_windows_on(desktop, output, renderer);
     let cursor_elements = cursor_elements(desktop, output, renderer);
     let foreground = foreground_program(desktop, renderer);
     let layers_above_list = without_panel_pieces_unless(
@@ -813,6 +901,13 @@ pub fn desktop_elements(
         foreground.as_ref(),
     );
     let rounded_corners = rounded_corners_program(desktop, renderer);
+    desktop
+        .closing_windows
+        .retain(|closing| !closing.is_finished());
+    if !desktop.closing_windows.is_empty() {
+        desktop.redraw_requested = true;
+    }
+    let closing_elements = closing_window_elements(desktop, output, rounded_corners.as_ref());
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Ok(Vec::new());
     };
@@ -1031,6 +1126,7 @@ pub fn desktop_elements(
         .chain(cursor_elements.into_iter().map(DesktopElement::from))
         .chain(layers_above)
         .chain(maximized_bar_element(desktop, output).map(DesktopElement::Solid))
+        .chain(closing_elements)
         .chain(workspace_elements)
         .chain(preview_elements)
         .chain(layers_below)

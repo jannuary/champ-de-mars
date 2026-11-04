@@ -403,19 +403,26 @@ pub fn start_spawn_animation(window: &Window) {
     with_tiling(window, |tiling| tiling.spawned_at = Some(Instant::now()));
 }
 
+fn spawn_appearance_at(elapsed: Duration) -> SpawnAppearance {
+    let fade_progress = (elapsed.as_secs_f64() / SPAWN_FADE_DURATION.as_secs_f64()).min(1.0);
+    SpawnAppearance {
+        scale: spawn_spring_scale(elapsed.as_secs_f64()).max(0.0),
+        alpha: (1.0 - (1.0 - fade_progress).powi(2)) as f32,
+    }
+}
+
+pub fn closing_appearance(elapsed: Duration) -> SpawnAppearance {
+    spawn_appearance_at(SPAWN_ANIMATION_DURATION.saturating_sub(elapsed))
+}
+
 pub fn spawn_appearance(window: &Window) -> Option<SpawnAppearance> {
     with_tiling(window, |tiling| {
-        let started_at = tiling.spawned_at?;
-        let elapsed = started_at.elapsed();
+        let elapsed = tiling.spawned_at?.elapsed();
         if elapsed >= SPAWN_ANIMATION_DURATION {
             tiling.spawned_at = None;
             return None;
         }
-        let fade_progress = (elapsed.as_secs_f64() / SPAWN_FADE_DURATION.as_secs_f64()).min(1.0);
-        Some(SpawnAppearance {
-            scale: spawn_spring_scale(elapsed.as_secs_f64()).max(0.0),
-            alpha: (1.0 - (1.0 - fade_progress).powi(2)) as f32,
-        })
+        Some(spawn_appearance_at(elapsed))
     })
 }
 

@@ -1,3 +1,4 @@
+mod closing;
 mod cursor;
 mod custom_shortcuts;
 mod focus;

@@ -49,6 +49,7 @@ use smithay::{
 };
 
 use crate::{
+    closing::ClosingWindow,
     cursor::CursorTheme,
     custom_shortcuts::{CustomShortcut, load_custom_shortcuts},
     graphical_session,
@@ -137,6 +138,7 @@ pub struct Desktop {
     pub compositor_modifier: CompositorModifier,
     pub redraw_requested: bool,
     pub pending_screencopies: Vec<PendingScreencopy>,
+    pub closing_windows: Vec<ClosingWindow>,
     pub region_selection: Option<RegionSelection>,
     pub pending_screenshot: Option<Rectangle<i32, Logical>>,
     pub region_freeze_requested: bool,
@@ -235,6 +237,7 @@ impl Desktop {
             compositor_modifier,
             redraw_requested: true,
             pending_screencopies: Vec::new(),
+            closing_windows: Vec::new(),
             region_selection: None,
             pending_screenshot: None,
             region_freeze_requested: false,

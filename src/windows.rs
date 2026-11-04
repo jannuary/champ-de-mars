@@ -91,6 +91,7 @@ impl Desktop {
 
     pub fn remove_placed_window(&mut self, closed_window: &Window) {
         let closed_window = closed_window.clone();
+        self.start_closing_animation(&closed_window);
         self.space.unmap_elem(&closed_window);
         if self.dragged_window.as_ref() == Some(&closed_window) {
             self.dragged_window = None;

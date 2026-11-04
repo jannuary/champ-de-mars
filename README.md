@@ -80,6 +80,7 @@ When even that isn't enough, the window you used longest ago becomes a miniature
 - Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back.
 - Windows have 12 px rounded corners in a squircle shape, the curve x⁴ + y⁴ = r⁴, except while maximized or fullscreen. Miniatures get the same corners scaled down with them.
 - A new window scales out of nothing with a gentle spring and fades in over 150 ms, and the whole animation finishes in under 400 ms.
+- A closing window plays that same animation backwards: it shrinks back into its place and fades out.
 
 ## GNOME integration
 

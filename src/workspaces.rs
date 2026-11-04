@@ -9,19 +9,23 @@ use smithay::{
 use crate::{
     state::Desktop,
     tiling::{
-        EdgeSplits, SPAWN_ANIMATION_DURATION, TilingMode, is_dialog, set_tiling_mode,
-        spawn_spring_scale, start_carrying_window, tiling_mode,
+        EdgeSplits, SPAWN_ANIMATION_DURATION, TilingMode, damped_spring_response, is_dialog,
+        set_tiling_mode, spawn_spring_scale, start_carrying_window, tiling_mode,
     },
 };
 
 const FIRST_MONITOR_INDEX: usize = 0;
 pub const WORKSPACE_SLIDE_DURATION: Duration = Duration::from_millis(250);
 const WINDOW_SWAP_DURATION: Duration = Duration::from_millis(180);
+const RETURN_TO_MOSAIC_DURATION: Duration = Duration::from_millis(1200);
+const RETURN_TO_MOSAIC_FREQUENCY_PER_SECOND: f64 = 2.2;
+const RETURN_TO_MOSAIC_DAMPING_RATIO: f64 = 0.45;
 
 #[derive(Clone, Copy)]
 enum GlidePace {
     Swap,
     AlongsideOpeningWindow,
+    ReturningToMosaic,
 }
 
 pub struct WindowSwapAnimation {
@@ -51,10 +55,21 @@ impl WindowSwapAnimation {
         }
     }
 
+    /// A window dropped off the mosaic springs into its slot, so the further
+    /// it was dragged, the more it overshoots before settling.
+    pub fn returning_to_mosaic(starting_positions: Vec<(Window, Point<i32, Logical>)>) -> Self {
+        Self {
+            started_at: Instant::now(),
+            starting_positions,
+            pace: GlidePace::ReturningToMosaic,
+        }
+    }
+
     fn duration(&self) -> Duration {
         match self.pace {
             GlidePace::Swap => WINDOW_SWAP_DURATION,
             GlidePace::AlongsideOpeningWindow => SPAWN_ANIMATION_DURATION,
+            GlidePace::ReturningToMosaic => RETURN_TO_MOSAIC_DURATION,
         }
     }
 
@@ -65,6 +80,12 @@ impl WindowSwapAnimation {
             GlidePace::Swap => progress * progress * (3.0 - 2.0 * progress),
             GlidePace::AlongsideOpeningWindow if progress >= 1.0 => 1.0,
             GlidePace::AlongsideOpeningWindow => spawn_spring_scale(elapsed),
+            GlidePace::ReturningToMosaic if progress >= 1.0 => 1.0,
+            GlidePace::ReturningToMosaic => damped_spring_response(
+                elapsed,
+                RETURN_TO_MOSAIC_FREQUENCY_PER_SECOND,
+                RETURN_TO_MOSAIC_DAMPING_RATIO,
+            ),
         }
     }
 

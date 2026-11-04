@@ -389,12 +389,23 @@ pub struct SpawnAppearance {
 }
 
 pub fn spawn_spring_scale(elapsed_seconds: f64) -> f64 {
-    let angular_frequency = std::f64::consts::TAU * SPAWN_SPRING_FREQUENCY_PER_SECOND;
-    let damping = SPAWN_SPRING_DAMPING_RATIO;
-    let damped_frequency = angular_frequency * (1.0 - damping * damping).sqrt();
-    let decay = (-damping * angular_frequency * elapsed_seconds).exp();
+    damped_spring_response(
+        elapsed_seconds,
+        SPAWN_SPRING_FREQUENCY_PER_SECOND,
+        SPAWN_SPRING_DAMPING_RATIO,
+    )
+}
+
+pub fn damped_spring_response(
+    elapsed_seconds: f64,
+    frequency_per_second: f64,
+    damping_ratio: f64,
+) -> f64 {
+    let angular_frequency = std::f64::consts::TAU * frequency_per_second;
+    let damped_frequency = angular_frequency * (1.0 - damping_ratio * damping_ratio).sqrt();
+    let decay = (-damping_ratio * angular_frequency * elapsed_seconds).exp();
     let oscillation = (damped_frequency * elapsed_seconds).cos()
-        + (damping * angular_frequency / damped_frequency)
+        + (damping_ratio * angular_frequency / damped_frequency)
             * (damped_frequency * elapsed_seconds).sin();
     1.0 - decay * oscillation
 }
@@ -927,7 +938,7 @@ impl Desktop {
         let monitor = &mut self.monitors[monitor_index];
         let mut animation = match monitor.window_swap_animation.take() {
             Some(running) if !running.is_finished() => running,
-            _ => WindowSwapAnimation::swap(Vec::new()),
+            _ => WindowSwapAnimation::returning_to_mosaic(Vec::new()),
         };
         animation
             .starting_positions

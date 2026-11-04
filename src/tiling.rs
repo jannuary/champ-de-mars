@@ -293,9 +293,8 @@ pub fn take_resize_location(window: &Window) -> Option<Point<i32, Logical>> {
     with_tiling(window, |tiling| tiling.resize_location.take())
 }
 
-const RUBBER_SPRING_DURATION: Duration = Duration::from_millis(1000);
-const RUBBER_SPRING_FREQUENCY_PER_SECOND: f64 = 2.5;
-const RUBBER_SPRING_DAMPING_RATIO: f64 = 0.4;
+const RUBBER_SPRING_DURATION: Duration = Duration::from_millis(350);
+const OVERSHOOT_TENSION: f64 = 1.70158;
 
 #[derive(Clone, Copy)]
 struct RubberSpring {
@@ -310,13 +309,12 @@ impl RubberSpring {
     }
 
     fn frame_now(&self) -> Rectangle<i32, Logical> {
-        let progress = damped_spring_response(
-            self.started_at.elapsed().as_secs_f64(),
-            RUBBER_SPRING_FREQUENCY_PER_SECOND,
-            RUBBER_SPRING_DAMPING_RATIO,
-        );
+        let progress = (self.started_at.elapsed().as_secs_f64()
+            / RUBBER_SPRING_DURATION.as_secs_f64())
+        .min(1.0);
+        let eased = ease_out_back(progress);
         let between =
-            |from: i32, to: i32| (from as f64 + (to - from) as f64 * progress).round() as i32;
+            |from: i32, to: i32| (from as f64 + (to - from) as f64 * eased).round() as i32;
         Rectangle::new(
             (
                 between(self.from.loc.x, self.to.loc.x),
@@ -330,6 +328,11 @@ impl RubberSpring {
                 .into(),
         )
     }
+}
+
+fn ease_out_back(progress: f64) -> f64 {
+    let shifted = progress - 1.0;
+    1.0 + (OVERSHOOT_TENSION + 1.0) * shifted.powi(3) + OVERSHOOT_TENSION * shifted.powi(2)
 }
 
 pub fn set_rubber_frame(window: &Window, frame: Option<Rectangle<i32, Logical>>) {
@@ -386,23 +389,12 @@ pub struct SpawnAppearance {
 }
 
 pub fn spawn_spring_scale(elapsed_seconds: f64) -> f64 {
-    damped_spring_response(
-        elapsed_seconds,
-        SPAWN_SPRING_FREQUENCY_PER_SECOND,
-        SPAWN_SPRING_DAMPING_RATIO,
-    )
-}
-
-fn damped_spring_response(
-    elapsed_seconds: f64,
-    frequency_per_second: f64,
-    damping_ratio: f64,
-) -> f64 {
-    let angular_frequency = std::f64::consts::TAU * frequency_per_second;
-    let damped_frequency = angular_frequency * (1.0 - damping_ratio * damping_ratio).sqrt();
-    let decay = (-damping_ratio * angular_frequency * elapsed_seconds).exp();
+    let angular_frequency = std::f64::consts::TAU * SPAWN_SPRING_FREQUENCY_PER_SECOND;
+    let damping = SPAWN_SPRING_DAMPING_RATIO;
+    let damped_frequency = angular_frequency * (1.0 - damping * damping).sqrt();
+    let decay = (-damping * angular_frequency * elapsed_seconds).exp();
     let oscillation = (damped_frequency * elapsed_seconds).cos()
-        + (damping_ratio * angular_frequency / damped_frequency)
+        + (damping * angular_frequency / damped_frequency)
             * (damped_frequency * elapsed_seconds).sin();
     1.0 - decay * oscillation
 }

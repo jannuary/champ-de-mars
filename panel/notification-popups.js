@@ -1,5 +1,6 @@
 import Astal from 'gi://Astal?version=4.0';
 import GLib from 'gi://GLib?version=2.0';
+import GObject from 'gi://GObject?version=2.0';
 import Graphene from 'gi://Graphene?version=1.0';
 import Gsk from 'gi://Gsk?version=4.0';
 import Gtk from 'gi://Gtk?version=4.0';
@@ -14,8 +15,26 @@ const POPUP_TRANSITION_MICROSECONDS = 180_000;
 const POPUP_INITIAL_SCALE = 0.92;
 const CRITICAL_URGENCY = 2;
 
+const ScaledCardContainer = GObject.registerClass({ GTypeName: 'ChampDeMarsScaledCardContainer' }, class ScaledCardContainer extends Gtk.Widget {
+    scale = 1;
+
+    vfunc_measure(orientation, forSize) {
+        const card = this.get_first_child();
+        if (!card) return [0, 0, -1, -1];
+        return card.measure(orientation, forSize);
+    }
+
+    vfunc_size_allocate(width, height, baseline) {
+        const card = this.get_first_child();
+        if (!card) return;
+        const offset = new Graphene.Point({ x: width * (1 - this.scale), y: 0 });
+        card.allocate(width, height, baseline, Gsk.Transform.new().translate(offset).scale(this.scale, this.scale));
+    }
+});
+
 export function createNotificationPopups(application, monitor, notifications) {
-    const container = new Gtk.Fixed({ width_request: POPUP_WIDTH_PIXELS, overflow: Gtk.Overflow.VISIBLE });
+    const container = new ScaledCardContainer();
+    container.set_size_request(POPUP_WIDTH_PIXELS, -1);
     const popup = new Astal.Window({
         application,
         namespace: 'champ-de-mars-notification-popup',
@@ -43,10 +62,8 @@ export function createNotificationPopups(application, monitor, notifications) {
 
     function update(progressValue) {
         if (!card) return;
-        const scale = POPUP_INITIAL_SCALE + (1 - POPUP_INITIAL_SCALE) * progressValue;
-        const width = card.get_allocated_width() || POPUP_WIDTH_PIXELS;
-        const offset = new Graphene.Point({ x: width * (1 - scale), y: 0 });
-        container.set_child_transform(card, Gsk.Transform.new().translate(offset).scale(scale, scale));
+        container.scale = POPUP_INITIAL_SCALE + (1 - POPUP_INITIAL_SCALE) * progressValue;
+        container.queue_allocate();
         card.set_opacity(progressValue);
     }
 
@@ -66,7 +83,7 @@ export function createNotificationPopups(application, monitor, notifications) {
             tick = null;
             if (!opening) {
                 popup.set_visible(false);
-                container.remove(card);
+                card.unparent();
                 card = null;
                 current = null;
                 showNext();
@@ -96,8 +113,6 @@ export function createNotificationPopups(application, monitor, notifications) {
         current = queue.shift();
         card = notificationCard(current, notifications);
         card.set_size_request(POPUP_WIDTH_PIXELS, -1);
-        const [, naturalCardHeightPixels] = card.measure(Gtk.Orientation.VERTICAL, POPUP_WIDTH_PIXELS);
-        container.set_size_request(POPUP_WIDTH_PIXELS, naturalCardHeightPixels);
         const motion = new Gtk.EventControllerMotion();
         motion.connect('enter', cancelTimeout);
         motion.connect('leave', scheduleTimeout);
@@ -107,7 +122,7 @@ export function createNotificationPopups(application, monitor, notifications) {
             if (current?.actions.includes('default')) notifications.invoke(current.id, 'default');
         });
         card.add_controller(click);
-        container.put(card, 0, 0);
+        card.set_parent(container);
         progress = 0;
         update(progress);
         popup.present();

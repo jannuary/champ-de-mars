@@ -1,6 +1,8 @@
 use std::{
     error::Error,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -19,6 +21,7 @@ use smithay::{
     },
     input::pointer::CursorIcon,
     output::Output,
+    reexports::calloop::channel::{self, Event as ChannelEvent},
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
 };
 
@@ -187,6 +190,49 @@ fn capture_region_to_png(
 }
 
 impl Desktop {
+    pub fn open_capture_controls(&mut self) {
+        let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("panel/run-capture.sh");
+        let child = Command::new(program)
+            .env("WAYLAND_DISPLAY", &self.socket_name)
+            .stdout(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(error) => {
+                tracing::warn!("could not open capture controls: {error}");
+                self.start_region_screenshot();
+                return;
+            }
+        };
+        let Some(output) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        };
+        let (sender, receiver) = channel::channel::<String>();
+        if let Err(error) = self.loop_handle.insert_source(receiver, |event, _, desktop| {
+            if let ChannelEvent::Msg(choice) = event
+                && choice == "screenshot"
+                && !desktop.session_is_locked()
+            {
+                desktop.start_region_screenshot();
+            }
+        }) {
+            tracing::warn!("could not watch capture controls: {error}");
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+            let _ = child.wait();
+        });
+    }
+
     pub fn is_selecting_region(&self) -> bool {
         self.region_selection.is_some()
     }

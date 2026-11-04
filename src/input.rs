@@ -246,7 +246,7 @@ impl Desktop {
     fn run_compositor_action(&mut self, compositor_action: CompositorAction) {
         match compositor_action {
             CompositorAction::SpawnTerminal => self.spawn_terminal(),
-            CompositorAction::StartRegionScreenshot => self.start_region_screenshot(),
+            CompositorAction::StartRegionScreenshot => self.open_capture_controls(),
             CompositorAction::CancelRegionScreenshot => self.cancel_region_screenshot(),
             CompositorAction::CycleKeyboardLayout => self.cycle_keyboard_layout(),
             CompositorAction::LockSession => {

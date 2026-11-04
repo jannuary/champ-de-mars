@@ -116,6 +116,12 @@ POLL_INTERVAL_SECONDS = 0.2
 NO_WORKSPACE_CHANGE_SETTLE_SECONDS = 1.0
 KEY_EVENT_GAP_SECONDS = 0.05
 POINTER_MOTIONS_UNTIL_HOST_APPLIES_BOTH_AXES = 2
+CAPTURE_CONTROLS_SCREENSHOT_OFFSET = -110
+CAPTURE_CONTROLS_RECORD_OFFSET = 15
+CAPTURE_CONTROLS_BOTTOM_OFFSET = 80
+RECORDING_INDICATOR_RIGHT_OFFSET = 55
+RECORDING_INDICATOR_TOP = 70
+RECORDING_SAMPLE_SECONDS = 2
 
 KEY_RETURN = 28
 KEY_LEFT_CTRL = 29
@@ -724,12 +730,62 @@ def check_keyboard_layout_switch() -> None:
     print("ok: Mod+Shift+Space switches the keyboard layout", flush=True)
 
 
+def choose_capture_mode(scenario: Scenario, mode_offset: int) -> None:
+    move_pointer(RIGHT_MONITOR_CENTER)
+    before = capture_screen(scenario.work_directory)
+    capture_area = (MONITOR_WIDTH + 150, HOST_HEIGHT - 150, HOST_WIDTH, HOST_HEIGHT)
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_S)
+    scenario.wait_until(
+        "capture controls appear",
+        lambda screen: visible_difference_ratio(before.crop(capture_area), screen.crop(capture_area)) > 0.05,
+    )
+    move_pointer((RIGHT_MONITOR_CENTER[0] + mode_offset, HOST_HEIGHT - CAPTURE_CONTROLS_BOTTOM_OFFSET))
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+
+
+def check_region_recording(scenario: Scenario) -> None:
+    region = REGION_SCREENSHOT_ON_RIGHT_MONITOR
+    recording_directory = scenario.work_directory / "home" / "Videos" / "Screencasts"
+    indicator_area = (HOST_WIDTH - 220, 40, HOST_WIDTH, 110)
+    before = capture_screen(scenario.work_directory)
+    choose_capture_mode(scenario, CAPTURE_CONTROLS_RECORD_OFFSET)
+    time.sleep(RECORDING_SAMPLE_SECONDS)
+    drag_pointer((region[0], region[1]), (region[2], region[3]))
+    scenario.wait_until(
+        "recording indicator appears",
+        lambda screen: visible_difference_ratio(before.crop(indicator_area), screen.crop(indicator_area)) > 0.03,
+    )
+    time.sleep(RECORDING_SAMPLE_SECONDS)
+    move_pointer((HOST_WIDTH - RECORDING_INDICATOR_RIGHT_OFFSET, RECORDING_INDICATOR_TOP))
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        recordings = sorted(recording_directory.glob("*.mp4"))
+        if recordings:
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1", str(recordings[-1])],
+                capture_output=True, text=True,
+            )
+            dimensions_match = (
+                f"width={region[2] - region[0]}" in probe.stdout
+                and f"height={region[3] - region[1]}" in probe.stdout
+            )
+            duration = re.search(r"duration=([0-9.]+)", probe.stdout)
+            if probe.returncode == 0 and "codec_name=h264" in probe.stdout and dimensions_match and duration and float(duration.group(1)) > 0:
+                print("ok: the selected region is recorded and saved as H.264", flush=True)
+                return
+        time.sleep(POLL_INTERVAL_SECONDS)
+    raise RuntimeError("the selected region was not saved as a playable H.264 recording")
+
+
 def check_region_screenshot(scenario: Scenario) -> None:
     region = REGION_SCREENSHOT_ON_RIGHT_MONITOR
     screenshot_directory = scenario.work_directory / "home" / "Pictures" / "Screenshots"
     screen = capture_screen(scenario.work_directory)
 
-    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_S)
+    choose_capture_mode(scenario, CAPTURE_CONTROLS_SCREENSHOT_OFFSET)
     move_pointer((region[0], region[1]))
     check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while choosing a region")
     send_pointer_button("PRESSED")
@@ -1253,6 +1309,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
 
     check_file_dialog_floats(scenario, editor)
     check_region_screenshot(scenario)
+    check_region_recording(scenario)
     check_keyboard_layout_switch()
 
     press_keys(KEY_LEFT_ALT, KEY_PAGE_DOWN)
@@ -1445,6 +1502,7 @@ def environment_isolated_from_the_running_session(work_directory: Path) -> dict[
         PRIVATE_WORK_DIRECTORY_VARIABLE: str(work_directory),
         "HOME": str(work_directory / "home"),
         "PYTHONPATH": python_user_packages,
+        "ASTAL_PREFIX": inherited_environment.get("ASTAL_PREFIX", str(Path.home() / ".local")),
         "XDG_CONFIG_HOME": str(work_directory / "config"),
         "XDG_CACHE_HOME": str(work_directory / "cache"),
         "XDG_DATA_HOME": str(work_directory / "data"),

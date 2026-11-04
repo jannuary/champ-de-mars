@@ -49,7 +49,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+Left, Mod+Right | Tile the focused window to that half of the monitor, or to a quarter if a window is already there, or back to the mosaic if it's on that side already |
 | Mod+Up, Mod+Down | Maximize the focused window on a workspace of its own, or restore it. In a quarter, move it to the other quarter on its side |
 | Super+Alt+arrows | Swap the focused window with its neighbour (Ctrl+Alt+arrows in a window) |
-| Mod+Shift+S | Freeze and dim the screen, then select a region with the left mouse button. The region is saved to `~/Pictures/Screenshots` and copied to the clipboard; Escape cancels |
+| Mod+Shift+S | Open the capture controls. Choose Screenshot to select a region and copy it to the clipboard, or Record to select a region and record it. Stop recording with the indicator in the top-right corner |
 | Mod+Shift+Space | Switch to the next keyboard layout |
 | Mod+L | Lock the screen (see below) |
 | Mod+O, or Super on its own | Open or close the overview, where every workspace shows as a scaled copy of its layout. Pushing the pointer into a monitor's top-left corner or against its bottom edge does the same |
@@ -144,7 +144,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - A quarter that was maximized comes back to the mosaic, not to its quarter.
 - Windows can't be minimized.
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
-- Screenshots work through wlr-screencopy, so `grim` does, but only into shared memory. GNOME's screenshot and screencast portals need Mutter's private interfaces, which aren't here.
+- Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder`, `slurp` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback. GNOME's screenshot and screencast portals need Mutter's private interfaces, which aren't here.
 - On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
 - Going idle only draws black: the monitors stay powered on. GNOME's automatic suspend settings aren't followed, and apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
@@ -152,7 +152,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 
 ## Test
 
-`tests/nested_e2e.py` is the quick one. It runs `--window --monitors 2` inside a private headless GNOME Shell, with its own D-Bus, home and runtime directory so it leaves your desktop alone, and uses real apps to go through workspaces, dragging, resizing, screenshots and locking on both monitors. It needs Pillow, `grim`, `swaylock`, `gnome-calculator` and `gnome-text-editor`.
+`tests/nested_e2e.py` is the quick one. It runs `--window --monitors 2` inside a private headless GNOME Shell, with its own D-Bus, home and runtime directory so it leaves your desktop alone, and uses real apps to go through workspaces, dragging, resizing, screenshots and locking on both monitors. It needs Pillow, `grim`, `slurp`, `wf-recorder`, `ffmpeg`, `swaylock`, `gnome-calculator` and `gnome-text-editor`.
 
 ```sh
 cargo build --release

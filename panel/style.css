@@ -310,3 +310,19 @@ window {
 .network-detail-active {
   color: @accent_color;
 }
+
+.capture-chooser,
+.capture-indicator {
+  background: #242424;
+  border-radius: 22px;
+  padding: 8px;
+}
+
+.capture-indicator {
+  padding-left: 14px;
+}
+
+.capture-recording-dot {
+  color: #f66151;
+  font-size: 16px;
+}

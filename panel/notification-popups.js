@@ -1,5 +1,7 @@
 import Astal from 'gi://Astal?version=4.0';
 import GLib from 'gi://GLib?version=2.0';
+import Graphene from 'gi://Graphene?version=1.0';
+import Gsk from 'gi://Gsk?version=4.0';
 import Gtk from 'gi://Gtk?version=4.0';
 
 import { notificationCard } from './quick-settings.js';
@@ -9,10 +11,11 @@ const POPUP_TOP_MARGIN_PIXELS = 40;
 const POPUP_SIDE_MARGIN_PIXELS = 8;
 const DEFAULT_POPUP_DURATION_MILLISECONDS = 5000;
 const POPUP_TRANSITION_MICROSECONDS = 180_000;
+const POPUP_INITIAL_SCALE = 0.92;
 const CRITICAL_URGENCY = 2;
 
 export function createNotificationPopups(application, monitor, notifications) {
-    const container = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, width_request: POPUP_WIDTH_PIXELS });
+    const container = new Gtk.Fixed({ width_request: POPUP_WIDTH_PIXELS, overflow: Gtk.Overflow.VISIBLE });
     const popup = new Astal.Window({
         application,
         namespace: 'champ-de-mars-notification-popup',
@@ -40,6 +43,10 @@ export function createNotificationPopups(application, monitor, notifications) {
 
     function update(progressValue) {
         if (!card) return;
+        const scale = POPUP_INITIAL_SCALE + (1 - POPUP_INITIAL_SCALE) * progressValue;
+        const width = card.get_allocated_width() || POPUP_WIDTH_PIXELS;
+        const offset = new Graphene.Point({ x: width * (1 - scale), y: 0 });
+        container.set_child_transform(card, Gsk.Transform.new().translate(offset).scale(scale, scale));
         card.set_opacity(progressValue);
     }
 
@@ -89,6 +96,8 @@ export function createNotificationPopups(application, monitor, notifications) {
         current = queue.shift();
         card = notificationCard(current, notifications);
         card.set_size_request(POPUP_WIDTH_PIXELS, -1);
+        const [, naturalCardHeightPixels] = card.measure(Gtk.Orientation.VERTICAL, POPUP_WIDTH_PIXELS);
+        container.set_size_request(POPUP_WIDTH_PIXELS, naturalCardHeightPixels);
         const motion = new Gtk.EventControllerMotion();
         motion.connect('enter', cancelTimeout);
         motion.connect('leave', scheduleTimeout);
@@ -98,7 +107,7 @@ export function createNotificationPopups(application, monitor, notifications) {
             if (current?.actions.includes('default')) notifications.invoke(current.id, 'default');
         });
         card.add_controller(click);
-        container.append(card);
+        container.put(card, 0, 0);
         progress = 0;
         update(progress);
         popup.present();

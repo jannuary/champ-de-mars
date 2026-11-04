@@ -92,6 +92,8 @@ SPAWN_SAMPLE_SECONDS = 1.2
 CANCELLED_DRAG_DISTANCE_PIXELS = 120
 CANCELLED_DRAG_SAMPLE_COUNT = 6
 SPAWN_SMALLEST_FRACTION_OF_FINAL_WIDTH = 0.5
+CLOSING_SAMPLE_SECONDS = 0.6
+CLOSING_SHRUNK_WIDTH_TOLERANCE_PIXELS = 20
 FILLED_CONTENT_MINIMUM_CHANNEL = 200
 FILLED_CONTENT_SAMPLE_INSET_PIXELS = 20
 EDGE_FOLLOW_TOLERANCE_PIXELS = JUST_OUTSIDE_WINDOW_EDGE + CLIENT_RESIZE_DRAWING_OFFSET_PIXELS
@@ -682,6 +684,23 @@ def check_cancelled_drag_glides_back(scenario: Scenario) -> None:
     )
 
 
+def check_closing_window_shrinks_back_into_nothing(scenario: Scenario) -> None:
+    start = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+    if start is None:
+        raise RuntimeError("no window on the right monitor to close")
+    press_keys(KEY_LEFT_ALT, KEY_Q)
+    widths = []
+    deadline = time.monotonic() + CLOSING_SAMPLE_SECONDS
+    while time.monotonic() < deadline:
+        bounds = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+        widths.append(size_of(bounds)[0] if bounds else 0)
+    full_width = size_of(start)[0]
+    shrinking = [width for width in widths if 0 < width < full_width - CLOSING_SHRUNK_WIDTH_TOLERANCE_PIXELS]
+    if not shrinking:
+        raise RuntimeError(f"a closing window should shrink back into nothing, but its widths were {widths} from {full_width}")
+    print(f"ok: a closing window shrinks from {full_width} px through {shrinking}", flush=True)
+
+
 def has_followed(edge: int, expected_edge: int, is_final_step: bool) -> bool:
     if is_final_step:
         return abs(edge - expected_edge) <= EDGE_FOLLOW_TOLERANCE_PIXELS
@@ -1202,6 +1221,7 @@ def check_session_lock(scenario: Scenario, compositor: subprocess.Popen) -> None
 
 
 def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
+    move_pointer(LEFT_MONITOR_CENTER)
     fill_host_with_compositor_window()
 
     both_monitors = scenario.wait_for_settled(
@@ -1402,7 +1422,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=True)
     check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=False)
     check_drag_past_minimum_springs_back(scenario)
-    press_keys(KEY_LEFT_ALT, KEY_Q)
+    check_closing_window_shrinks_back_into_nothing(scenario)
     scenario.wait_for_settled("closing the new editor leaves the right monitor empty", lambda screen: shows_wallpaper(screen, RIGHT_MONITOR))
 
     press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_E)

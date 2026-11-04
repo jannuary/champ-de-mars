@@ -2,7 +2,6 @@ import Astal from 'gi://Astal?version=4.0';
 import GLib from 'gi://GLib?version=2.0';
 import GObject from 'gi://GObject?version=2.0';
 import Graphene from 'gi://Graphene?version=1.0';
-import Gsk from 'gi://Gsk?version=4.0';
 import Gtk from 'gi://Gtk?version=4.0';
 
 import { notificationCard } from './quick-settings.js';
@@ -27,8 +26,18 @@ const ScaledCardContainer = GObject.registerClass({ GTypeName: 'ChampDeMarsScale
     vfunc_size_allocate(width, height, baseline) {
         const card = this.get_first_child();
         if (!card) return;
-        const offset = new Graphene.Point({ x: width * (1 - this.scale), y: 0 });
-        card.allocate(width, height, baseline, Gsk.Transform.new().translate(offset).scale(this.scale, this.scale));
+        card.allocate(width, height, baseline, null);
+    }
+
+    vfunc_snapshot(snapshot) {
+        const card = this.get_first_child();
+        if (!card) return;
+        const offset = new Graphene.Point({ x: this.get_width() * (1 - this.scale), y: 0 });
+        snapshot.save();
+        snapshot.translate(offset);
+        snapshot.scale(this.scale, this.scale);
+        this.snapshot_child(card, snapshot);
+        snapshot.restore();
     }
 });
 
@@ -63,7 +72,7 @@ export function createNotificationPopups(application, monitor, notifications) {
     function update(progressValue) {
         if (!card) return;
         container.scale = POPUP_INITIAL_SCALE + (1 - POPUP_INITIAL_SCALE) * progressValue;
-        container.queue_allocate();
+        container.queue_draw();
         card.set_opacity(progressValue);
     }
 

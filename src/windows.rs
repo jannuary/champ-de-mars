@@ -107,11 +107,18 @@ impl Desktop {
         if let Some(monitor_index) = owning_monitor_index {
             self.clear_mosaic_drag_preview(monitor_index);
         }
+        let shown_before = owning_monitor_index.map(|monitor_index| {
+            (
+                monitor_index,
+                self.shown_window_positions(monitor_index, &closed_window),
+            )
+        });
         for monitor in &mut self.monitors {
             monitor.forget_window(&closed_window);
         }
-        if let Some(owning_monitor_index) = owning_monitor_index {
-            self.retile_monitor(owning_monitor_index);
+        if let Some((monitor_index, shown_before)) = shown_before {
+            self.retile_monitor(monitor_index);
+            self.glide_aside_from_shown_positions(monitor_index, shown_before);
         }
 
         if self.focused_window.as_ref() != Some(&closed_window) {

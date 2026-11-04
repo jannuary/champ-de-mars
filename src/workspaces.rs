@@ -410,7 +410,7 @@ impl Desktop {
         }
         let shown_before = self.shown_window_positions(monitor_index, &window);
         self.retile_monitor(monitor_index);
-        self.glide_aside_for_opening_window(monitor_index, shown_before);
+        self.glide_aside_from_shown_positions(monitor_index, shown_before);
 
         let monitor = &self.monitors[monitor_index];
         let overflowed_to = monitor
@@ -422,7 +422,7 @@ impl Desktop {
         }
     }
 
-    fn shown_window_positions(
+    pub fn shown_window_positions(
         &self,
         monitor_index: usize,
         excluded: &Window,
@@ -446,7 +446,7 @@ impl Desktop {
             .collect()
     }
 
-    fn glide_aside_for_opening_window(
+    pub fn glide_aside_from_shown_positions(
         &mut self,
         monitor_index: usize,
         shown_before: Vec<(Window, Point<i32, Logical>)>,

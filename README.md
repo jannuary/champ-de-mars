@@ -151,6 +151,89 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.
 
+## Checklist
+
+What a desktop Wayland compositor is usually expected to do, and how far this one is.
+
+### Core protocols
+
+- [x] `wl_compositor`, subsurfaces, `wl_shm` and `linux-dmabuf`
+- [x] `xdg-shell` windows and popups
+- [x] `xdg-output`
+- [x] `viewporter` and `fractional-scale`
+- [x] `cursor-shape`
+- [x] `xdg-foreign`, so portal dialogs attach to their app, and `xdg-dialog` for modal dialogs
+- [ ] `xdg-decoration`, so apps can ask for or decline server-side title bars
+- [ ] `xdg-activation`, so an app can hand focus to another, such as a link opening the browser
+- [ ] `presentation-time`, for smooth video and games
+- [ ] `single-pixel-buffer`, `alpha-modifier`, `content-type`
+- [ ] `linux-drm-syncobj` explicit sync, which the NVIDIA driver needs
+- [ ] `fifo` and `commit-timing`
+- [ ] `tearing-control` and variable refresh rate
+- [ ] `xdg-toplevel-icon` and `xdg-system-bell`
+
+### Displays
+
+- [x] Several displays, and plugging them in and out while running
+- [x] Arrangement, mode, scale and rotation from GNOME's `monitors.xml`
+- [x] Fractional scaling with sharp text and cursors
+- [x] Damage tracking, so only changed parts are redrawn
+- [ ] Changing the arrangement while running, through `wlr-output-management` or GNOME's Settings
+- [ ] Night light, through `wlr-gamma-control` or GNOME's color plugin
+- [ ] Powering displays off when idle
+- [ ] Direct scanout of fullscreen windows
+- [ ] Displays on a second GPU
+- [ ] HDR and `color-management`
+- [ ] `drm-lease`, for VR headsets
+
+### Input
+
+- [x] Keyboard, mouse and touchpad scrolling
+- [x] Keyboard layout from the system settings, with Mod+Shift+Space to switch
+- [ ] Key repeat delay and rate from GNOME's settings (fixed at 300 ms and 30 per second)
+- [ ] Touchpad and mouse settings: tap to click, natural scrolling, pointer speed
+- [ ] Touchpad gestures and `pointer-gestures`
+- [ ] Touchscreens
+- [ ] Drawing tablets
+- [ ] `pointer-constraints` and `relative-pointer`, which games and 3D tools need to lock the pointer
+- [ ] `keyboard-shortcuts-inhibit`, for virtual machines and remote desktops
+- [ ] `text-input` and `input-method`, for typing Chinese, Japanese, Korean and emoji pickers
+- [ ] `virtual-keyboard` and `virtual-pointer`
+
+### Clipboard
+
+- [x] Copy and paste, including between X11 and Wayland apps
+- [x] Drag and drop between Wayland apps
+- [ ] Middle-click paste (`primary-selection`)
+- [ ] Clipboard managers (`ext-data-control`)
+
+### Windows and shell
+
+- [x] Mosaic tiling, halves, quarters, maximized and fullscreen
+- [x] Workspaces, published with `ext-workspace`
+- [x] Overview, with hot corners
+- [x] Open, close and swap animations
+- [x] `wlr-layer-shell` panels, launchers and notifications
+- [x] X11 apps through Xwayland
+- [ ] Minimizing windows
+- [ ] A task list for docks and switchers (`ext-foreign-toplevel-list`)
+
+### Session
+
+- [x] Running as a logind session on the DRM backend, with VT switching
+- [x] Nested in a window for testing
+- [x] Lock screen with `ext-session-lock`
+- [x] Idle blanking and locking from GNOME's settings, and `idle-inhibit`
+- [x] `security-context`, so Flatpak apps can't capture the screen or take the lock
+- [ ] `ext-idle-notify`, for `swayidle` and similar tools
+- [ ] Following GNOME's automatic suspend settings
+
+### Screen capture
+
+- [x] Screenshots and recordings through `wlr-screencopy`
+- [ ] `ext-image-copy-capture`
+- [ ] Screen sharing through the desktop portal, for browsers and video calls
+
 ## Test
 
 `tests/nested_e2e.py` is the quick one. It runs `--window --monitors 2` inside a private headless GNOME Shell, with its own D-Bus, home and runtime directory so it leaves your desktop alone, and uses real apps to go through workspaces, dragging, resizing, screenshots and locking on both monitors. It needs Pillow, `grim`, `wf-recorder`, `ffmpeg`, `swaylock`, `gnome-calculator` and `gnome-text-editor`.

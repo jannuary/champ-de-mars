@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=Champ de Mars Capture
+Type=Application
+NoDisplay=true
+Exec=/home/noe/Documents/champ-de-mars/panel/run-capture.sh

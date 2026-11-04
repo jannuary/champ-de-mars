@@ -20,6 +20,7 @@ As a session, from the login screen:
 sudo install -Dm755 target/release/champ-de-mars /usr/local/bin/champ-de-mars
 sudo install -Dm644 champ-de-mars.desktop /usr/share/wayland-sessions/champ-de-mars.desktop
 sudo install -Dm644 champ-de-mars-session.target /usr/lib/systemd/user/champ-de-mars-session.target
+install -Dm644 panel/app.champdemars.capture.desktop ~/.local/share/applications/app.champdemars.capture.desktop
 ```
 
 Then log out and pick **Champ de Mars** on the login screen. The session starts empty, so press Super+Return to open a terminal.

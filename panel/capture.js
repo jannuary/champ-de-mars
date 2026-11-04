@@ -125,7 +125,7 @@ function startRecording(geometry) {
     recorder.wait_async(null, (process, result) => {
         try {
             process.wait_finish(result);
-            if (process.get_successful() && stopRequested) notify('Screen recording saved', GLib.path_get_basename(recordingPath));
+            if (process.get_successful() && stopRequested) notify('Screen recording saved', recordingPath);
             else notify('Screen recording stopped', 'The recording could not be completed.');
         } catch (error) {
             notify('Screen recording failed', error.message);

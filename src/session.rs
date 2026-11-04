@@ -151,6 +151,11 @@ pub fn start(
             if is_key_change_of_one_device_only(&input_event) {
                 return;
             }
+            match &input_event {
+                InputEvent::DeviceAdded { device } => desktop.input_device_added(device.clone()),
+                InputEvent::DeviceRemoved { device } => desktop.input_device_removed(device),
+                _ => (),
+            }
             desktop.process_input_event(input_event)
         },
     )?;

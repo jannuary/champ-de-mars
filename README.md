@@ -89,6 +89,16 @@ The session is meant to stand in for GNOME. It identifies itself as GNOME and ac
 
 The wallpaper is your GNOME one, zoomed to fill the display. The cursor theme and size come from `XCURSOR_THEME` and `XCURSOR_SIZE`, or else GNOME's settings, and apps started by the compositor get the same values. All of these are read once at startup, so changing them takes effect the next time the compositor starts.
 
+Keyboard, mouse and touchpad settings follow GNOME's and change straight away when you change them in Settings:
+
+| Schema | Keys |
+| --- | --- |
+| `org.gnome.desktop.peripherals.keyboard` | `repeat`, `delay`, `repeat-interval` |
+| `org.gnome.desktop.peripherals.mouse` | `natural-scroll`, `speed`, `accel-profile`, `left-handed`, `middle-click-emulation` |
+| `org.gnome.desktop.peripherals.touchpad` | `send-events`, `tap-to-click`, `tap-and-drag`, `natural-scroll`, `two-finger-scrolling-enabled`, `edge-scrolling-enabled`, `disable-while-typing`, `speed`, `click-method`, `left-handed` |
+
+Mouse and touchpad settings apply only in a session; nested in a window, the host compositor handles them. Trackpoints get the mouse settings.
+
 ## Panels and launchers
 
 ### The top panel
@@ -190,8 +200,8 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 
 - [x] Keyboard, mouse and touchpad scrolling
 - [x] Keyboard layout from the system settings, with Mod+Shift+Space to switch
-- [ ] Key repeat delay and rate from GNOME's settings (fixed at 300 ms and 30 per second)
-- [ ] Touchpad and mouse settings: tap to click, natural scrolling, pointer speed
+- [x] Key repeat from GNOME's settings
+- [x] Mouse and touchpad settings from GNOME's settings: tap to click, natural scrolling, pointer speed and more
 - [ ] Touchpad gestures and `pointer-gestures`
 - [ ] Touchscreens
 - [ ] Drawing tablets

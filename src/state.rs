@@ -55,6 +55,7 @@ use crate::{
     graphical_session,
     idle::IdleSettings,
     input::CompositorModifier,
+    input_settings::InputSettings,
     keymap::SystemKeymap,
     output_scale::advertise_output_scale_protocols,
     panel::PanelStyle,
@@ -70,8 +71,6 @@ use crate::{
 };
 
 const SEAT_NAME: &str = "seat0";
-const KEY_REPEAT_DELAY_MILLISECONDS: i32 = 300;
-const KEY_REPEAT_RATE_PER_SECOND: i32 = 30;
 const DEFAULT_TERMINAL_COMMAND: &str = "ptyxis --standalone";
 pub const CLIENT_CURRENT_DESKTOP: &str = "GNOME";
 pub const CLIENT_SESSION_TYPE: &str = "wayland";
@@ -152,6 +151,8 @@ pub struct Desktop {
     pub session_lock_state: SessionLockManagerState,
     pub active_lock: Option<ActiveLock>,
     pub idle_settings: IdleSettings,
+    pub input_settings: InputSettings,
+    pub input_devices: Vec<smithay::reexports::input::Device>,
     pub last_user_activity: Instant,
     pub screen_is_blanked_by_idle: bool,
     pub idle_lock_was_attempted: bool,
@@ -171,11 +172,9 @@ impl Desktop {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, SEAT_NAME);
         let system_keymap = SystemKeymap::load();
-        seat.add_keyboard(
-            system_keymap.as_xkb_config(),
-            KEY_REPEAT_DELAY_MILLISECONDS,
-            KEY_REPEAT_RATE_PER_SECOND,
-        )?;
+        let input_settings = InputSettings::default();
+        let (repeat_rate, repeat_delay) = input_settings.keyboard.repeat_rate_and_delay();
+        seat.add_keyboard(system_keymap.as_xkb_config(), repeat_delay, repeat_rate)?;
         seat.add_pointer();
 
         OutputManagerState::new_with_xdg_output::<Desktop>(&display_handle);
@@ -260,6 +259,8 @@ impl Desktop {
             ),
             active_lock: None,
             idle_settings: IdleSettings::default(),
+            input_settings,
+            input_devices: Vec::new(),
             last_user_activity: Instant::now(),
             screen_is_blanked_by_idle: false,
             idle_lock_was_attempted: false,

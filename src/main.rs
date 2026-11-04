@@ -6,6 +6,7 @@ mod foreground;
 mod graphical_session;
 mod idle;
 mod input;
+mod input_settings;
 mod keymap;
 mod layer_shell;
 mod logind;
@@ -156,6 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     desktop.start_xwayland();
     let loop_handle = event_loop.handle();
     idle::watch_idle_settings(&loop_handle);
+    input_settings::watch_input_settings(&loop_handle);
     idle::watch_for_idle_and_dead_lockers(&loop_handle);
     logind::watch_logind(&loop_handle, &mut desktop);
 

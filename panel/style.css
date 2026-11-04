@@ -311,18 +311,23 @@ window {
   color: @accent_color;
 }
 
-.capture-chooser,
-.capture-indicator {
+.capture-chooser {
   background: #242424;
   border-radius: 22px;
   padding: 8px;
 }
 
-.capture-indicator {
-  padding-left: 14px;
+
+.recording-pill {
+  min-height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: #f6d32d;
+  color: #241f00;
+  font-weight: 700;
 }
 
-.capture-recording-dot {
-  color: #f66151;
-  font-size: 16px;
+.recording-pill:hover {
+  background: #f9e36b;
 }

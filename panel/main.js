@@ -16,6 +16,7 @@ const APPLICATION_ID = 'app.champdemars.panel';
 const PIECE_NAMESPACE_PREFIX = 'champ-de-mars-panel';
 const PIECE_TOP_MARGIN_PIXELS = 0;
 const PIECE_SIDE_MARGIN_PIXELS = 6;
+const RECORDING_INDICATOR_GAP_PIXELS = 6;
 const CLOCK_FORMAT = '%a %b %-d %H:%M';
 const CLOCK_REFRESH_SECONDS = 1;
 const VOLUME_REFRESH_SECONDS = 1;
@@ -43,6 +44,43 @@ const battery = AstalBattery.get_default();
 const bluetooth = AstalBluetooth.get_default();
 const workspaceBoxesByConnector = new Map();
 const keyboardLayoutMonitors = [];
+
+function recordingIndicator(monitor, index, statusButton) {
+    const label = new Gtk.Label({ label: '●  00:00' });
+    const indicator = new Gtk.Button({ child: label, css_classes: ['recording-pill'], tooltip_text: 'Stop screen recording' });
+    const window = new Astal.Window({
+        application,
+        namespace: `champ-de-mars-recording-indicator-${index}`,
+        gdkmonitor: monitor,
+        anchor: Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT,
+        exclusivity: Astal.Exclusivity.IGNORE,
+        layer: Astal.Layer.OVERLAY,
+        child: indicator,
+    });
+    let startedAt = null;
+    function updatePosition() {
+        window.set_margin_right(statusButton.get_allocated_width() + RECORDING_INDICATOR_GAP_PIXELS);
+    }
+    Gio.bus_watch_name(Gio.BusType.SESSION, 'app.champdemars.ScreenRecording', Gio.BusNameWatcherFlags.NONE,
+        () => {
+            startedAt = GLib.get_monotonic_time();
+            label.set_label('●  00:00');
+            updatePosition();
+            window.present();
+        },
+        () => { startedAt = null; window.set_visible(false); });
+    GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+        if (startedAt === null) return GLib.SOURCE_CONTINUE;
+        const seconds = Math.floor((GLib.get_monotonic_time() - startedAt) / GLib.USEC_PER_SEC);
+        label.set_label(`●  ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`);
+        updatePosition();
+        return GLib.SOURCE_CONTINUE;
+    });
+    indicator.connect('clicked', () => {
+        Gio.DBus.session.call('app.champdemars.ScreenRecording', '/app/champdemars/ScreenRecording',
+            'app.champdemars.ScreenRecording', 'Stop', null, null, Gio.DBusCallFlags.NONE, -1, null, null);
+    });
+}
 
 function clockLabel() {
     const label = new Gtk.Label({ css_classes: ['panel-text'] });
@@ -286,6 +324,7 @@ application.connect('activate', () => {
         const menu = createQuickSettings(application, gdkMonitor, index, statusButton, notifications, network, bluetooth, battery);
         statusButton.connect('clicked', () => menu.toggle());
         pieceWindow(gdkMonitor, `right-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT, [statusButton]);
+        recordingIndicator(gdkMonitor, index, statusButton);
     });
     watchWorkspaces();
     const provider = new Gtk.CssProvider();

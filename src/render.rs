@@ -331,7 +331,10 @@ fn center_of(rectangle: Rectangle<f64, Physical>) -> Point<f64, Physical> {
     ))
 }
 
-fn scaled_about_center(rectangle: Rectangle<f64, Physical>, factor: f64) -> Rectangle<f64, Physical> {
+fn scaled_about_center(
+    rectangle: Rectangle<f64, Physical>,
+    factor: f64,
+) -> Rectangle<f64, Physical> {
     let center = center_of(rectangle);
     Rectangle::new(
         Point::from((
@@ -394,7 +397,9 @@ fn closing_pieces(
 ) -> Vec<DesktopElement> {
     let appearance = closing_appearance(closing.started_at.elapsed());
     let window_rectangle = Rectangle::new(
-        (closing.location - output_origin).to_f64().to_physical(scale),
+        (closing.location - output_origin)
+            .to_f64()
+            .to_physical(scale),
         closing.contents.geometry.size.to_f64().to_physical(scale),
     );
     let center = center_of(window_rectangle);
@@ -452,7 +457,11 @@ fn closing_window_elements(
         .collect()
 }
 
-fn remember_contents_of_windows_on(desktop: &Desktop, output: &Output, renderer: &mut GlesRenderer) {
+fn remember_contents_of_windows_on(
+    desktop: &Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) {
     let windows_on_output: Vec<Window> = desktop
         .space
         .elements()
@@ -460,7 +469,11 @@ fn remember_contents_of_windows_on(desktop: &Desktop, output: &Output, renderer:
         .cloned()
         .collect();
     for window in &windows_on_output {
-        remember_window_contents(renderer, window, window_has_rounded_corners(desktop, window));
+        remember_window_contents(
+            renderer,
+            window,
+            window_has_rounded_corners(desktop, window),
+        );
     }
 }
 
@@ -721,6 +734,11 @@ fn frozen_screen_elements(
         return Ok(Vec::new());
     };
     let cursors = cursor_elements(desktop, output, renderer);
+    let picker_layers = layers_above_windows(output, true)
+        .into_iter()
+        .filter(|(layer, _)| layer.namespace() == crate::screenshot::CAPTURE_PICKER_NAMESPACE)
+        .collect();
+    let picker = layer_elements(desktop, output, renderer, picker_layers, None);
     let selection = region_being_selected_on(desktop, output)
         .map(|region| Rectangle::new(region.loc - output_geometry.loc, region.size));
     let dimming = dimming_rectangles(output_geometry.size, selection)
@@ -749,6 +767,7 @@ fn frozen_screen_elements(
     Ok(cursors
         .into_iter()
         .map(DesktopElement::from)
+        .chain(picker)
         .chain(selection_element(desktop, output).map(DesktopElement::Solid))
         .chain(dimming)
         .chain(std::iter::once(DesktopElement::Image(image)))

@@ -119,8 +119,12 @@ POINTER_MOTIONS_UNTIL_HOST_APPLIES_BOTH_AXES = 2
 CAPTURE_CONTROLS_SCREENSHOT_OFFSET = -110
 CAPTURE_CONTROLS_RECORD_OFFSET = 15
 CAPTURE_CONTROLS_BOTTOM_OFFSET = 80
-RECORDING_INDICATOR_RIGHT_OFFSET = 55
-RECORDING_INDICATOR_TOP = 70
+CAPTURE_CONTROLS_MARKER_HORIZONTAL_OFFSET = -165
+CAPTURE_CONTROLS_MARKER_BOTTOM_OFFSET = 100
+RECORDING_INDICATOR_TOP = 12
+RECORDING_INDICATOR_MINIMUM_RED = 200
+RECORDING_INDICATOR_MINIMUM_GREEN = 150
+RECORDING_INDICATOR_MAXIMUM_BLUE = 100
 RECORDING_SAMPLE_SECONDS = 2
 
 KEY_RETURN = 28
@@ -732,52 +736,75 @@ def check_keyboard_layout_switch() -> None:
 
 def choose_capture_mode(scenario: Scenario, mode_offset: int) -> None:
     move_pointer(RIGHT_MONITOR_CENTER)
-    before = capture_screen(scenario.work_directory)
-    capture_area = (MONITOR_WIDTH + 150, HOST_HEIGHT - 150, HOST_WIDTH, HOST_HEIGHT)
     press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_S)
-    scenario.wait_until(
-        "capture controls appear",
-        lambda screen: visible_difference_ratio(before.crop(capture_area), screen.crop(capture_area)) > 0.05,
-    )
+    check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "before choosing a capture mode")
+    marker = (RIGHT_MONITOR_CENTER[0] + CAPTURE_CONTROLS_MARKER_HORIZONTAL_OFFSET, HOST_HEIGHT - CAPTURE_CONTROLS_MARKER_BOTTOM_OFFSET)
+    def picker_is_visible(screen: Image.Image) -> bool:
+        red, green, blue = screen.getpixel(marker)
+        return max(red, green, blue) - min(red, green, blue) <= SELECTION_COLOR_TOLERANCE and red < 100
+    scenario.wait_until("capture controls appear over the frozen screen", picker_is_visible)
     move_pointer((RIGHT_MONITOR_CENTER[0] + mode_offset, HOST_HEIGHT - CAPTURE_CONTROLS_BOTTOM_OFFSET))
     send_pointer_button("PRESSED")
     send_pointer_button("RELEASED")
 
 
+def recording_indicator_position(screen: Image.Image) -> tuple[int, int] | None:
+    yellow_pixels = []
+    for x in range(MONITOR_WIDTH, HOST_WIDTH):
+        red, green, blue = screen.getpixel((x, RECORDING_INDICATOR_TOP))
+        if red >= RECORDING_INDICATOR_MINIMUM_RED and green >= RECORDING_INDICATOR_MINIMUM_GREEN and blue <= RECORDING_INDICATOR_MAXIMUM_BLUE:
+            yellow_pixels.append(x)
+    if not yellow_pixels:
+        return None
+    return ((yellow_pixels[0] + yellow_pixels[-1]) // 2, RECORDING_INDICATOR_TOP)
+
+
 def check_region_recording(scenario: Scenario) -> None:
     region = REGION_SCREENSHOT_ON_RIGHT_MONITOR
     recording_directory = scenario.work_directory / "home" / "Videos" / "Screencasts"
-    indicator_area = (HOST_WIDTH - 220, 40, HOST_WIDTH, 110)
-    before = capture_screen(scenario.work_directory)
-    choose_capture_mode(scenario, CAPTURE_CONTROLS_RECORD_OFFSET)
-    time.sleep(RECORDING_SAMPLE_SECONDS)
-    drag_pointer((region[0], region[1]), (region[2], region[3]))
-    scenario.wait_until(
-        "recording indicator appears",
-        lambda screen: visible_difference_ratio(before.crop(indicator_area), screen.crop(indicator_area)) > 0.03,
-    )
-    time.sleep(RECORDING_SAMPLE_SECONDS)
-    move_pointer((HOST_WIDTH - RECORDING_INDICATOR_RIGHT_OFFSET, RECORDING_INDICATOR_TOP))
-    send_pointer_button("PRESSED")
-    send_pointer_button("RELEASED")
-    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        recordings = sorted(recording_directory.glob("*.mp4"))
-        if recordings:
-            probe = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1", str(recordings[-1])],
-                capture_output=True, text=True,
+    with (ARTIFACTS_DIRECTORY / "panel.log").open("w") as panel_log:
+        panel = subprocess.Popen([str(REPOSITORY_ROOT / "panel/run.sh")], env=compositor_environment(), stdout=panel_log, stderr=panel_log)
+        try:
+            time.sleep(RECORDING_SAMPLE_SECONDS)
+            if panel.poll() is not None:
+                raise RuntimeError("the panel did not start for the recording indicator check")
+            choose_capture_mode(scenario, CAPTURE_CONTROLS_RECORD_OFFSET)
+            check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while choosing a recording region")
+            press_keys(KEY_ESCAPE)
+            scenario.wait_until(
+                "cancelling the recording selection unfreezes the screen",
+                lambda screen: all(abs(screen.getpixel(RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR)[index] - BACKGROUND_PIXEL[index]) <= SELECTION_COLOR_TOLERANCE for index in range(3)),
             )
-            dimensions_match = (
-                f"width={region[2] - region[0]}" in probe.stdout
-                and f"height={region[3] - region[1]}" in probe.stdout
-            )
-            duration = re.search(r"duration=([0-9.]+)", probe.stdout)
-            if probe.returncode == 0 and "codec_name=h264" in probe.stdout and dimensions_match and duration and float(duration.group(1)) > 0:
-                print("ok: the selected region is recorded and saved as H.264", flush=True)
-                return
-        time.sleep(POLL_INTERVAL_SECONDS)
-    raise RuntimeError("the selected region was not saved as a playable H.264 recording")
+            choose_capture_mode(scenario, CAPTURE_CONTROLS_RECORD_OFFSET)
+            check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while choosing a recording region again")
+            drag_pointer((region[0], region[1]), (region[2], region[3]))
+            screen = scenario.wait_until("the yellow recording indicator appears in the panel", lambda image: recording_indicator_position(image) is not None)
+            time.sleep(RECORDING_SAMPLE_SECONDS)
+            move_pointer(recording_indicator_position(screen))
+            send_pointer_button("PRESSED")
+            send_pointer_button("RELEASED")
+            deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+            while time.monotonic() < deadline:
+                recordings = sorted(recording_directory.glob("*.mp4"))
+                if recordings:
+                    probe = subprocess.run(
+                        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1", str(recordings[-1])],
+                        capture_output=True, text=True,
+                    )
+                    dimensions_match = (
+                        f"width={region[2] - region[0]}" in probe.stdout
+                        and f"height={region[3] - region[1]}" in probe.stdout
+                    )
+                    duration = re.search(r"duration=([0-9.]+)", probe.stdout)
+                    if probe.returncode == 0 and "codec_name=h264" in probe.stdout and dimensions_match and duration and float(duration.group(1)) > 0:
+                        scenario.wait_until("the recording indicator disappears after stopping", lambda image: recording_indicator_position(image) is None)
+                        print("ok: clicking the indicator saves the selected region as H.264", flush=True)
+                        return
+                time.sleep(POLL_INTERVAL_SECONDS)
+            raise RuntimeError("the selected region was not saved as a playable H.264 recording")
+        finally:
+            panel.terminate()
+            panel.wait(timeout=STEP_TIMEOUT_SECONDS)
 
 
 def check_region_screenshot(scenario: Scenario) -> None:

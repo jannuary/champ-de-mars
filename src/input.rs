@@ -189,15 +189,19 @@ impl Desktop {
                     return FilterResult::Forward;
                 }
                 if desktop.overview_is_open
+                    && !desktop.capture_picker_open
+                    && !desktop.is_selecting_region()
                     && !desktop.session_is_locked()
                     && keysym == Keysym::Escape
                 {
                     return FilterResult::Intercept(CompositorAction::CloseOverview);
                 }
                 if desktop.overview_is_open
+                    && !desktop.capture_picker_open
+                    && !desktop.is_selecting_region()
                     && !desktop.session_is_locked()
                     && !is_super
-                    && !modifiers.logo
+                    && !compositor_modifier.is_held(modifiers)
                 {
                     return FilterResult::Intercept(CompositorAction::IgnoreOverviewKey);
                 }
@@ -295,7 +299,9 @@ impl Desktop {
     ) {
         let pointer = self.seat.get_pointer().unwrap();
         let location = self.keep_pointer_on_a_monitor(pointer.current_location() + event.delta());
-        let under = if self.overview_is_open && !self.session_is_locked() {
+        let under = if self.capture_picker_open && !self.session_is_locked() {
+            self.capture_picker_surface_under(location)
+        } else if self.overview_is_open && !self.session_is_locked() {
             None
         } else {
             self.surface_under(location)
@@ -316,7 +322,9 @@ impl Desktop {
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
         self.apply_window_resize();
-        self.check_hot_spots(location);
+        if !self.capture_picker_open && !self.is_selecting_region() {
+            self.check_hot_spots(location);
+        }
         if self.is_selecting_region() {
             self.redraw_requested = true;
         }
@@ -337,7 +345,9 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: event.time_msec(),
         };
-        let under = if self.overview_is_open && !self.session_is_locked() {
+        let under = if self.capture_picker_open && !self.session_is_locked() {
+            self.capture_picker_surface_under(location)
+        } else if self.overview_is_open && !self.session_is_locked() {
             None
         } else {
             self.surface_under(location)
@@ -345,7 +355,9 @@ impl Desktop {
         pointer.motion(self, under, &motion_event);
         pointer.frame(self);
         self.apply_window_resize();
-        self.check_hot_spots(location);
+        if !self.capture_picker_open && !self.is_selecting_region() {
+            self.check_hot_spots(location);
+        }
         if self.is_selecting_region() {
             self.redraw_requested = true;
         }
@@ -360,7 +372,19 @@ impl Desktop {
         let button = event.button_code();
         let serial = SERIAL_COUNTER.next_serial();
 
-        if self.overview_is_open && !self.session_is_locked() {
+        if self.capture_picker_open
+            && self
+                .capture_picker_surface_under(pointer.current_location())
+                .is_none()
+        {
+            return;
+        }
+        if self.is_selecting_region() {
+            self.handle_region_selection_button(button, button_state);
+            return;
+        }
+
+        if self.overview_is_open && !self.capture_picker_open && !self.session_is_locked() {
             if button_state == ButtonState::Pressed {
                 self.swallowed_pointer_button = Some(button);
                 if button == EVDEV_LEFT_BUTTON {
@@ -378,10 +402,6 @@ impl Desktop {
                     }
                 }
             }
-            return;
-        }
-        if self.is_selecting_region() {
-            self.handle_region_selection_button(button, button_state);
             return;
         }
         if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {

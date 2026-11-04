@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -22,7 +22,9 @@ use smithay::{
     input::pointer::CursorIcon,
     output::Output,
     reexports::calloop::channel::{self, Event as ChannelEvent},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
+    wayland::shell::wlr_layer::Layer,
 };
 
 use crate::{
@@ -43,6 +45,7 @@ const DIMMING_OPACITY: f32 = 0.5;
 pub const DIMMING_COLOR: [f32; 4] = [0.0, 0.0, 0.0, DIMMING_OPACITY];
 const FULLY_OPAQUE: f32 = 1.0;
 const FROZEN_IMAGE_SCALE: i32 = 1;
+pub const CAPTURE_PICKER_NAMESPACE: &str = "champ-de-mars-capture-chooser";
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum RegionSelection {
@@ -115,8 +118,17 @@ pub fn freeze_screen_if_requested(desktop: &mut Desktop, renderer: &mut GlesRend
         .map(|output| freeze_output(desktop, renderer, output))
         .collect();
     match frozen_outputs {
-        Ok(frozen_outputs) => desktop.frozen_outputs = frozen_outputs,
-        Err(freeze_error) => tracing::warn!("failed to freeze the screen: {freeze_error}"),
+        Ok(frozen_outputs) => {
+            desktop.frozen_outputs = frozen_outputs;
+            if desktop.capture_picker_requested {
+                desktop.capture_picker_requested = false;
+                desktop.show_capture_controls();
+            }
+        }
+        Err(freeze_error) => {
+            tracing::warn!("failed to freeze the screen: {freeze_error}");
+            desktop.cancel_region_screenshot();
+        }
     }
 }
 
@@ -191,36 +203,92 @@ fn capture_region_to_png(
 
 impl Desktop {
     pub fn open_capture_controls(&mut self) {
+        if self.capture_picker_requested || self.capture_picker_open || self.is_selecting_region() {
+            return;
+        }
+        self.capture_picker_generation += 1;
+        self.capture_picker_requested = true;
+        self.region_freeze_requested = true;
+        self.redraw_requested = true;
+    }
+
+    pub fn capture_picker_surface_under(
+        &self,
+        location: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let (layer, _) = self.layer_under(location, &[Layer::Overlay])?;
+        if layer.namespace() != CAPTURE_PICKER_NAMESPACE {
+            return None;
+        }
+        self.surface_under_layers(location, &[Layer::Overlay])
+    }
+
+    fn show_capture_controls(&mut self) {
+        self.capture_picker_open = true;
+        let generation = self.capture_picker_generation;
         let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("panel/run-capture.sh");
         let child = Command::new(program)
+            .arg("--frozen-picker")
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .stdout(Stdio::piped())
+            .stdin(Stdio::piped())
             .spawn();
         let mut child = match child {
             Ok(child) => child,
             Err(error) => {
                 tracing::warn!("could not open capture controls: {error}");
+                self.capture_picker_open = false;
                 self.start_region_screenshot();
                 return;
             }
         };
+        self.capture_picker_pid = Some(child.id());
+        self.capture_picker_input = child.stdin.take();
         let Some(output) = child.stdout.take() else {
             let _ = child.kill();
             let _ = child.wait();
+            self.capture_picker_pid = None;
+            self.cancel_region_screenshot();
             return;
         };
         let (sender, receiver) = channel::channel::<String>();
-        if let Err(error) = self.loop_handle.insert_source(receiver, |event, _, desktop| {
-            if let ChannelEvent::Msg(choice) = event
-                && choice == "screenshot"
-                && !desktop.session_is_locked()
-            {
-                desktop.start_region_screenshot();
-            }
-        }) {
+        if let Err(error) = self
+            .loop_handle
+            .insert_source(receiver, move |event, _, desktop| {
+                if desktop.capture_picker_generation != generation {
+                    return;
+                }
+                match event {
+                    ChannelEvent::Msg(choice)
+                        if choice == "screenshot" && !desktop.session_is_locked() =>
+                    {
+                        desktop.capture_picker_open = false;
+                        desktop.capture_picker_pid = None;
+                        desktop.capture_picker_input = None;
+                        desktop.start_region_screenshot();
+                    }
+                    ChannelEvent::Msg(choice)
+                        if choice == "record" && !desktop.session_is_locked() =>
+                    {
+                        desktop.capture_picker_open = false;
+                        desktop.capture_recording_selected = true;
+                        desktop.start_region_screenshot();
+                    }
+                    ChannelEvent::Closed
+                        if desktop.capture_picker_open || desktop.capture_recording_selected =>
+                    {
+                        desktop.capture_picker_pid = None;
+                        desktop.cancel_region_screenshot();
+                    }
+                    _ => {}
+                }
+            })
+        {
             tracing::warn!("could not watch capture controls: {error}");
             let _ = child.kill();
             let _ = child.wait();
+            self.capture_picker_pid = None;
+            self.cancel_region_screenshot();
             return;
         }
         std::thread::spawn(move || {
@@ -243,12 +311,22 @@ impl Desktop {
 
     pub fn start_region_screenshot(&mut self) {
         self.region_selection = Some(RegionSelection::Choosing);
-        self.region_freeze_requested = true;
+        self.region_freeze_requested = self.frozen_outputs.is_empty();
         self.grab_cursor_icon = Some(CursorIcon::Crosshair);
         self.redraw_requested = true;
     }
 
     pub fn cancel_region_screenshot(&mut self) {
+        self.capture_picker_generation += 1;
+        self.capture_picker_requested = false;
+        self.capture_picker_open = false;
+        self.capture_recording_selected = false;
+        self.capture_picker_input = None;
+        if let Some(pid) = self.capture_picker_pid.take() {
+            unsafe {
+                libc::kill(pid as i32, libc::SIGTERM);
+            }
+        }
         self.region_selection = None;
         self.region_freeze_requested = false;
         self.frozen_outputs.clear();
@@ -270,9 +348,29 @@ impl Desktop {
             (Some(RegionSelection::Dragging { anchor }), ButtonState::Released) => {
                 self.region_selection = None;
                 self.grab_cursor_icon = None;
-                self.pending_screenshot = self.selected_region(anchor, pointer_location);
-                if self.pending_screenshot.is_none() {
+                let selected_region = self.selected_region(anchor, pointer_location);
+                if self.capture_recording_selected {
+                    self.capture_recording_selected = false;
                     self.frozen_outputs.clear();
+                    if let (Some(region), Some(mut input)) =
+                        (selected_region, self.capture_picker_input.take())
+                    {
+                        let geometry = format!(
+                            "{},{} {}x{}\n",
+                            region.loc.x, region.loc.y, region.size.w, region.size.h
+                        );
+                        if let Err(error) = input.write_all(geometry.as_bytes()) {
+                            tracing::warn!("could not start screen recording: {error}");
+                        }
+                        self.capture_picker_pid = None;
+                    } else {
+                        self.cancel_region_screenshot();
+                    }
+                } else {
+                    self.pending_screenshot = selected_region;
+                    if self.pending_screenshot.is_none() {
+                        self.frozen_outputs.clear();
+                    }
                 }
             }
             _ => {}

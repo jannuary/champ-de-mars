@@ -412,7 +412,12 @@ fn spawn_appearance_at(elapsed: Duration) -> SpawnAppearance {
 }
 
 pub fn closing_appearance(elapsed: Duration) -> SpawnAppearance {
-    spawn_appearance_at(SPAWN_ANIMATION_DURATION.saturating_sub(elapsed))
+    let progress = (elapsed.as_secs_f64() / SPAWN_ANIMATION_DURATION.as_secs_f64()).min(1.0);
+    let remaining = 1.0 - progress * progress;
+    SpawnAppearance {
+        scale: remaining,
+        alpha: remaining as f32,
+    }
 }
 
 pub fn spawn_appearance(window: &Window) -> Option<SpawnAppearance> {

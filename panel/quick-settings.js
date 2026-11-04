@@ -39,13 +39,25 @@ function run(argumentsList) {
 }
 
 function output(argumentsList) {
-    try {
-        const process = Gio.Subprocess.new(argumentsList, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
-        const [, text] = process.communicate_utf8(null, null);
-        return process.get_successful() ? text.trim() : '';
-    } catch (_) {
-        return '';
-    }
+    return new Promise((resolve) => {
+        try {
+            const process = Gio.Subprocess.new(argumentsList, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            process.communicate_utf8_async(null, null, (_process, result) => {
+                try {
+                    const [, text] = process.communicate_utf8_finish(result);
+                    resolve(process.get_successful() ? text.trim() : '');
+                } catch (_) {
+                    resolve('');
+                }
+            });
+        } catch (_) {
+            resolve('');
+        }
+    });
+}
+
+function airplaneModeIsOn(rfkillOutput) {
+    return rfkillOutput.split('\n').some((state) => state.trim() === 'blocked');
 }
 
 function image(iconName) {
@@ -132,6 +144,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     let animationTick = null;
     let animationProgress = 0;
     let menuIsOpening = false;
+    let whenMenuFinishesOpening = () => {};
     function cancelClose() {
         if (closeTimer === null) return;
         GLib.source_remove(closeTimer);
@@ -173,7 +186,8 @@ export function createQuickSettings(application, monitor, index, anchor, notific
             updateAnimation(animationProgress);
             if (elapsed < 1) return GLib.SOURCE_CONTINUE;
             animationTick = null;
-            if (!opening) menu.set_visible(false);
+            if (opening) whenMenuFinishesOpening();
+            else menu.set_visible(false);
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -322,8 +336,8 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         const nextIndex = (profiles.indexOf(powerProfiles.active_profile) + 1) % profiles.length;
         if (profiles.length) powerProfiles.active_profile = profiles[nextIndex];
     });
-    const airplane = button('airplane-mode-symbolic', 'Airplane Mode', () => {
-        const isBlocked = output(['rfkill', '--noheadings', '--output', 'SOFT']).split('\n').some((state) => state.trim() === 'blocked');
+    const airplane = button('airplane-mode-symbolic', 'Airplane Mode', async () => {
+        const isBlocked = airplaneModeIsOn(await output(['rfkill', '--noheadings', '--output', 'SOFT']));
         run(['rfkill', isBlocked ? 'unblock' : 'block', 'all']);
     });
     const expandedToggleButtons = [wired.widget, wifi.widget, bluetoothButton, power, night, dark, airplane];
@@ -545,6 +559,43 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     }
     notifications.subscribe(refreshNotifications);
 
+    let commandStateBeingRead = false;
+    async function readCommandState() {
+        if (commandStateBeingRead) return;
+        commandStateBeingRead = true;
+        try {
+            const [rfkillOutput, currentBrightness, maximumBrightness, volumeOutput, mediaOutput] = await Promise.all([
+                output(['rfkill', '--noheadings', '--output', 'SOFT']),
+                brightnessAvailable ? output(['brightnessctl', 'get']) : '',
+                brightnessAvailable ? output(['brightnessctl', 'max']) : '',
+                output(['wpctl', 'get-volume', AUDIO_SINK]),
+                output(['playerctl', 'metadata', '--format', MEDIA_FORMAT]),
+            ]);
+            const airplaneActive = airplaneModeIsOn(rfkillOutput);
+            appendClass(airplane, 'quick-active', airplaneActive);
+            appendClass(compactAirplane, 'quick-active', airplaneActive);
+            const maximum = Number(maximumBrightness);
+            if (brightnessAvailable && maximum > 0) {
+                brightnessBeingChanged = true;
+                brightness.set_value(Number(currentBrightness) / maximum);
+                brightnessBeingChanged = false;
+            }
+            const level = Number(volumeOutput.match(/Volume:\s*([\d.]+)/)?.[1] ?? 0);
+            volumeBeingChanged = true;
+            volume.set_value(Math.min(1, level));
+            volumeBeingChanged = false;
+            const metadata = mediaOutput.split('\t');
+            media.set_visible(Boolean(metadata[1]));
+            mediaTitle.set_label(metadata[1] ?? '');
+            mediaArtist.set_label(metadata[2] ?? '');
+            playIcon.set_from_icon_name(metadata[0] === 'Playing' ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic');
+            updateCover(metadata[3] ?? '', metadata[4] ?? '');
+        } catch (error) {
+            logError(error);
+        } finally {
+            commandStateBeingRead = false;
+        }
+    }
     const refresh = () => {
         if (!menu.get_visible()) return GLib.SOURCE_CONTINUE;
         arrangeToggles();
@@ -566,30 +617,13 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         appendClass(dark, 'quick-active', interfaceSettings.get_string('color-scheme') === 'prefer-dark');
         appendClass(compactDark, 'quick-active', interfaceSettings.get_string('color-scheme') === 'prefer-dark');
         appendClass(night, 'quick-active', colorSettings.get_boolean('night-light-enabled'));
-        const airplaneActive = output(['rfkill', '--noheadings', '--output', 'SOFT']).split('\n').some((state) => state.trim() === 'blocked');
-        appendClass(airplane, 'quick-active', airplaneActive);
-        appendClass(compactAirplane, 'quick-active', airplaneActive);
-        if (brightnessAvailable) {
-            const current = Number(output(['brightnessctl', 'get']));
-            const maximum = Number(output(['brightnessctl', 'max']));
-            brightnessBeingChanged = true;
-            if (maximum > 0) brightness.set_value(current / maximum);
-            brightnessBeingChanged = false;
-        }
         appendClass(compactNight, 'quick-active', colorSettings.get_boolean('night-light-enabled'));
-        const volumeOutput = output(['wpctl', 'get-volume', AUDIO_SINK]);
-        const level = Number(volumeOutput.match(/Volume:\s*([\d.]+)/)?.[1] ?? 0);
-        volumeBeingChanged = true;
-        volume.set_value(Math.min(1, level));
-        volumeBeingChanged = false;
-        const metadata = output(['playerctl', 'metadata', '--format', MEDIA_FORMAT]).split('\t');
-        media.set_visible(Boolean(metadata[1]));
-        mediaTitle.set_label(metadata[1] ?? '');
-        mediaArtist.set_label(metadata[2] ?? '');
-        playIcon.set_from_icon_name(metadata[0] === 'Playing' ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic');
-        updateCover(metadata[3] ?? '', metadata[4] ?? '');
+        // Starting the helper processes still costs the main loop a few milliseconds
+        // each, so it waits until the menu has finished opening.
+        if (animationProgress >= 1) readCommandState();
         return GLib.SOURCE_CONTINUE;
     };
+    whenMenuFinishesOpening = readCommandState;
     menu.connect('notify::visible', refresh);
     refresh();
     GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_SECONDS, refresh);

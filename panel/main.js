@@ -118,15 +118,26 @@ function keyboardLayoutLabel() {
     return label;
 }
 
-function commandOutput(commandLine) {
-    const [, standardOutput] = GLib.spawn_command_line_sync(commandLine);
-    return new TextDecoder().decode(standardOutput).trim();
+function commandOutput(argumentsList, callback) {
+    try {
+        const process = Gio.Subprocess.new(argumentsList, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        process.communicate_utf8_async(null, null, (_process, result) => {
+            let text = '';
+            try {
+                text = process.communicate_utf8_finish(result)[1]?.trim() ?? '';
+            } catch (_) {}
+            callback(text);
+        });
+    } catch (_) {
+        callback('');
+    }
 }
 
 function volumeIcon() {
     const icon = new Gtk.Image({ css_classes: ['panel-icon'] });
-    const refresh = () => {
-        const output = commandOutput(`wpctl get-volume ${SINK}`);
+    let reading = false;
+    const showVolume = (output) => {
+        reading = false;
         const level = parseFloat(output.match(/Volume:\s*([\d.]+)/)?.[1] ?? '0');
         const muted = output.includes('[MUTED]');
         let iconName = 'audio-volume-high-symbolic';
@@ -134,6 +145,11 @@ function volumeIcon() {
         else if (level < VOLUME_LOW_LEVEL) iconName = 'audio-volume-low-symbolic';
         else if (level < VOLUME_HIGH_LEVEL) iconName = 'audio-volume-medium-symbolic';
         icon.set_from_icon_name(iconName);
+    };
+    const refresh = () => {
+        if (reading) return;
+        reading = true;
+        commandOutput(['wpctl', 'get-volume', SINK], showVolume);
     };
     refresh();
     GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, VOLUME_REFRESH_SECONDS, () => {

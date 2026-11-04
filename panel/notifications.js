@@ -21,6 +21,7 @@ export class Notifications {
     constructor() {
         this.items = [];
         this.listeners = new Set();
+        this.arrivalListeners = new Set();
         this.nextId = 1;
         this.available = false;
         this.exported = Gio.DBusExportedObject.wrapJSObject(notificationInterface, this);
@@ -33,6 +34,10 @@ export class Notifications {
     subscribe(listener) {
         this.listeners.add(listener);
         listener();
+    }
+
+    subscribeToArrivals(listener) {
+        this.arrivalListeners.add(listener);
     }
 
     changed() {
@@ -51,9 +56,11 @@ export class Notifications {
         const existing = this.items.find((item) => item.id === replacesId);
         const id = existing?.id ?? this.nextId++;
         this.items = this.items.filter((item) => item.id !== id);
-        this.items.unshift({ id, applicationName, icon, summary, body, actions, receivedAt: GLib.DateTime.new_now_local() });
+        const notification = { id, applicationName, icon, summary, body, actions, receivedAt: GLib.DateTime.new_now_local(), expiry, urgency: hints.urgency?.deep_unpack() ?? 1 };
+        this.items.unshift(notification);
         this.items = this.items.slice(0, MAXIMUM_NOTIFICATIONS);
         this.changed();
+        this.arrivalListeners.forEach((listener) => listener(notification));
         return id;
     }
 

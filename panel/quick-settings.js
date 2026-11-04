@@ -68,7 +68,7 @@ function textLabel(text, cssClass) {
     return new Gtk.Label({ label: text, xalign: 0, hexpand: true, ellipsize: 3, css_classes: [cssClass] });
 }
 
-function notificationCard(notification, notifications) {
+export function notificationCard(notification, notifications) {
     const card = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 5, css_classes: ['notification-card'] });
     const header = new Gtk.Box({ spacing: 7 });
     header.append(image(notification.icon || 'dialog-information-symbolic'));

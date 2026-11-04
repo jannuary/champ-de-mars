@@ -10,6 +10,7 @@ import Pango from 'gi://Pango?version=1.0';
 
 import { Notifications } from './notifications.js';
 import { createQuickSettings } from './quick-settings.js';
+import { createNotificationPopups } from './notification-popups.js';
 
 const APPLICATION_ID = 'app.champdemars.panel';
 const PIECE_NAMESPACE_PREFIX = 'champ-de-mars-panel';
@@ -267,7 +268,9 @@ function monitorsOfDisplay() {
 
 application.connect('activate', () => {
     const notifications = new Notifications();
-    monitorsOfDisplay().forEach((gdkMonitor, index) => {
+    const monitors = monitorsOfDisplay();
+    if (monitors.length > 0) createNotificationPopups(application, monitors[0], notifications);
+    monitors.forEach((gdkMonitor, index) => {
         const connector = gdkMonitor.get_connector();
         pieceWindow(gdkMonitor, `left-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.LEFT, [workspaceBox(connector)]);
         const status = new Gtk.Box({ spacing: 12, css_classes: ['panel-status'] });

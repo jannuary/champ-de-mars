@@ -25,6 +25,8 @@ const ALBUM_ART_SIZE_PIXELS = 56;
 const SLIDER_HEIGHT_PIXELS = 40;
 const SECTION_TRANSITION_MILLISECONDS = 180;
 const MAXIMUM_SUMMARY_LINES = 2;
+const MAXIMUM_NOTIFICATION_LIST_HEIGHT_PIXELS = 420;
+const MENU_HORIZONTAL_PADDING_PIXELS = 36;
 const ICON_SIZE_PIXELS = 16;
 const MAXIMUM_VISIBLE_NETWORKS = 8;
 
@@ -196,10 +198,13 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     anchorMotion.connect('leave', scheduleClose);
     anchor.add_controller(anchorMotion);
     const overlayMotion = new Gtk.EventControllerMotion();
+    function pointerIsOverMenu(x, y) {
+        const [available, bounds] = root.compute_bounds(overlay);
+        return available && bounds.contains_point(new Graphene.Point({ x, y }));
+    }
     function updateHover(_controller, x, y) {
         const width = overlay.get_allocated_width();
-        const overMenu = x >= width - MENU_SIDE_MARGIN_PIXELS - root.get_allocated_width()
-            && y >= MENU_TOP_MARGIN_PIXELS && y < MENU_TOP_MARGIN_PIXELS + root.get_allocated_height();
+        const overMenu = pointerIsOverMenu(x, y);
         const overAnchor = x >= width - anchor.get_allocated_width() - STATUS_HOVER_PADDING_PIXELS * 2
             && y < MENU_TOP_MARGIN_PIXELS;
         if (overMenu || overAnchor) cancelClose();
@@ -214,8 +219,8 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     background.add_controller(backgroundClick);
     const outsideMenuClick = new Gtk.GestureClick();
     outsideMenuClick.connect('pressed', (_gesture, _pressCount, x, y) => {
-        const menuLeft = overlay.get_allocated_width() - MENU_SIDE_MARGIN_PIXELS - root.get_allocated_width();
-        if (x < menuLeft || y >= root.get_allocated_height()) closeMenu();
+        const [available, point] = animationContainer.compute_point(overlay, new Graphene.Point({ x, y }));
+        if (available && !pointerIsOverMenu(point.x, point.y)) closeMenu();
     });
     animationContainer.add_controller(outsideMenuClick);
 
@@ -515,7 +520,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     expandSettings.connect('clicked', () => { notificationsExpanded = false; refreshNotifications(); });
     root.append(expandSettings);
     const notificationList = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 10 });
-    const scroll = new Gtk.ScrolledWindow({ child: notificationList, hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC, max_content_height: 420, propagate_natural_height: true });
+    const scroll = new Gtk.ScrolledWindow({ child: notificationList, hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC, max_content_height: MAXIMUM_NOTIFICATION_LIST_HEIGHT_PIXELS, propagate_natural_height: true });
     root.append(scroll);
     const expandNotifications = new Gtk.Button({ halign: Gtk.Align.CENTER, css_classes: ['expand-button'] });
     expandNotifications.connect('clicked', () => { notificationsExpanded = true; refreshNotifications(); });
@@ -534,6 +539,9 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         if (visibleItems.length === 0) {
             notificationList.append(new Gtk.Label({ label: notifications.available ? 'No notifications' : 'Notifications unavailable', css_classes: ['empty-notifications'] }));
         }
+        const contentWidth = Math.max(1, (root.get_allocated_width() || MENU_WIDTH_PIXELS) - MENU_HORIZONTAL_PADDING_PIXELS);
+        const [, naturalHeight] = notificationList.measure(Gtk.Orientation.VERTICAL, contentWidth);
+        scroll.set_min_content_height(Math.min(naturalHeight, MAXIMUM_NOTIFICATION_LIST_HEIGHT_PIXELS));
     }
     notifications.subscribe(refreshNotifications);
 

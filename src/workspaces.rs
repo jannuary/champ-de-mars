@@ -47,9 +47,10 @@ impl WindowSwapAnimation {
     /// both finish together.
     pub fn alongside_opening_window(
         starting_positions: Vec<(Window, Point<i32, Logical>)>,
+        start_delay: Duration,
     ) -> Self {
         Self {
-            started_at: Instant::now(),
+            started_at: Instant::now() + start_delay,
             starting_positions,
             pace: GlidePace::AlongsideOpeningWindow,
         }
@@ -410,7 +411,7 @@ impl Desktop {
         }
         let shown_before = self.shown_window_positions(monitor_index, &window);
         self.retile_monitor(monitor_index);
-        self.glide_aside_from_shown_positions(monitor_index, shown_before);
+        self.glide_aside_from_shown_positions(monitor_index, shown_before, Duration::ZERO);
 
         let monitor = &self.monitors[monitor_index];
         let overflowed_to = monitor
@@ -450,6 +451,7 @@ impl Desktop {
         &mut self,
         monitor_index: usize,
         shown_before: Vec<(Window, Point<i32, Logical>)>,
+        start_delay: Duration,
     ) {
         let starting_positions: Vec<_> = shown_before
             .into_iter()
@@ -463,7 +465,7 @@ impl Desktop {
             return;
         }
         self.monitors[monitor_index].window_swap_animation = Some(
-            WindowSwapAnimation::alongside_opening_window(starting_positions),
+            WindowSwapAnimation::alongside_opening_window(starting_positions, start_delay),
         );
         self.redraw_requested = true;
     }

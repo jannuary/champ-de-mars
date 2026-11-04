@@ -178,9 +178,13 @@ export function createQuickSettings(application, monitor, index, anchor, notific
             if (!opening) menu.set_visible(false);
             return;
         }
-        const startedAt = GLib.get_monotonic_time();
-        animationTick = animationContainer.add_tick_callback(() => {
-            const elapsed = Math.min(1, (GLib.get_monotonic_time() - startedAt) / duration);
+        // The clock starts at the first frame that is drawn, not when the menu is asked to
+        // open, so mapping the surface and laying out the menu don't eat into the animation.
+        let startedAt = null;
+        animationTick = animationContainer.add_tick_callback((_widget, frameClock) => {
+            const frameTime = frameClock.get_frame_time();
+            startedAt ??= frameTime;
+            const elapsed = Math.min(1, (frameTime - startedAt) / duration);
             const eased = 1 - Math.pow(1 - elapsed, 3);
             animationProgress = startProgress + (targetProgress - startProgress) * eased;
             updateAnimation(animationProgress);

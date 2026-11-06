@@ -16,6 +16,7 @@ use smithay::{
 
 use crate::{
     custom_shortcuts::media_key_command,
+    pointer_constraints::{PointerConstraintEffect, clamp_into},
     state::Desktop,
     tiling::{Direction, Side},
     workspaces::{MonitorDirection, WorkspaceTarget},
@@ -337,7 +338,16 @@ impl Desktop {
         event: Backend::PointerMotionEvent,
     ) {
         let pointer = self.seat.get_pointer().unwrap();
-        let location = self.keep_pointer_on_a_monitor(pointer.current_location() + event.delta());
+        let previous_location = pointer.current_location();
+        let constraint = self.pointer_constraint_effect_at(previous_location);
+        let location = match &constraint {
+            Some(PointerConstraintEffect::Locked) => previous_location,
+            Some(PointerConstraintEffect::ConfinedTo(bounds)) => {
+                clamp_into(previous_location + event.delta(), *bounds)
+            }
+            None => self.keep_pointer_on_a_monitor(previous_location + event.delta()),
+        };
+        let pointer_is_locked = matches!(constraint, Some(PointerConstraintEffect::Locked));
         let under = if self.capture_picker_open && !self.session_is_locked() {
             self.capture_picker_surface_under(location)
         } else if self.overview_is_open && !self.session_is_locked() {
@@ -351,7 +361,9 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: event.time_msec(),
         };
-        pointer.motion(self, under.clone(), &motion_event);
+        if !pointer_is_locked {
+            pointer.motion(self, under.clone(), &motion_event);
+        }
 
         let relative_motion_event = RelativeMotionEvent {
             delta: event.delta(),
@@ -360,6 +372,7 @@ impl Desktop {
         };
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
+        self.refresh_pointer_constraint();
         self.apply_window_resize();
         if !self.capture_picker_open && !self.is_selecting_region() {
             self.check_hot_spots(location);
@@ -376,8 +389,30 @@ impl Desktop {
         let Some(all_monitors) = self.bounds_of_all_monitors() else {
             return;
         };
-        let location = event.position_transformed(all_monitors.size);
+        let host_location = event.position_transformed(all_monitors.size);
+        let previous_host_location = self.last_absolute_pointer_location.replace(host_location);
         let pointer = self.seat.get_pointer().unwrap();
+        let constraint = self.pointer_constraint_effect_at(pointer.current_location());
+        let location = match &constraint {
+            Some(PointerConstraintEffect::Locked) => pointer.current_location(),
+            Some(PointerConstraintEffect::ConfinedTo(bounds)) => clamp_into(host_location, *bounds),
+            None => host_location,
+        };
+        if matches!(constraint, Some(PointerConstraintEffect::Locked)) {
+            let delta = host_location - previous_host_location.unwrap_or(host_location);
+            let under = self.surface_under(location);
+            pointer.relative_motion(
+                self,
+                under,
+                &RelativeMotionEvent {
+                    delta,
+                    delta_unaccel: delta,
+                    utime: event.time(),
+                },
+            );
+            pointer.frame(self);
+            return;
+        }
 
         let motion_event = MotionEvent {
             location,
@@ -393,6 +428,7 @@ impl Desktop {
         };
         pointer.motion(self, under, &motion_event);
         pointer.frame(self);
+        self.refresh_pointer_constraint();
         self.apply_window_resize();
         if !self.capture_picker_open && !self.is_selecting_region() {
             self.check_hot_spots(location);

@@ -347,12 +347,12 @@ impl SeatHandler for Desktop {
         set_data_device_focus(&self.display_handle, seat, focused_client);
         let text_input = seat.text_input();
         text_input.leave();
-        text_input.set_focus(
-            focused
-                .and_then(WaylandFocus::wl_surface)
-                .map(|surface| surface.into_owned()),
-        );
+        let focused_surface = focused
+            .and_then(WaylandFocus::wl_surface)
+            .map(|surface| surface.into_owned());
+        text_input.set_focus(focused_surface.clone());
         text_input.enter();
+        self.refresh_pointer_constraint_for_keyboard_focus(focused_surface);
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {

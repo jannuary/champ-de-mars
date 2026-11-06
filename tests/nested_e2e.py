@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 from PIL import Image, ImageChops
 
 from session_e2e import BACKGROUND_PIXEL, write_wallpaper_wider_than_display
-from wayland_wire import PRIVILEGED_INTERFACES, InputMethodClient, WaylandConnection, globals_of_a_sandboxed_client, try_to_unlock_with_a_refused_lock
+from wayland_wire import PRIVILEGED_INTERFACES, InputMethodClient, PointerConstraintClient, WaylandConnection, globals_of_a_sandboxed_client, try_to_unlock_with_a_refused_lock
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 COMPOSITOR_BINARY = REPOSITORY_ROOT / "target" / "release" / "champ-de-mars"
@@ -109,6 +109,13 @@ SETTLED_ALLOWING_TEXT_CURSOR_BLINK_MAXIMUM_DIFFERENCE_RATIO = 0.001
 MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM_SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/e2e/"
 CUSTOM_SHORTCUT_MARKER_NAME = "custom-shortcut-ran"
+POINTER_LOCK_WINDOW_SIZE = 200
+POINTER_LOCK_WINDOW_COLOR = (0, 0, 255)
+POINTER_LOCK_WINDOW_ARGB = bytes([255, 0, 0, 255])
+POINTER_LOCK_TEST_DISTANCE_PIXELS = 40
+POINTER_LOCK_RELEASED_TEST_DISTANCE_PIXELS = 20
+POINTER_LOCK_DISTANCE_TOLERANCE_PIXELS = 4
+POINTER_LOCK_COLOR_TOLERANCE = 8
 INPUT_METHOD_TEXT = "héllo"
 INPUT_METHOD_POPUP_WIDTH = 120
 INPUT_METHOD_POPUP_HEIGHT = 40
@@ -1051,6 +1058,55 @@ def check_input_method(scenario: Scenario) -> None:
     input_method.close()
 
 
+def bounds_of_color(screen: Image.Image, color: tuple[int, int, int]) -> tuple[int, int, int, int] | None:
+    difference = ImageChops.difference(screen, Image.new("RGB", screen.size, color)).convert("L")
+    return difference.point(lambda value: 255 if value < POINTER_LOCK_COLOR_TOLERANCE else 0).getbbox()
+
+
+def check_pointer_lock(scenario: Scenario) -> None:
+    window = PointerConstraintClient(
+        compositor_socket_path(), POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_ARGB
+    )
+    screen = scenario.wait_until(
+        "a window that locks the pointer opens",
+        lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is not None,
+    )
+    center = center_of(bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR))
+    move_pointer(center)
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    window.lock()
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while not window.constraint_is_active:
+        if time.monotonic() > deadline:
+            raise RuntimeError("the pointer lock was never activated for the focused window")
+        time.sleep(POLL_INTERVAL_SECONDS)
+        window.update()
+    window.forget_motion()
+    move_pointer_in_steps(center, (center[0] + POINTER_LOCK_TEST_DISTANCE_PIXELS, center[1]))
+    window.update()
+    moved_while_locked = window.pointer_motion_count
+    relative_distance = window.relative_motion[0]
+    if moved_while_locked or abs(relative_distance - POINTER_LOCK_TEST_DISTANCE_PIXELS) > POINTER_LOCK_DISTANCE_TOLERANCE_PIXELS:
+        raise RuntimeError(f"a locked pointer should stay put and report {POINTER_LOCK_TEST_DISTANCE_PIXELS} px of relative motion, but moved {moved_while_locked} times and reported {relative_distance}")
+    print(f"ok: a locked pointer stays put and reports {relative_distance} px of relative motion", flush=True)
+    window.release()
+    window.forget_motion()
+    move_pointer_in_steps(
+        (center[0] + POINTER_LOCK_TEST_DISTANCE_PIXELS, center[1]),
+        (center[0] + POINTER_LOCK_RELEASED_TEST_DISTANCE_PIXELS, center[1]),
+    )
+    window.update()
+    if not window.pointer_motion_count:
+        raise RuntimeError("the pointer should move again once the lock is released")
+    print("ok: the pointer moves again after the lock is released", flush=True)
+    window.close()
+    scenario.wait_until(
+        "the pointer lock window closes",
+        lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is None,
+    )
+
+
 def check_screen_capture(scenario: Scenario) -> None:
     capture_directory = scenario.work_directory
     region = GRIM_REGION_IN_RIGHT_MONITOR
@@ -1635,6 +1691,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     move_pointer(LEFT_MONITOR_CENTER)
     check_typing_survives_a_super_chord()
     check_input_method(scenario)
+    check_pointer_lock(scenario)
 
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled(

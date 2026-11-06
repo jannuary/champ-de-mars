@@ -28,7 +28,7 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Logical, Rectangle},
+    utils::{Logical, Point, Rectangle},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
         cursor_shape::CursorShapeManagerState,
@@ -122,6 +122,7 @@ pub struct Desktop {
     pub rounded_corners: Option<Option<GlesTexProgram>>,
     pub foreground_program: Option<Option<GlesTexProgram>>,
     pub published_keyboard_layout: Option<u32>,
+    pub last_absolute_pointer_location: Option<Point<f64, Logical>>,
     pub workspace_protocol: WorkspaceProtocolState,
     pub panel_styles: HashMap<String, PanelStyle>,
     pub last_panel_sample: Option<Instant>,
@@ -189,6 +190,7 @@ impl Desktop {
         IdleInhibitManagerState::new::<Desktop>(&display_handle);
         advertise_output_scale_protocols(&display_handle);
         crate::protocols::advertise_input_method_protocols(&display_handle);
+        crate::pointer_constraints::advertise_pointer_constraint_protocols(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
 
@@ -235,6 +237,7 @@ impl Desktop {
             rounded_corners: None,
             foreground_program: None,
             published_keyboard_layout: None,
+            last_absolute_pointer_location: None,
             workspace_protocol: WorkspaceProtocolState::default(),
             panel_styles: HashMap::new(),
             last_panel_sample: None,

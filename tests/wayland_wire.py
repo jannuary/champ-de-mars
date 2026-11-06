@@ -35,6 +35,22 @@ INPUT_METHOD_ACTIVATE = 0
 INPUT_METHOD_SURROUNDING_TEXT = 2
 INPUT_METHOD_DONE = 5
 BYTES_PER_PIXEL = 4
+WL_SEAT_GET_POINTER = 0
+WL_POINTER_MOTION = 2
+XDG_WM_BASE_GET_XDG_SURFACE = 2
+XDG_WM_BASE_PONG = 3
+XDG_WM_BASE_PING = 0
+XDG_SURFACE_GET_TOPLEVEL = 1
+XDG_SURFACE_ACK_CONFIGURE = 4
+XDG_SURFACE_CONFIGURE = 0
+POINTER_CONSTRAINTS_LOCK_POINTER = 1
+POINTER_CONSTRAINT_PERSISTENT_LIFETIME = 2
+POINTER_CONSTRAINT_DESTROY = 0
+POINTER_CONSTRAINT_ACTIVATED = 0
+RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER = 1
+RELATIVE_POINTER_MOTION = 0
+NO_OBJECT = 0
+FIXED_POINT_UNITS_PER_PIXEL = 256
 
 HEADER_BYTES = 8
 WORD_BYTES = 4
@@ -46,6 +62,8 @@ FIRST_CLIENT_OBJECT_ID = 2
 SESSION_LOCK_MANAGER_INTERFACE = "ext_session_lock_manager_v1"
 SECURITY_CONTEXT_MANAGER_INTERFACE = "wp_security_context_manager_v1"
 INPUT_METHOD_MANAGER_INTERFACE = "zwp_input_method_manager_v2"
+POINTER_CONSTRAINTS_INTERFACE = "zwp_pointer_constraints_v1"
+RELATIVE_POINTER_MANAGER_INTERFACE = "zwp_relative_pointer_manager_v1"
 VIRTUAL_KEYBOARD_MANAGER_INTERFACE = "zwp_virtual_keyboard_manager_v1"
 PRIVILEGED_INTERFACES = {
     INPUT_METHOD_MANAGER_INTERFACE,
@@ -250,6 +268,92 @@ class InputMethodClient:
         self.client.send(surface_id, WL_SURFACE_COMMIT)
         self.client.round_trip()
         os.close(memory)
+
+    def close(self) -> None:
+        self.client.close()
+
+
+class PointerConstraintClient:
+    def __init__(self, socket_path: Path, width: int, height: int, argb_pixel: bytes) -> None:
+        self.client = WaylandConnection(socket_path)
+        self.wm_base_id = self.client.bind("xdg_wm_base")
+        compositor_id = self.client.bind("wl_compositor")
+        shm_id = self.client.bind("wl_shm")
+        seat_id = self.client.bind("wl_seat")
+        self.constraints_id = self.client.bind(POINTER_CONSTRAINTS_INTERFACE)
+        relative_manager_id = self.client.bind(RELATIVE_POINTER_MANAGER_INTERFACE)
+        self.pointer_id = self.client.new_object_id()
+        self.client.send(seat_id, WL_SEAT_GET_POINTER, struct.pack("<I", self.pointer_id))
+        self.relative_pointer_id = self.client.new_object_id()
+        self.client.send(relative_manager_id, RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER, struct.pack("<II", self.relative_pointer_id, self.pointer_id))
+        self.surface_id = self.client.new_object_id()
+        self.client.send(compositor_id, WL_COMPOSITOR_CREATE_SURFACE, struct.pack("<I", self.surface_id))
+        self.xdg_surface_id = self.client.new_object_id()
+        self.client.send(self.wm_base_id, XDG_WM_BASE_GET_XDG_SURFACE, struct.pack("<II", self.xdg_surface_id, self.surface_id))
+        toplevel_id = self.client.new_object_id()
+        self.client.send(self.xdg_surface_id, XDG_SURFACE_GET_TOPLEVEL, struct.pack("<I", toplevel_id))
+        self.client.send(self.surface_id, WL_SURFACE_COMMIT)
+        self.constraint_id = 0
+        self.constraint_is_active = False
+        self.pointer_motion_count = 0
+        self.relative_motion = (0.0, 0.0)
+        self.handle_events(self.client.round_trip(), then_map_with=(shm_id, width, height, argb_pixel))
+
+    def handle_events(self, events: list[tuple[int, int, bytes]], then_map_with: tuple[int, int, int, bytes] | None = None) -> None:
+        for object_id, opcode, arguments in events:
+            if object_id == self.wm_base_id and opcode == XDG_WM_BASE_PING:
+                self.client.send(self.wm_base_id, XDG_WM_BASE_PONG, arguments)
+            if object_id == self.xdg_surface_id and opcode == XDG_SURFACE_CONFIGURE:
+                self.client.send(self.xdg_surface_id, XDG_SURFACE_ACK_CONFIGURE, arguments)
+                if then_map_with is not None:
+                    self.attach_buffer(*then_map_with)
+                    then_map_with = None
+            if object_id == self.constraint_id and opcode == POINTER_CONSTRAINT_ACTIVATED:
+                self.constraint_is_active = True
+            if object_id == self.constraint_id and opcode == POINTER_CONSTRAINT_ACTIVATED + 1:
+                self.constraint_is_active = False
+            if object_id == self.pointer_id and opcode == WL_POINTER_MOTION:
+                self.pointer_motion_count += 1
+            if object_id == self.relative_pointer_id and opcode == RELATIVE_POINTER_MOTION:
+                delta_x, delta_y = struct.unpack_from("<ii", arguments, 8)
+                self.relative_motion = (
+                    self.relative_motion[0] + delta_x / FIXED_POINT_UNITS_PER_PIXEL,
+                    self.relative_motion[1] + delta_y / FIXED_POINT_UNITS_PER_PIXEL,
+                )
+
+    def attach_buffer(self, shm_id: int, width: int, height: int, argb_pixel: bytes) -> None:
+        stride = width * BYTES_PER_PIXEL
+        memory = os.memfd_create("pointer-constraint-window")
+        os.write(memory, argb_pixel * (width * height))
+        pool_id = self.client.new_object_id()
+        self.client.send(shm_id, WL_SHM_CREATE_POOL, struct.pack("<Ii", pool_id, stride * height), [memory])
+        buffer_id = self.client.new_object_id()
+        self.client.send(pool_id, WL_SHM_POOL_CREATE_BUFFER, struct.pack("<IiiiiI", buffer_id, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888))
+        self.client.send(self.surface_id, WL_SURFACE_ATTACH, struct.pack("<Iii", buffer_id, 0, 0))
+        self.client.send(self.surface_id, WL_SURFACE_COMMIT)
+        os.close(memory)
+
+    def constrain(self, request: int) -> None:
+        self.constraint_id = self.client.new_object_id()
+        arguments = struct.pack("<IIIII", self.constraint_id, self.surface_id, self.pointer_id, NO_OBJECT, POINTER_CONSTRAINT_PERSISTENT_LIFETIME)
+        self.client.send(self.constraints_id, request, arguments)
+        self.update()
+
+    def lock(self) -> None:
+        self.constrain(POINTER_CONSTRAINTS_LOCK_POINTER)
+
+    def release(self) -> None:
+        self.client.send(self.constraint_id, POINTER_CONSTRAINT_DESTROY)
+        self.constraint_is_active = False
+        self.update()
+
+    def update(self) -> None:
+        self.handle_events(self.client.round_trip())
+
+    def forget_motion(self) -> None:
+        self.update()
+        self.pointer_motion_count = 0
+        self.relative_motion = (0.0, 0.0)
 
     def close(self) -> None:
         self.client.close()

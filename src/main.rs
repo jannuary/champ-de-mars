@@ -18,6 +18,7 @@ mod nested;
 mod output_scale;
 mod overview;
 mod panel;
+mod pointer_constraints;
 mod presentation;
 mod protocols;
 mod render;

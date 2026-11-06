@@ -164,6 +164,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
 - Going idle only draws black: the monitors stay powered on. GNOME's automatic suspend settings aren't followed, and apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
 - An input method's candidate popup can't be clicked, and it isn't moved to stay on screen, so near the bottom of a monitor it can run off the edge. Pick candidates with the keyboard.
+- In a window, the desktop around it only reports where the pointer is, not how far it moved, so a locked pointer reports that movement but can't keep the desktop's own cursor still.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.
 
@@ -213,7 +214,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [ ] Touchpad gestures and `pointer-gestures`
 - [ ] Touchscreens
 - [ ] Drawing tablets
-- [ ] `pointer-constraints` and `relative-pointer`, which games and 3D tools need to lock the pointer
+- [x] `pointer-constraints` and `relative-pointer`, so games and 3D tools can lock or confine the pointer. A constraint only takes effect while the app has the keyboard and the pointer is over it, and ends when focus moves, the overview opens or the session locks
 - [ ] `keyboard-shortcuts-inhibit`, for virtual machines and remote desktops
 - [x] `text-input` and `input-method`, for typing Chinese, Japanese, Korean and emoji pickers, with the candidate popup drawn under the text cursor
 - [x] `virtual-keyboard`, which input methods such as fcitx5 use to pass keys through

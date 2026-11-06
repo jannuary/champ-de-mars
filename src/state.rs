@@ -188,6 +188,7 @@ impl Desktop {
         SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);
         IdleInhibitManagerState::new::<Desktop>(&display_handle);
         advertise_output_scale_protocols(&display_handle);
+        crate::protocols::advertise_input_method_protocols(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
 

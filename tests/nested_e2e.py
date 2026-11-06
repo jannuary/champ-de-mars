@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 from PIL import Image, ImageChops
 
 from session_e2e import BACKGROUND_PIXEL, write_wallpaper_wider_than_display
-from wayland_wire import PRIVILEGED_INTERFACES, WaylandConnection, globals_of_a_sandboxed_client, try_to_unlock_with_a_refused_lock
+from wayland_wire import PRIVILEGED_INTERFACES, InputMethodClient, WaylandConnection, globals_of_a_sandboxed_client, try_to_unlock_with_a_refused_lock
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 COMPOSITOR_BINARY = REPOSITORY_ROOT / "target" / "release" / "champ-de-mars"
@@ -109,6 +109,12 @@ SETTLED_ALLOWING_TEXT_CURSOR_BLINK_MAXIMUM_DIFFERENCE_RATIO = 0.001
 MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM_SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/e2e/"
 CUSTOM_SHORTCUT_MARKER_NAME = "custom-shortcut-ran"
+INPUT_METHOD_TEXT = "héllo"
+INPUT_METHOD_POPUP_WIDTH = 120
+INPUT_METHOD_POPUP_HEIGHT = 40
+INPUT_METHOD_POPUP_COLOR = (255, 0, 0)
+INPUT_METHOD_POPUP_ARGB = bytes([0, 0, 255, 255])
+INPUT_METHOD_POPUP_MINIMUM_PIXELS = 1000
 MEDIA_COMMAND_LOG_NAME = "media-commands.log"
 FAKE_MEDIA_COMMANDS_DIRECTORY_NAME = "fake-media-commands"
 FAKE_MEDIA_COMMANDS = ("wpctl", "playerctl")
@@ -1017,6 +1023,34 @@ def check_media_keys(scenario: Scenario) -> None:
         print(f"ok: the media key runs {expected_command}", flush=True)
 
 
+def red_pixel_count(screen: Image.Image) -> int:
+    return sum(1 for pixel in screen.get_flattened_data() if pixel == INPUT_METHOD_POPUP_COLOR)
+
+
+def check_input_method(scenario: Scenario) -> None:
+    input_method = InputMethodClient(compositor_socket_path())
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while not input_method.is_active:
+        if time.monotonic() > deadline:
+            raise RuntimeError("an input method was never activated for the focused text field")
+        time.sleep(POLL_INTERVAL_SECONDS)
+        input_method.wait_for_events()
+    input_method.commit_string(INPUT_METHOD_TEXT)
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while INPUT_METHOD_TEXT not in input_method.surrounding_text:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"text committed by an input method should reach the text field, but it holds {input_method.surrounding_text!r}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+        input_method.wait_for_events()
+    print("ok: an input method commits text into the focused window", flush=True)
+    input_method.show_popup(INPUT_METHOD_POPUP_WIDTH, INPUT_METHOD_POPUP_HEIGHT, INPUT_METHOD_POPUP_ARGB)
+    scenario.wait_until(
+        "the input method's candidate popup shows beside the text",
+        lambda screen: red_pixel_count(screen) > INPUT_METHOD_POPUP_MINIMUM_PIXELS,
+    )
+    input_method.close()
+
+
 def check_screen_capture(scenario: Scenario) -> None:
     capture_directory = scenario.work_directory
     region = GRIM_REGION_IN_RIGHT_MONITOR
@@ -1600,6 +1634,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_session_lock(scenario, compositor)
     move_pointer(LEFT_MONITOR_CENTER)
     check_typing_survives_a_super_chord()
+    check_input_method(scenario)
 
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled(

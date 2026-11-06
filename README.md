@@ -143,7 +143,7 @@ An app that uses the Wayland `idle-inhibit` protocol, such as a video player, ke
 
 ## Sandboxed apps
 
-Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management or `security-context` itself, so a sandboxed app can't read the screen, draw over everything or take the lock.
+Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management, `input-method`, `virtual-keyboard` or `security-context` itself, so a sandboxed app can't read the screen, draw over everything, take the lock or read and inject keystrokes.
 
 ## X11 apps
 
@@ -163,6 +163,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback.
 - On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
 - Going idle only draws black: the monitors stay powered on. GNOME's automatic suspend settings aren't followed, and apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
+- An input method's candidate popup can't be clicked, and it isn't moved to stay on screen, so near the bottom of a monitor it can run off the edge. Pick candidates with the keyboard.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.
 
@@ -214,8 +215,9 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [ ] Drawing tablets
 - [ ] `pointer-constraints` and `relative-pointer`, which games and 3D tools need to lock the pointer
 - [ ] `keyboard-shortcuts-inhibit`, for virtual machines and remote desktops
-- [ ] `text-input` and `input-method`, for typing Chinese, Japanese, Korean and emoji pickers
-- [ ] `virtual-keyboard` and `virtual-pointer`
+- [x] `text-input` and `input-method`, for typing Chinese, Japanese, Korean and emoji pickers, with the candidate popup drawn under the text cursor
+- [x] `virtual-keyboard`, which input methods such as fcitx5 use to pass keys through
+- [ ] `virtual-pointer`
 
 ### Clipboard
 

@@ -22,6 +22,20 @@ SESSION_LOCK_UNLOCK_AND_DESTROY = 2
 SECURITY_CONTEXT_MANAGER_CREATE_LISTENER = 1
 SECURITY_CONTEXT_COMMIT = 4
 
+WL_SHM_CREATE_POOL = 0
+WL_SHM_POOL_CREATE_BUFFER = 0
+WL_SURFACE_ATTACH = 1
+WL_SURFACE_COMMIT = 6
+WL_SHM_FORMAT_ARGB8888 = 0
+INPUT_METHOD_MANAGER_GET_INPUT_METHOD = 0
+INPUT_METHOD_COMMIT_STRING = 0
+INPUT_METHOD_COMMIT = 3
+INPUT_METHOD_GET_INPUT_POPUP_SURFACE = 4
+INPUT_METHOD_ACTIVATE = 0
+INPUT_METHOD_SURROUNDING_TEXT = 2
+INPUT_METHOD_DONE = 5
+BYTES_PER_PIXEL = 4
+
 HEADER_BYTES = 8
 WORD_BYTES = 4
 BYTES_READ_AT_ONCE = 65536
@@ -31,7 +45,11 @@ FIRST_CLIENT_OBJECT_ID = 2
 
 SESSION_LOCK_MANAGER_INTERFACE = "ext_session_lock_manager_v1"
 SECURITY_CONTEXT_MANAGER_INTERFACE = "wp_security_context_manager_v1"
+INPUT_METHOD_MANAGER_INTERFACE = "zwp_input_method_manager_v2"
+VIRTUAL_KEYBOARD_MANAGER_INTERFACE = "zwp_virtual_keyboard_manager_v1"
 PRIVILEGED_INTERFACES = {
+    INPUT_METHOD_MANAGER_INTERFACE,
+    VIRTUAL_KEYBOARD_MANAGER_INTERFACE,
     "zwlr_screencopy_manager_v1",
     "zwlr_layer_shell_v1",
     SESSION_LOCK_MANAGER_INTERFACE,
@@ -183,3 +201,55 @@ def globals_of_a_sandboxed_client(socket_path: Path) -> set[str]:
         listener.close()
     creator.close()
     return visible_globals
+
+
+class InputMethodClient:
+    def __init__(self, socket_path: Path) -> None:
+        self.client = WaylandConnection(socket_path)
+        seat_id = self.client.bind("wl_seat")
+        manager_id = self.client.bind(INPUT_METHOD_MANAGER_INTERFACE)
+        self.input_method_id = self.client.new_object_id()
+        self.client.send(manager_id, INPUT_METHOD_MANAGER_GET_INPUT_METHOD, struct.pack("<II", seat_id, self.input_method_id))
+        self.done_count = 0
+        self.is_active = False
+        self.surrounding_text = ""
+        self.wait_for_events()
+
+    def wait_for_events(self) -> None:
+        for object_id, opcode, arguments in self.client.round_trip():
+            if object_id != self.input_method_id:
+                continue
+            if opcode == INPUT_METHOD_SURROUNDING_TEXT:
+                self.surrounding_text = decoded_string(arguments, 0)[0]
+            if opcode == INPUT_METHOD_ACTIVATE:
+                self.is_active = True
+            if opcode == INPUT_METHOD_DONE:
+                self.done_count += 1
+
+    def commit_string(self, text: str) -> None:
+        self.client.send(self.input_method_id, INPUT_METHOD_COMMIT_STRING, encoded_string(text))
+        self.client.send(self.input_method_id, INPUT_METHOD_COMMIT, struct.pack("<I", self.done_count))
+        self.client.round_trip()
+
+    def show_popup(self, width: int, height: int, argb_pixel: bytes) -> None:
+        compositor_id = self.client.bind("wl_compositor")
+        shm_id = self.client.bind("wl_shm")
+        surface_id = self.client.new_object_id()
+        self.client.send(compositor_id, WL_COMPOSITOR_CREATE_SURFACE, struct.pack("<I", surface_id))
+        popup_id = self.client.new_object_id()
+        self.client.send(self.input_method_id, INPUT_METHOD_GET_INPUT_POPUP_SURFACE, struct.pack("<II", popup_id, surface_id))
+        stride = width * BYTES_PER_PIXEL
+        size = stride * height
+        memory = os.memfd_create("input-method-popup")
+        os.write(memory, argb_pixel * (width * height))
+        pool_id = self.client.new_object_id()
+        self.client.send(shm_id, WL_SHM_CREATE_POOL, struct.pack("<Ii", pool_id, size), [memory])
+        buffer_id = self.client.new_object_id()
+        self.client.send(pool_id, WL_SHM_POOL_CREATE_BUFFER, struct.pack("<IiiiiI", buffer_id, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888))
+        self.client.send(surface_id, WL_SURFACE_ATTACH, struct.pack("<Iii", buffer_id, 0, 0))
+        self.client.send(surface_id, WL_SURFACE_COMMIT)
+        self.client.round_trip()
+        os.close(memory)
+
+    def close(self) -> None:
+        self.client.close()

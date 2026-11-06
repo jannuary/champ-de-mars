@@ -4,6 +4,7 @@ use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
     delegate_output, delegate_seat, delegate_security_context, delegate_shm, delegate_xdg_dialog,
+    delegate_input_method_manager, delegate_text_input_manager, delegate_virtual_keyboard_manager,
     delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
@@ -16,13 +17,13 @@ use smithay::{
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
-            Client, Resource,
+            Client, DisplayHandle, Resource,
             protocol::{
                 wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
             },
         },
     },
-    utils::{Point, Rectangle, Serial},
+    utils::{Logical, Point, Rectangle, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -48,13 +49,18 @@ use smithay::{
         },
         shm::{ShmHandler, ShmState},
         tablet_manager::TabletSeatHandler,
+        input_method::{
+            InputMethodHandler, InputMethodManagerState, PopupSurface as InputMethodPopupSurface,
+        },
+        text_input::{TextInputManagerState, TextInputSeat},
+        virtual_keyboard::VirtualKeyboardManagerState,
         xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
 };
 
 use crate::{
     focus::KeyboardFocusTarget,
-    state::{ClientState, Desktop, client_compositor_state},
+    state::{ClientState, Desktop, client_compositor_state, client_is_outside_any_sandbox},
     tiling::{TilingMode, set_tiling_mode},
 };
 
@@ -339,6 +345,14 @@ impl SeatHandler for Desktop {
             .and_then(WaylandFocus::wl_surface)
             .and_then(|surface| self.display_handle.get_client(surface.id()).ok());
         set_data_device_focus(&self.display_handle, seat, focused_client);
+        let text_input = seat.text_input();
+        text_input.leave();
+        text_input.set_focus(
+            focused
+                .and_then(WaylandFocus::wl_surface)
+                .map(|surface| surface.into_owned()),
+        );
+        text_input.enter();
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
@@ -439,3 +453,42 @@ delegate_cursor_shape!(Desktop);
 delegate_data_device!(Desktop);
 delegate_output!(Desktop);
 delegate_security_context!(Desktop);
+delegate_text_input_manager!(Desktop);
+delegate_input_method_manager!(Desktop);
+delegate_virtual_keyboard_manager!(Desktop);
+
+pub fn advertise_input_method_protocols(display_handle: &DisplayHandle) {
+    TextInputManagerState::new::<Desktop>(display_handle);
+    InputMethodManagerState::new::<Desktop, _>(display_handle, client_is_outside_any_sandbox);
+    VirtualKeyboardManagerState::new::<Desktop, _>(display_handle, client_is_outside_any_sandbox);
+}
+
+impl InputMethodHandler for Desktop {
+    fn new_popup(&mut self, surface: InputMethodPopupSurface) {
+        place_below_the_text_cursor(&surface);
+        if let Err(track_error) = self.popups.track_popup(PopupKind::InputMethod(surface)) {
+            tracing::warn!("failed to track the input method popup: {track_error}");
+        }
+        self.redraw_requested = true;
+    }
+
+    fn dismiss_popup(&mut self, _surface: InputMethodPopupSurface) {
+        self.redraw_requested = true;
+    }
+
+    fn popup_repositioned(&mut self, surface: InputMethodPopupSurface) {
+        place_below_the_text_cursor(&surface);
+        self.redraw_requested = true;
+    }
+
+    fn parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical> {
+        self.window_for_surface(parent)
+            .map(|window| window.geometry())
+            .unwrap_or_default()
+    }
+}
+
+fn place_below_the_text_cursor(popup: &InputMethodPopupSurface) {
+    let text_cursor = popup.text_input_rectangle();
+    popup.set_location(text_cursor.loc + Point::from((0, text_cursor.size.h)));
+}

@@ -329,7 +329,7 @@ impl Desktop {
             return self.lock_surface_under(location);
         }
         if self.overview_is_open {
-            return self.overview_dock_surface_under(location);
+            return None;
         }
         self.surface_under_layers_above_windows(location)
             .or_else(|| self.window_surface_under(location))

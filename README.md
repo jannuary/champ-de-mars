@@ -112,23 +112,6 @@ Workspaces are published with the `ext-workspace` protocol. `champ-de-mars-works
 
 The Astal libraries need to be built into `~/.local` (or set `ASTAL_PREFIX`). The menu uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl` for its controls. Album artwork comes from the media player, or from local audio files when `ffmpeg` is available. The panel provides the desktop notification service when no other notification daemon owns it; notifications are kept until dismissed or the panel exits. Start the panel with `panel/run.sh`.
 
-### The overview dock
-
-The overview shows an [SFWBar](https://github.com/LBCrion/sfwbar) dock at the bottom of every monitor. It combines your installed GNOME favorites with running applications. Click a favorite to launch it, or a running application to switch to its workspace and focus it. Launching or activating an application closes the overview. The dock reserves no workspace space and receives no mouse input outside the overview.
-
-The dock starts automatically when `sfwbar` is available. It needs an upstream version with `#Api2` configuration and application pins; Fedora 45's beta16 package predates those features. This version was verified with upstream commit `4d7f4ffa83635a401a82bbb09fd3306bb3662493`. Build it into `~/.local`, using the upstream build dependencies:
-
-```sh
-git clone https://github.com/LBCrion/sfwbar.git
-cd sfwbar
-git checkout 4d7f4ffa83635a401a82bbb09fd3306bb3662493
-meson setup build --prefix="$HOME/.local" --auto-features=disabled -Dappmenu=disabled
-meson compile -C build
-meson install -C build
-```
-
-`panel/dock.config` and `panel/dock.css` configure the existing SFWBar taskbar. Favorites come from `org.gnome.shell favorite-apps` when the dock starts. The compositor provides `wlr-foreign-toplevel-management` for application tracking and activation, including Wayland and X11 windows.
-
 Panels, docks, wallpaper tools, launchers and notification popups that use the wlr layer-shell protocol work, such as Waybar, swaybg, fuzzel and mako. A panel's reserved space is taken off the monitor, so the mosaic, halves, quarters and maximized windows stay clear of it, while fullscreen windows still cover the whole monitor and hide the panels on the top layer. A launcher that asks for the keyboard gets it while it's open, and focus goes back to the window when it closes. Start additional panels and launchers from a terminal, or have systemd start them with `graphical-session.target`.
 
 ## Lock screen
@@ -239,7 +222,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 
 - [x] Mosaic tiling, halves, quarters, maximized and fullscreen
 - [x] Workspaces, published with `ext-workspace`
-- [x] Overview, with hot corners and an overview-only SFWBar dock
+- [x] Overview, with hot corners
 - [x] Open, close and swap animations
 - [x] `wlr-layer-shell` panels, launchers and notifications
 - [x] X11 apps through Xwayland
@@ -272,8 +255,6 @@ python3 tests/nested_e2e.py
 ```
 
 Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing while the mouse button stays held, and that releasing it keeps the layout already shown.
-
-`python3 tests/dock_e2e.py` checks the SFWBar dock with real calculator and editor windows on two monitors: visibility, launching, activation across workspaces and monitors, and clicking where the hidden dock sits. Its screenshots and logs are in `target/dock-e2e`.
 
 Screenshots and logs end up in `target/nested-e2e`. It unlocks by sending `swaylock` the signal it has for that. To go through your real password too, including one failed attempt, set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file holding it.
 

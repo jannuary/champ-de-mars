@@ -1,7 +1,6 @@
 mod closing;
 mod cursor;
 mod custom_shortcuts;
-mod dock;
 mod focus;
 mod foreground;
 mod foreign_toplevel;

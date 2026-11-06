@@ -191,7 +191,7 @@ pub fn sync_foreign_toplevel_protocol(desktop: &mut Desktop) {
 }
 
 impl Desktop {
-    fn activate_dock_window(&mut self, window: &Window) {
+    fn activate_foreign_window(&mut self, window: &Window) {
         let workspace = self
             .monitors
             .iter()
@@ -280,7 +280,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, Window> for Desktop {
         }
         use zwlr_foreign_toplevel_handle_v1::Request;
         match request {
-            Request::Activate { .. } => desktop.activate_dock_window(window),
+            Request::Activate { .. } => desktop.activate_foreign_window(window),
             Request::Close => {
                 if let Some(toplevel) = window.toplevel() {
                     toplevel.send_close();
@@ -288,7 +288,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, Window> for Desktop {
                 if let Some(surface) = window.x11_surface()
                     && let Err(error) = surface.close()
                 {
-                    tracing::warn!("failed to close a dock window: {error}");
+                    tracing::warn!("failed to close a foreign window: {error}");
                 }
             }
             Request::SetMaximized => {
@@ -306,7 +306,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, Window> for Desktop {
             Request::SetRectangle { width, height, .. } if width < 0 || height < 0 => {
                 handle.post_error(
                     zwlr_foreign_toplevel_handle_v1::Error::InvalidRectangle,
-                    "dock rectangle dimensions must not be negative",
+                    "foreign window rectangle dimensions must not be negative",
                 );
             }
             _ => {}

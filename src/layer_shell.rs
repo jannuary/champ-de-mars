@@ -51,11 +51,6 @@ impl WlrLayerShellHandler for Desktop {
         _layer: Layer,
         namespace: String,
     ) {
-        let namespace = if self.overview_dock.owns_surface(self, surface.wl_surface()) {
-            crate::dock::DOCK_NAMESPACE.to_string()
-        } else {
-            namespace
-        };
         let requested_output = wl_output.as_ref().and_then(Output::from_resource);
         let output = requested_output.unwrap_or_else(|| {
             self.monitors[self.monitor_index_under_pointer()]
@@ -225,19 +220,12 @@ impl Desktop {
             .iter()
             .filter(|layer| **layer != Layer::Top || !self.top_layer_is_hidden(monitor_index))
             .find_map(|layer| {
-                layer_map
-                    .layers_on(*layer)
-                    .rev()
-                    .filter(|candidate| {
-                        self.overview_is_open || !crate::dock::is_overview_dock(candidate)
-                    })
-                    .find_map(|candidate| {
-                        let candidate_origin =
-                            layer_map.layer_geometry(candidate)?.loc.to_f64() + output_origin;
-                        candidate
-                            .surface_under(location - candidate_origin, WindowSurfaceType::ALL)?;
-                        Some((candidate.clone(), candidate_origin))
-                    })
+                layer_map.layers_on(*layer).rev().find_map(|candidate| {
+                    let candidate_origin =
+                        layer_map.layer_geometry(candidate)?.loc.to_f64() + output_origin;
+                    candidate.surface_under(location - candidate_origin, WindowSurfaceType::ALL)?;
+                    Some((candidate.clone(), candidate_origin))
+                })
             })
     }
 

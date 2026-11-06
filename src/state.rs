@@ -93,7 +93,6 @@ pub struct Desktop {
     pub unmanaged_windows: Vec<Window>,
     pub focused_window: Option<Window>,
     pub overview_is_open: bool,
-    pub overview_dock: crate::dock::OverviewDock,
     pub foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState,
     pub hot_spots_are_armed: bool,
     pub overview_transition: Option<crate::overview::OverviewTransition>,
@@ -200,7 +199,6 @@ impl Desktop {
             unmanaged_windows: Vec::new(),
             focused_window: None,
             overview_is_open: false,
-            overview_dock: crate::dock::OverviewDock::default(),
             foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState::default(),
             hot_spots_are_armed: true,
             overview_transition: None,
@@ -277,7 +275,6 @@ impl Desktop {
     }
 
     pub fn finish_startup(&mut self) {
-        self.overview_dock.start(&self.socket_name);
         self.publish_keyboard_layout();
         let Some(startup) = self.pending_startup.take() else {
             return;

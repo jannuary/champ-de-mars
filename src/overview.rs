@@ -8,7 +8,7 @@ use smithay::{
 use crate::state::Desktop;
 
 const OVERVIEW_TOP_MARGIN: i32 = 70;
-const OVERVIEW_BOTTOM_MARGIN: i32 = 110;
+const OVERVIEW_BOTTOM_MARGIN: i32 = 70;
 const WORKSPACE_GAP: i32 = 32;
 const WORKSPACE_WIDTH_FRACTION: f64 = 0.60;
 const OVERVIEW_TRANSITION: std::time::Duration = std::time::Duration::from_millis(240);
@@ -104,9 +104,6 @@ impl Desktop {
     }
 
     pub fn set_overview_open(&mut self, open: bool) {
-        if open {
-            self.overview_dock.start(&self.socket_name);
-        }
         let progress = self.overview_progress();
         self.overview_is_open = open;
         if !open {

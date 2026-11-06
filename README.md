@@ -158,7 +158,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - A quarter that was maximized comes back to the mosaic, not to its quarter.
 - Windows can't be minimized, on purpose.
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
-- Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback. GNOME's screenshot and screencast portals need Mutter's private interfaces, which aren't here.
+- Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback.
 - On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
 - Going idle only draws black: the monitors stay powered on. GNOME's automatic suspend settings aren't followed, and apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
@@ -249,7 +249,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 
 - [x] Screenshots and recordings through `wlr-screencopy`
 - [ ] `ext-image-copy-capture`
-- [ ] Screen sharing through the desktop portal, for browsers and video calls
+- [x] Screen sharing through the desktop portal, for browsers and video calls
 
 ## Test
 

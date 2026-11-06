@@ -17,6 +17,13 @@ const GVARIANT_STRING_QUOTE: char = '\'';
 const SHELL: &str = "sh";
 const SHELL_COMMAND_FLAG: &str = "-c";
 
+const DEFAULT_SINK: &str = "@DEFAULT_AUDIO_SINK@";
+const DEFAULT_SOURCE: &str = "@DEFAULT_AUDIO_SOURCE@";
+const MAXIMUM_VOLUME: &str = "1.0";
+const VOLUME_STEP: &str = "5%";
+const BRIGHTNESS_STEP: &str = "5%";
+const MINIMUM_BRIGHTNESS: &str = "1";
+
 pub struct CustomShortcut {
     keysym: Keysym,
     needs_shift: bool,
@@ -64,6 +71,32 @@ fn parse_binding(binding: &str) -> Option<(Keysym, bool)> {
         return None;
     }
     Some((keysym, binding.contains(SHIFT_ACCELERATOR)))
+}
+
+pub fn media_key_command(keysym: Keysym) -> Option<String> {
+    let command = match keysym.raw() {
+        keysyms::KEY_XF86AudioRaiseVolume => {
+            format!("wpctl set-volume -l {MAXIMUM_VOLUME} {DEFAULT_SINK} {VOLUME_STEP}+")
+        }
+        keysyms::KEY_XF86AudioLowerVolume => {
+            format!("wpctl set-volume {DEFAULT_SINK} {VOLUME_STEP}-")
+        }
+        keysyms::KEY_XF86AudioMute => format!("wpctl set-mute {DEFAULT_SINK} toggle"),
+        keysyms::KEY_XF86AudioMicMute => format!("wpctl set-mute {DEFAULT_SOURCE} toggle"),
+        keysyms::KEY_XF86AudioPlay => "playerctl play-pause".to_string(),
+        keysyms::KEY_XF86AudioPause => "playerctl pause".to_string(),
+        keysyms::KEY_XF86AudioStop => "playerctl stop".to_string(),
+        keysyms::KEY_XF86AudioNext => "playerctl next".to_string(),
+        keysyms::KEY_XF86AudioPrev => "playerctl previous".to_string(),
+        keysyms::KEY_XF86MonBrightnessUp => {
+            format!("brightnessctl set {BRIGHTNESS_STEP}+")
+        }
+        keysyms::KEY_XF86MonBrightnessDown => {
+            format!("brightnessctl --min-value={MINIMUM_BRIGHTNESS} set {BRIGHTNESS_STEP}-")
+        }
+        _ => return None,
+    };
+    Some(command)
 }
 
 impl Desktop {

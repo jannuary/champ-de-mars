@@ -15,6 +15,7 @@ use smithay::{
 };
 
 use crate::{
+    custom_shortcuts::media_key_command,
     state::Desktop,
     tiling::{Direction, Side},
     workspaces::{MonitorDirection, WorkspaceTarget},
@@ -64,6 +65,7 @@ enum CompositorAction {
     ToggleOverview,
     CloseOverview,
     IgnoreOverviewKey,
+    IgnoreMediaKeyRelease,
     CloseFocusedWindow,
     Quit,
     SwitchVirtualTerminal(i32),
@@ -190,6 +192,12 @@ impl Desktop {
                 } else if event.state() == KeyState::Pressed {
                     desktop.overview_super_pressed_at = None;
                 }
+                if let Some(media_key_command) = media_key_command(keysym) {
+                    return FilterResult::Intercept(match event.state() {
+                        KeyState::Pressed => CompositorAction::RunCustomShortcut(media_key_command),
+                        KeyState::Released => CompositorAction::IgnoreMediaKeyRelease,
+                    });
+                }
                 if event.state() != KeyState::Pressed {
                     return FilterResult::Forward;
                 }
@@ -287,7 +295,7 @@ impl Desktop {
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::ToggleOverview => self.set_overview_open(!self.overview_is_open),
             CompositorAction::CloseOverview => self.set_overview_open(false),
-            CompositorAction::IgnoreOverviewKey => {}
+            CompositorAction::IgnoreOverviewKey | CompositorAction::IgnoreMediaKeyRelease => {}
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
             CompositorAction::Quit => self.loop_signal.stop(),
             CompositorAction::SwitchVirtualTerminal(virtual_terminal) => {

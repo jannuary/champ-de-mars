@@ -109,6 +109,19 @@ SETTLED_ALLOWING_TEXT_CURSOR_BLINK_MAXIMUM_DIFFERENCE_RATIO = 0.001
 MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM_SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/e2e/"
 CUSTOM_SHORTCUT_MARKER_NAME = "custom-shortcut-ran"
+MEDIA_COMMAND_LOG_NAME = "media-commands.log"
+FAKE_MEDIA_COMMANDS_DIRECTORY_NAME = "fake-media-commands"
+FAKE_MEDIA_COMMANDS = ("wpctl", "playerctl")
+KEY_MUTE = 113
+KEY_VOLUME_DOWN = 114
+KEY_VOLUME_UP = 115
+KEY_PLAY_PAUSE = 164
+EXPECTED_MEDIA_COMMANDS = {
+    KEY_VOLUME_UP: "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+",
+    KEY_VOLUME_DOWN: "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-",
+    KEY_MUTE: "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    KEY_PLAY_PAUSE: "playerctl play-pause",
+}
 
 STEP_TIMEOUT_SECONDS = 20
 POLL_INTERVAL_SECONDS = 0.2
@@ -981,6 +994,29 @@ def check_custom_shortcut(scenario: Scenario) -> None:
     print("ok: Mod+Space runs the custom shortcut from GNOME's settings", flush=True)
 
 
+def install_fake_media_commands(work_directory: Path) -> Path:
+    commands_directory = work_directory / FAKE_MEDIA_COMMANDS_DIRECTORY_NAME
+    commands_directory.mkdir()
+    for command in FAKE_MEDIA_COMMANDS:
+        script = commands_directory / command
+        script.write_text(f'#!/bin/sh\necho "{command} $*" >> "{work_directory / MEDIA_COMMAND_LOG_NAME}"\n')
+        script.chmod(0o755)
+    return commands_directory
+
+
+def check_media_keys(scenario: Scenario) -> None:
+    log_path = scenario.work_directory / MEDIA_COMMAND_LOG_NAME
+    for key_code, expected_command in EXPECTED_MEDIA_COMMANDS.items():
+        log_path.write_text("")
+        press_keys(key_code)
+        deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+        while log_path.read_text().strip() != expected_command:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the media key {key_code} should run {expected_command!r}, but it ran {log_path.read_text()!r}")
+            time.sleep(POLL_INTERVAL_SECONDS)
+        print(f"ok: the media key runs {expected_command}", flush=True)
+
+
 def check_screen_capture(scenario: Scenario) -> None:
     capture_directory = scenario.work_directory
     region = GRIM_REGION_IN_RIGHT_MONITOR
@@ -1554,6 +1590,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
 
     check_theme_cursor(scenario)
     check_custom_shortcut(scenario)
+    check_media_keys(scenario)
     check_screen_capture(scenario)
     check_modifier_drag(scenario, side_by_side)
     check_dragging_between_workspaces(scenario, side_by_side)
@@ -1713,7 +1750,8 @@ switch-to-workspace-down=@as []
 """)
 
     bind_custom_shortcut(work_directory / CUSTOM_SHORTCUT_MARKER_NAME)
-    isolated_environment = dict(os.environ)
+    fake_media_commands = install_fake_media_commands(work_directory)
+    isolated_environment = dict(os.environ) | {"PATH": f"{fake_media_commands}:{os.environ['PATH']}"}
     with (ARTIFACTS_DIRECTORY / "host-shell.log").open("w") as host_log, (
         ARTIFACTS_DIRECTORY / "compositor.log"
     ).open("w") as compositor_log:

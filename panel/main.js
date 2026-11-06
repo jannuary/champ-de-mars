@@ -21,6 +21,8 @@ const CLOCK_FORMAT = '%a %b %-d %H:%M';
 const CLOCK_REFRESH_SECONDS = 1;
 const VOLUME_REFRESH_SECONDS = 1;
 const SINK = '@DEFAULT_AUDIO_SINK@';
+const VOLUME_SCROLL_STEP = '5%';
+const MAXIMUM_VOLUME = '1.0';
 const KEYBOARD_CONFIGURATION_PATH = '/etc/X11/xorg.conf.d/00-keyboard.conf';
 const KEYBOARD_LAYOUT_STATE_PATH = GLib.build_filenamev([
     GLib.get_user_runtime_dir(),
@@ -339,6 +341,13 @@ application.connect('activate', () => {
         const statusButton = new Gtk.Button({ child: status, css_classes: ['panel-status-button'] });
         const menu = createQuickSettings(application, gdkMonitor, index, statusButton, notifications, network, bluetooth, battery);
         statusButton.connect('clicked', () => menu.toggle());
+        const volumeScroll = new Gtk.EventControllerScroll({ flags: Gtk.EventControllerScrollFlags.VERTICAL });
+        volumeScroll.connect('scroll', (_controller, _horizontal, vertical) => {
+            const change = vertical < 0 ? `${VOLUME_SCROLL_STEP}+` : `${VOLUME_SCROLL_STEP}-`;
+            GLib.spawn_async(null, ['wpctl', 'set-volume', '-l', MAXIMUM_VOLUME, SINK, change], null, GLib.SpawnFlags.SEARCH_PATH, null);
+            return true;
+        });
+        statusButton.add_controller(volumeScroll);
         pieceWindow(gdkMonitor, `right-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.RIGHT, [statusButton]);
         recordingIndicator(gdkMonitor, index, statusButton);
     });

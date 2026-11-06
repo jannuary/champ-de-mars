@@ -56,6 +56,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+O, or a quick Super tap | Open or close the overview, where every workspace shows as a scaled copy of its layout. Pushing the pointer into a monitor's top-left corner or against its bottom edge does the same |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
+| Volume, mute, microphone mute, play, pause, stop, next and previous keys | Change the volume in 5% steps up to 100%, and control the media player. Brightness keys step the brightness by 5% when `brightnessctl` is installed. They use `wpctl` and `playerctl` |
 
 The keyboard layout comes from `/etc/X11/xorg.conf.d/00-keyboard.conf`, the file `localectl` writes. `XKB_DEFAULT_LAYOUT` and the other `XKB_DEFAULT_*` variables override it.
 
@@ -110,7 +111,7 @@ Layer surfaces whose namespace starts with `champ-de-mars-panel` are panel piece
 - Windowed: each piece has no background of its own. Its icons and text are white or black, chosen from the brightness of the backdrop under it, sampled about twice a second.
 - Maximized: the monitor gets a full-width black bar 32 pixels high, the pieces are white on it, and the maximized window starts below it.
 
-Workspaces are published with the `ext-workspace` protocol. `champ-de-mars-workspaces` (built with the compositor) reads them and prints one line per monitor, and `champ-de-mars-workspaces activate OUTPUT INDEX` switches to a workspace. The left piece shows a dot per workspace of its monitor. The right piece shows the keyboard layout, Bluetooth, network, speaker, battery, notification count and clock. Hover over or click it to open quick settings and notifications; move away or click outside to close them. Wired and Wi-Fi controls appear for available devices and offer connection menus. The menu also includes volume, Bluetooth, power profile, appearance and media controls; brightness appears when `brightnessctl` is installed.
+Workspaces are published with the `ext-workspace` protocol. `champ-de-mars-workspaces` (built with the compositor) reads them and prints one line per monitor, and `champ-de-mars-workspaces activate OUTPUT INDEX` switches to a workspace. The left piece shows a dot per workspace of its monitor. The right piece shows the keyboard layout, Bluetooth, network, speaker, battery, notification count and clock. Scroll over it to change the volume. Hover over or click it to open quick settings and notifications; move away or click outside to close them. Wired and Wi-Fi controls appear for available devices and offer connection menus. The menu also includes volume, Bluetooth, power profile, appearance and media controls; brightness appears when `brightnessctl` is installed.
 
 The Astal libraries need to be built into `~/.local` (or set `ASTAL_PREFIX`). The menu uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl` for its controls. Album artwork comes from the media player, or from local audio files when `ffmpeg` is available. The panel provides the desktop notification service when no other notification daemon owns it; notifications are kept until dismissed or the panel exits. Start the panel with `panel/run.sh`.
 
@@ -123,7 +124,7 @@ Mod+L, `loginctl lock-session`, going idle and suspending all lock the session w
 While locked:
 
 - Every monitor shows only the locker, on black. Windows, panels and notifications aren't drawn, and clients aren't told they're locked until a blank frame is on every display.
-- Only the locker gets input. Shortcuts do nothing except Mod+Shift+Space, so you can switch to the layout your password is in, and Ctrl+Alt+F1 to F12.
+- Only the locker gets input. Shortcuts do nothing except Mod+Shift+Space, so you can switch to the layout your password is in, Ctrl+Alt+F1 to F12, and the volume and media keys.
 - `grim` and other screen capture clients get a failure.
 - If the locker crashes, the session stays locked and a new locker starts within a couple of seconds. Only the client holding the lock can unlock. If no locker can run at all, switch to a text console and log in there to end the session.
 

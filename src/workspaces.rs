@@ -21,7 +21,7 @@ const WINDOW_SWAP_FREQUENCY_PER_SECOND: f64 = 3.0;
 const WINDOW_SWAP_DAMPING_RATIO: f64 = 0.65;
 const RETURN_TO_MOSAIC_DURATION: Duration = Duration::from_millis(1200);
 const RETURN_TO_MOSAIC_FREQUENCY_PER_SECOND: f64 = 2.2;
-const RETURN_TO_MOSAIC_DAMPING_RATIO: f64 = 0.45;
+const RETURN_TO_MOSAIC_DAMPING_RATIO: f64 = 0.6;
 
 #[derive(Clone, Copy)]
 enum GlidePace {

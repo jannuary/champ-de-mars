@@ -81,7 +81,8 @@ When even that isn't enough, the window you used longest ago becomes a miniature
 - Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back.
 - Windows have 12 px rounded corners in a squircle shape, the curve x⁴ + y⁴ = r⁴, except while maximized or fullscreen. Miniatures get the same corners scaled down with them.
 - A new window scales out of nothing with a gentle spring and fades in over 150 ms, and the whole animation finishes in under 400 ms.
-- A closing window shrinks into its place and fades out right away, with no bounce.
+- A closing window shrinks into its place and fades out right away, with no bounce. Once it's gone, the remaining windows glide into the gap.
+- A window dropped back into the mosaic springs into its slot with a bounce that grows with how far it was dragged.
 
 ## GNOME integration
 
@@ -149,11 +150,11 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 ## Limitations
 
 - A session only uses displays on the primary GPU. Displays can be plugged in and out while it runs; windows on an unplugged display move to another one. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1. Changing the arrangement in GNOME's Settings while this session runs isn't possible; it's read when displays change.
-- Retiling is instant except when swapping mosaic windows or opening one, when the other windows glide aside while the new one grows.
+- Retiling is instant except when swapping mosaic windows, opening or closing one, or dropping one back, when the other windows glide.
 - From MosaicWM, there are no per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
 - A quarter that was maximized comes back to the mosaic, not to its quarter.
-- Windows can't be minimized.
+- Windows can't be minimized, on purpose.
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
 - Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback. GNOME's screenshot and screencast portals need Mutter's private interfaces, which aren't here.
 - On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
@@ -226,7 +227,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Open, close and swap animations
 - [x] `wlr-layer-shell` panels, launchers and notifications
 - [x] X11 apps through Xwayland
-- [ ] Minimizing windows
+- Minimizing windows is left out on purpose.
 - [ ] A task list for docks and switchers (`ext-foreign-toplevel-list`)
 
 ### Session

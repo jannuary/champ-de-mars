@@ -179,7 +179,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `xdg-foreign`, so portal dialogs attach to their app, and `xdg-dialog` for modal dialogs
 - [ ] `xdg-decoration`, so apps can ask for or decline server-side title bars
 - [ ] `xdg-activation`, so an app can hand focus to another, such as a link opening the browser
-- [x] `presentation-time`, with monotonic feedback from DRM page flips and conservative submission feedback in a nested window
+- [x] `wp_presentation` (`presentation-time`), with monotonic feedback from DRM page flips and conservative submission feedback in a nested window
 - [ ] `single-pixel-buffer`, `alpha-modifier`, `content-type`
 - [ ] `linux-drm-syncobj` explicit sync, which the NVIDIA driver needs
 - [ ] `fifo` and `commit-timing`
@@ -205,6 +205,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Keyboard, mouse and touchpad scrolling
 - [x] Keyboard layout from the system settings, with Mod+Shift+Space to switch
 - [x] Key repeat from GNOME's settings
+- [x] Volume, media and brightness keys, and volume control by scrolling the panel
 - [x] Mouse and touchpad settings from GNOME's settings: tap to click, natural scrolling, pointer speed and more
 - [ ] Touchpad gestures and `pointer-gestures`
 - [ ] Touchscreens
@@ -224,13 +225,15 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 ### Windows and shell
 
 - [x] Mosaic tiling, halves, quarters, maximized and fullscreen
+- [x] Live mosaic rearrangement while moving and resizing windows
 - [x] Workspaces, published with `ext-workspace`
-- [x] Overview, with hot corners
+- [x] Overview, with hot corners and quick Super taps; holding and releasing Super leaves it unchanged
 - [x] Open, close and swap animations
 - [x] `wlr-layer-shell` panels, launchers and notifications
 - [x] X11 apps through Xwayland
 - Minimizing windows is left out on purpose.
-- [ ] A task list for docks and switchers (`ext-foreign-toplevel-list`)
+- [x] Window listing and activation for external docks and switchers through `wlr-foreign-toplevel-management`
+- [ ] `ext-foreign-toplevel-list`
 
 ### Session
 

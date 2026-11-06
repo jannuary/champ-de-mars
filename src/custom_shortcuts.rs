@@ -114,7 +114,7 @@ impl Desktop {
             .map(|shortcut| shortcut.command.clone())
     }
 
-    pub fn run_custom_shortcut(&self, command: String) {
+    pub fn run_custom_shortcut(&mut self, command: String) {
         self.spawn_command(&[SHELL.to_string(), SHELL_COMMAND_FLAG.to_string(), command]);
     }
 }

@@ -191,7 +191,7 @@ pub fn sync_foreign_toplevel_protocol(desktop: &mut Desktop) {
 }
 
 impl Desktop {
-    fn activate_foreign_window(&mut self, window: &Window) {
+    pub fn activate_window(&mut self, window: &Window) {
         let workspace = self
             .monitors
             .iter()
@@ -264,7 +264,7 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Desktop {
 impl Dispatch<ZwlrForeignToplevelHandleV1, Window> for Desktop {
     fn request(
         desktop: &mut Self,
-        _: &Client,
+        client: &Client,
         handle: &ZwlrForeignToplevelHandleV1,
         request: zwlr_foreign_toplevel_handle_v1::Request,
         window: &Window,
@@ -279,8 +279,20 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, Window> for Desktop {
             return;
         }
         use zwlr_foreign_toplevel_handle_v1::Request;
+        let changes_windows = matches!(
+            request,
+            Request::Activate { .. }
+                | Request::Close
+                | Request::SetMaximized
+                | Request::UnsetMaximized
+                | Request::SetFullscreen { .. }
+                | Request::UnsetFullscreen
+        );
+        if changes_windows && !desktop.authorize_management_activation(client) {
+            return;
+        }
         match request {
-            Request::Activate { .. } => desktop.activate_foreign_window(window),
+            Request::Activate { .. } => desktop.activate_window(window),
             Request::Close => {
                 if let Some(toplevel) = window.toplevel() {
                     toplevel.send_close();

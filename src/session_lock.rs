@@ -83,7 +83,7 @@ impl Desktop {
         true
     }
 
-    fn start_locker(&self) -> bool {
+    fn start_locker(&mut self) -> bool {
         let locker_command: Vec<String> = LOCKER_COMMAND.map(str::to_string).to_vec();
         self.spawn_command(&locker_command)
     }
@@ -109,6 +109,7 @@ impl Desktop {
     }
 
     fn hide_desktop_behind_lock(&mut self) {
+        self.activation.revoke();
         if self.session_is_locked() {
             return;
         }

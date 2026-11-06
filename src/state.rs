@@ -84,6 +84,7 @@ pub struct PendingStartup {
 
 pub struct Desktop {
     pub start_time: Instant,
+    pub activation: crate::activation::ActivationState,
     pub presentation_state: smithay::wayland::presentation::PresentationState,
     pub socket_name: OsString,
     pub display_handle: DisplayHandle,
@@ -201,6 +202,7 @@ impl Desktop {
             focused_window: None,
             overview_is_open: false,
             foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState::default(),
+            activation: crate::activation::ActivationState::new(&display_handle),
             presentation_state: smithay::wayland::presentation::PresentationState::new::<Desktop>(
                 &display_handle,
                 libc::CLOCK_MONOTONIC as u32,
@@ -290,14 +292,15 @@ impl Desktop {
         self.spawn_command(&startup.command);
     }
 
-    pub fn spawn_command(&self, command: &[String]) -> bool {
+    pub fn spawn_command(&mut self, command: &[String]) -> bool {
         let Some((program, arguments)) = command.split_first() else {
             return false;
         };
-        self.spawn_client(program, arguments)
+        let token = self.create_launch_activation_token();
+        self.spawn_client(program, arguments, token)
     }
 
-    pub fn spawn_terminal(&self) {
+    pub fn spawn_terminal(&mut self) {
         let terminal_command =
             std::env::var("TERMINAL").unwrap_or_else(|_| DEFAULT_TERMINAL_COMMAND.to_string());
         let words: Vec<String> = terminal_command
@@ -307,8 +310,21 @@ impl Desktop {
         self.spawn_command(&words);
     }
 
-    fn spawn_client(&self, program: &str, arguments: &[String]) -> bool {
+    fn spawn_client(
+        &mut self,
+        program: &str,
+        arguments: &[String],
+        activation_token: Option<String>,
+    ) -> bool {
         let mut command = Command::new(program);
+        command
+            .env_remove("XDG_ACTIVATION_TOKEN")
+            .env_remove("DESKTOP_STARTUP_ID");
+        if let Some(token) = &activation_token {
+            command
+                .env("XDG_ACTIVATION_TOKEN", token)
+                .env("DESKTOP_STARTUP_ID", token);
+        }
         command
             .args(arguments)
             .env("WAYLAND_DISPLAY", &self.socket_name)
@@ -324,6 +340,7 @@ impl Desktop {
 
         match spawn_result {
             Ok(mut child) => {
+                self.register_launched_process(child.id(), activation_token.as_deref());
                 std::thread::spawn(move || child.wait());
                 true
             }

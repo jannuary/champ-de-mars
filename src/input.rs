@@ -256,11 +256,17 @@ impl Desktop {
 
         let compositor_action = match filter_result {
             FilterResult::Forward => {
+                let serial = SERIAL_COUNTER.next_serial();
+                let surface = keyboard.current_focus().and_then(|focus| {
+                    smithay::wayland::seat::WaylandFocus::wl_surface(&focus)
+                        .map(|surface| surface.into_owned())
+                });
+                self.record_activation_input(serial, surface);
                 keyboard.input_forward(
                     self,
                     event.key_code(),
                     event.state(),
-                    SERIAL_COUNTER.next_serial(),
+                    serial,
                     event.time_msec(),
                     modifiers_changed,
                 );
@@ -465,6 +471,7 @@ impl Desktop {
             button,
             state: button_state,
         };
+        self.record_activation_input(serial, pointer.current_focus());
         pointer.button(self, &button_event);
         pointer.frame(self);
         self.finish_released_grab();

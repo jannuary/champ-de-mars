@@ -199,11 +199,14 @@ impl Desktop {
         remember_preferred_size(&awaiting.window);
         mark_recently_used(&awaiting.window);
         start_spawn_animation(&awaiting.window);
-        self.place_window_on_monitor(awaiting.window.clone(), monitor_index);
-        if self.overview_is_open {
-            self.set_overview_open(false);
+        let activate = self.should_focus_new_window(&awaiting.window);
+        self.place_window_with_activation(awaiting.window.clone(), monitor_index, activate);
+        if activate {
+            if self.overview_is_open {
+                self.set_overview_open(false);
+            }
+            self.focus_window(Some(&awaiting.window));
         }
-        self.focus_window(Some(&awaiting.window));
     }
 
     pub fn adopt_dialog(
@@ -254,6 +257,9 @@ impl Desktop {
         let serial = SERIAL_COUNTER.next_serial();
         let keyboard = self.seat.get_keyboard().unwrap();
         let focus_target = self.keyboard_focus_target_for(window);
+        if keyboard.current_focus() != focus_target {
+            self.activation.focus_generation = self.activation.focus_generation.wrapping_add(1);
+        }
         keyboard.set_focus(self, focus_target, serial);
         self.focused_window = window.cloned();
 

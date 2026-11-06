@@ -424,7 +424,7 @@ pub fn selection_element(desktop: &Desktop, output: &Output) -> Option<SolidColo
     ))
 }
 
-fn copy_png_to_clipboard(desktop: &Desktop, path: &Path) {
+fn copy_png_to_clipboard(desktop: &mut Desktop, path: &Path) {
     let copy_command = format!(
         "{CLIPBOARD_COPY_PROGRAM} --type {SCREENSHOT_MIME_TYPE} < '{}'",
         path.display()

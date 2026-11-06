@@ -427,6 +427,15 @@ impl Desktop {
     }
 
     pub fn place_window_on_monitor(&mut self, window: Window, monitor_index: usize) {
+        self.place_window_with_activation(window, monitor_index, true);
+    }
+
+    pub fn place_window_with_activation(
+        &mut self,
+        window: Window,
+        monitor_index: usize,
+        activate: bool,
+    ) {
         let monitor = &mut self.monitors[monitor_index];
         let window_needs_whole_workspace = tiling_mode(&window).needs_whole_workspace();
         let target_index = if is_dialog(&window) {
@@ -441,7 +450,9 @@ impl Desktop {
         monitor.workspaces[target_index].add_window(window.clone());
 
         if target_index != monitor.active_workspace_index {
-            self.show_workspace(monitor_index, target_index);
+            if activate {
+                self.show_workspace(monitor_index, target_index);
+            }
             return;
         }
         let shown_before = self.shown_window_positions(monitor_index, &window);
@@ -453,7 +464,7 @@ impl Desktop {
             .workspaces
             .iter()
             .position(|workspace| workspace.holds_window(&window));
-        if let Some(overflowed_to) = overflowed_to {
+        if activate && let Some(overflowed_to) = overflowed_to {
             self.show_workspace(monitor_index, overflowed_to);
         }
     }

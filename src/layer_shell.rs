@@ -187,6 +187,9 @@ impl Desktop {
         }
         let keyboard = self.seat.get_keyboard().unwrap();
         let target = KeyboardFocusTarget::Surface(layer.wl_surface().clone());
+        if keyboard.current_focus().as_ref() != Some(&target) {
+            self.activation.focus_generation = self.activation.focus_generation.wrapping_add(1);
+        }
         keyboard.set_focus(self, Some(target), SERIAL_COUNTER.next_serial());
     }
 

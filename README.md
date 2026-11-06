@@ -102,6 +102,8 @@ Keyboard, mouse and touchpad settings follow GNOME's and change straight away wh
 
 Mouse and touchpad settings apply only in a session; nested in a window, the host compositor handles them. Trackpoints get the mouse settings.
 
+Application activation uses `xdg-activation`. A client needs a real keyboard press or click delivered to it on this seat to authorize another app. Tokens expire after five seconds, work once, and stop working when keyboard focus changes or the session locks. An optional target app ID must match. Activation may arrive before the target window maps; it is checked again when that window becomes visible. Compositor launches receive `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`; X11 startup IDs are supported too. New windows from unrelated apps stay in the background without authorization, including when they need another workspace. External window-management actions also require recent input delivered to the requesting client.
+
 ## Panels and launchers
 
 ### The top panel
@@ -178,7 +180,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `wlr-foreign-toplevel-management`, for docks to list, activate and close windows
 - [x] `xdg-foreign`, so portal dialogs attach to their app, and `xdg-dialog` for modal dialogs
 - [ ] `xdg-decoration`, so apps can ask for or decline server-side title bars
-- [ ] `xdg-activation`, so an app can hand focus to another, such as a link opening the browser
+- [x] `xdg-activation`, with single-use user-input tokens and focus-stealing prevention
 - [x] `wp_presentation` (`presentation-time`), with monotonic feedback from DRM page flips and conservative submission feedback in a nested window
 - [ ] `single-pixel-buffer`, `alpha-modifier`, `content-type`
 - [ ] `linux-drm-syncobj` explicit sync, which the NVIDIA driver needs
@@ -261,6 +263,8 @@ python3 tests/nested_e2e.py
 ```
 
 Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing while the mouse button stays held, and that releasing it keeps the layout already shown.
+
+`python3 tests/nested_e2e.py --activation` checks real-client activation, forged and missing serials, token replay, expiry, focus changes, activation before mapping, and a real text-editor launch.
 
 Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.
 

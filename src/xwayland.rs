@@ -137,11 +137,14 @@ impl Desktop {
             });
             monitor_index = self.adopt_dialog(&window, parent, monitor_index);
         }
-        self.place_window_on_monitor(window.clone(), monitor_index);
-        if self.overview_is_open {
-            self.set_overview_open(false);
+        let activate = self.should_focus_new_window(&window);
+        self.place_window_with_activation(window.clone(), monitor_index, activate);
+        if activate {
+            if self.overview_is_open {
+                self.set_overview_open(false);
+            }
+            self.focus_window(Some(&window));
         }
-        self.focus_window(Some(&window));
     }
 
     fn show_unmanaged_x11_window(&mut self, surface: X11Surface) {

@@ -20,6 +20,7 @@ use crate::{
     workspaces::{MonitorDirection, WorkspaceTarget},
 };
 
+const MAXIMUM_SUPER_TAP_MILLISECONDS: u32 = 250;
 const FIRST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_1;
 const LAST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_12;
 const LEGACY_SCROLL_STEP_PIXELS: f64 = 15.0;
@@ -172,16 +173,22 @@ impl Desktop {
                 let is_super = matches!(keysym, Keysym::Super_L | Keysym::Super_R);
                 if is_super && !desktop.session_is_locked() {
                     if event.state() == KeyState::Pressed {
-                        desktop.overview_super_pressed = true;
+                        desktop.overview_super_pressed_at = Some(event.time_msec());
                         return FilterResult::Intercept(CompositorAction::IgnoreOverviewKey);
                     }
-                    if desktop.overview_super_pressed {
-                        desktop.overview_super_pressed = false;
+                    if desktop
+                        .overview_super_pressed_at
+                        .take()
+                        .is_some_and(|pressed_at| {
+                            event.time_msec().wrapping_sub(pressed_at)
+                                <= MAXIMUM_SUPER_TAP_MILLISECONDS
+                        })
+                    {
                         return FilterResult::Intercept(CompositorAction::ToggleOverview);
                     }
                     return FilterResult::Intercept(CompositorAction::IgnoreOverviewKey);
                 } else if event.state() == KeyState::Pressed {
-                    desktop.overview_super_pressed = false;
+                    desktop.overview_super_pressed_at = None;
                 }
                 if event.state() != KeyState::Pressed {
                     return FilterResult::Forward;

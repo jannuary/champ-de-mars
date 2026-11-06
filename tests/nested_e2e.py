@@ -89,6 +89,8 @@ RUBBER_BAND_RESISTANCE = 0.55
 SPAWN_SAMPLE_SECONDS = 1.2
 CANCELLED_DRAG_DISTANCE_PIXELS = 120
 CANCELLED_DRAG_SAMPLE_COUNT = 6
+DROP_BOUNCE_SAMPLE_COUNT = 10
+DROP_BOUNCE_MINIMUM_OVERSHOOT_PIXELS = 5
 SPAWN_SMALLEST_FRACTION_OF_FINAL_WIDTH = 0.5
 CLOSING_SAMPLE_SECONDS = 0.6
 CLOSING_SHRUNK_WIDTH_TOLERANCE_PIXELS = 20
@@ -149,6 +151,7 @@ KEY_A = 30
 KEY_C = 46
 KEY_LEFT_META = 125
 TEXT_TYPED_AFTER_SUPER_CHORD = "12"
+SUPER_HOLD_SECONDS = 0.5
 PASSWORD_FILE_VARIABLE = "CHAMP_DE_MARS_E2E_PASSWORD_FILE"
 LOCKER_PROGRAM = "swaylock"
 HIDDEN_DESKTOP_MAXIMUM_CHANNEL = 8
@@ -748,6 +751,34 @@ def read_clipboard_text() -> str:
     ).stdout
 
 
+def check_super_tap_and_hold(scenario: Scenario) -> None:
+    before = capture_screen(scenario.work_directory)
+    send_key(KEY_LEFT_META, "PRESSED")
+    time.sleep(SUPER_HOLD_SECONDS)
+    send_key(KEY_LEFT_META, "RELEASED")
+    scenario.wait_for_settled(
+        "holding and releasing Super leaves the overview closed",
+        lambda screen: monitor_matches(before, screen, LEFT_MONITOR),
+    )
+    press_keys(KEY_LEFT_META)
+    opened = scenario.wait_for_settled(
+        "a quick Super tap still opens the overview",
+        lambda screen: not monitor_matches(before, screen, LEFT_MONITOR),
+    )
+    send_key(KEY_LEFT_META, "PRESSED")
+    time.sleep(SUPER_HOLD_SECONDS)
+    send_key(KEY_LEFT_META, "RELEASED")
+    scenario.wait_for_settled(
+        "holding and releasing Super leaves the open overview alone",
+        lambda screen: monitor_matches(opened, screen, LEFT_MONITOR),
+    )
+    press_keys(KEY_ESCAPE)
+    scenario.wait_for_settled(
+        "Escape returns to the window after the Super checks",
+        lambda screen: monitor_matches(before, screen, LEFT_MONITOR),
+    )
+
+
 def check_typing_survives_a_super_chord() -> None:
     for key_code, state in [
         (KEY_LEFT_META, "PRESSED"),
@@ -979,6 +1010,17 @@ def check_screen_capture(scenario: Scenario) -> None:
     print("ok: grim includes the cursor only when asked", flush=True)
 
 
+def check_dropped_window_bounces_past_its_place(scenario: Scenario, place: tuple[int, int, int, int]) -> None:
+    right_edges = []
+    for _ in range(DROP_BOUNCE_SAMPLE_COUNT):
+        bounds = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
+        if bounds:
+            right_edges.append(bounds[2])
+    if max(right_edges) < place[2] + DROP_BOUNCE_MINIMUM_OVERSHOOT_PIXELS:
+        raise RuntimeError(f"a dropped window should spring past its place at {place[2]}, but its right edges were {right_edges}")
+    print(f"ok: a dropped window springs {max(right_edges) - place[2]} px past its place and back", flush=True)
+
+
 def check_modifier_drag(scenario: Scenario, side_by_side: Image.Image) -> None:
     start_bounds = calculator_bounds_in_mosaic(side_by_side)
     keypad_button = center_of((start_bounds[0], start_bounds[1] + size_of(start_bounds)[1] // 2, start_bounds[2], start_bounds[3]))
@@ -997,6 +1039,7 @@ def check_modifier_drag(scenario: Scenario, side_by_side: Image.Image) -> None:
     send_pointer_button("RELEASED")
     send_key(KEY_LEFT_ALT, "RELEASED")
     move_pointer(WALLPAPER_SPOT_ON_LEFT_MONITOR)
+    check_dropped_window_bounces_past_its_place(scenario, start_bounds)
     scenario.wait_for_settled(
         "dropping on the wallpaper returns the window, and the keypad it was dragged by never got the click",
         lambda screen: difference_ratio(side_by_side.crop(RIGHT_MONITOR), screen.crop(RIGHT_MONITOR))
@@ -1345,6 +1388,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
         lambda screen: shows_window(screen, LEFT_MONITOR) and shows_wallpaper(screen, RIGHT_MONITOR),
     )
     calculator = both_monitors
+    check_super_tap_and_hold(scenario)
 
     move_pointer(LEFT_MONITOR_CENTER)
     press_keys(KEY_LEFT_ALT, KEY_O)
@@ -1651,6 +1695,9 @@ def run_on_private_bus() -> int:
     (settings_directory / "keyfile").write_text(f"""
 [org/gnome/desktop/background]
 picture-uri='file://{wallpaper_path}'
+
+[org/gnome/mutter]
+overlay-key=''
 
 [org/gnome/desktop/interface]
 enable-animations=false

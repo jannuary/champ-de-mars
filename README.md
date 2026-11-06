@@ -53,7 +53,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+Shift+S | Freeze the screen and open the capture controls. Choose Screenshot to select a region and copy it to the clipboard, or Record to select a region and record it. Stop recording by clicking the yellow indicator in the top panel |
 | Mod+Shift+Space | Switch to the next keyboard layout |
 | Mod+L | Lock the screen (see below) |
-| Mod+O, or Super on its own | Open or close the overview, where every workspace shows as a scaled copy of its layout. Pushing the pointer into a monitor's top-left corner or against its bottom edge does the same |
+| Mod+O, or a quick Super tap | Open or close the overview, where every workspace shows as a scaled copy of its layout. Pushing the pointer into a monitor's top-left corner or against its bottom edge does the same |
 | Mod+Shift+E | Quit |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 

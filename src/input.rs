@@ -12,6 +12,7 @@ use smithay::{
         pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
+    wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
 };
 
 use crate::{
@@ -67,6 +68,7 @@ enum CompositorAction {
     CloseOverview,
     IgnoreOverviewKey,
     IgnoreMediaKeyRelease,
+    ReleaseShortcutInhibitor,
     CloseFocusedWindow,
     Quit,
     SwitchVirtualTerminal(i32),
@@ -174,7 +176,9 @@ impl Desktop {
             |desktop, modifiers, keysym_handle| {
                 let keysym = keysym_handle.modified_sym();
                 let is_super = matches!(keysym, Keysym::Super_L | Keysym::Super_R);
-                if is_super && !desktop.session_is_locked() {
+                let shortcuts_are_inhibited =
+                    desktop.seat.keyboard_shortcuts_inhibited() && !desktop.session_is_locked();
+                if is_super && !desktop.session_is_locked() && !shortcuts_are_inhibited {
                     if event.state() == KeyState::Pressed {
                         desktop.overview_super_pressed_at = Some(event.time_msec());
                         return FilterResult::Intercept(CompositorAction::IgnoreOverviewKey);
@@ -226,6 +230,14 @@ impl Desktop {
                     return FilterResult::Intercept(CompositorAction::SwitchVirtualTerminal(
                         virtual_terminal,
                     ));
+                }
+                if shortcuts_are_inhibited {
+                    let releases_the_inhibitor =
+                        keysym == Keysym::Escape && compositor_modifier.is_held(modifiers);
+                    return match releases_the_inhibitor {
+                        true => FilterResult::Intercept(CompositorAction::ReleaseShortcutInhibitor),
+                        false => FilterResult::Forward,
+                    };
                 }
                 if !compositor_modifier.is_held(modifiers) {
                     return FilterResult::Forward;
@@ -303,6 +315,7 @@ impl Desktop {
             CompositorAction::ToggleOverview => self.set_overview_open(!self.overview_is_open),
             CompositorAction::CloseOverview => self.set_overview_open(false),
             CompositorAction::IgnoreOverviewKey | CompositorAction::IgnoreMediaKeyRelease => {}
+            CompositorAction::ReleaseShortcutInhibitor => self.release_shortcut_inhibitor(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
             CompositorAction::Quit => self.loop_signal.stop(),
             CompositorAction::SwitchVirtualTerminal(virtual_terminal) => {

@@ -49,12 +49,36 @@ POINTER_CONSTRAINT_DESTROY = 0
 POINTER_CONSTRAINT_ACTIVATED = 0
 RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER = 1
 RELATIVE_POINTER_MOTION = 0
+XDG_TOPLEVEL_CLOSE = 1
+DECORATION_MANAGER_INTERFACE = "zxdg_decoration_manager_v1"
+DECORATION_MANAGER_GET_TOPLEVEL_DECORATION = 1
+DECORATION_SET_MODE = 1
+DECORATION_CONFIGURE = 0
+DECORATION_SERVER_SIDE = 2
+SHORTCUTS_INHIBIT_MANAGER_INTERFACE = "zwp_keyboard_shortcuts_inhibit_manager_v1"
+SHORTCUTS_INHIBIT_MANAGER_INHIBIT = 1
+SHORTCUTS_INHIBITOR_ACTIVE = 0
+DATA_CONTROL_MANAGER_INTERFACE = "ext_data_control_manager_v1"
+DATA_CONTROL_MANAGER_CREATE_DATA_SOURCE = 0
+DATA_CONTROL_MANAGER_GET_DATA_DEVICE = 1
+DATA_CONTROL_SOURCE_OFFER = 0
+DATA_CONTROL_SOURCE_SEND = 0
+DATA_CONTROL_DEVICE_SET_SELECTION = 0
+DATA_CONTROL_DEVICE_DATA_OFFER = 0
+DATA_CONTROL_DEVICE_SELECTION = 1
+DATA_CONTROL_OFFER_RECEIVE = 0
+IDLE_NOTIFIER_INTERFACE = "ext_idle_notifier_v1"
+IDLE_NOTIFIER_GET_IDLE_NOTIFICATION = 1
+IDLE_NOTIFICATION_IDLED = 0
+IDLE_NOTIFICATION_RESUMED = 1
+MILLISECONDS_PER_SECOND = 1000
 NO_OBJECT = 0
 FIXED_POINT_UNITS_PER_PIXEL = 256
 
 HEADER_BYTES = 8
 WORD_BYTES = 4
 BYTES_READ_AT_ONCE = 65536
+MAXIMUM_FILE_DESCRIPTORS_AT_ONCE = 8
 REPLY_TIMEOUT_SECONDS = 5.0
 LISTEN_BACKLOG = 1
 FIRST_CLIENT_OBJECT_ID = 2
@@ -66,6 +90,7 @@ POINTER_CONSTRAINTS_INTERFACE = "zwp_pointer_constraints_v1"
 RELATIVE_POINTER_MANAGER_INTERFACE = "zwp_relative_pointer_manager_v1"
 VIRTUAL_KEYBOARD_MANAGER_INTERFACE = "zwp_virtual_keyboard_manager_v1"
 PRIVILEGED_INTERFACES = {
+    DATA_CONTROL_MANAGER_INTERFACE,
     INPUT_METHOD_MANAGER_INTERFACE,
     VIRTUAL_KEYBOARD_MANAGER_INTERFACE,
     "zwlr_screencopy_manager_v1",
@@ -97,6 +122,7 @@ class WaylandConnection:
         self.connection.connect(str(socket_path))
         self.next_object_id = FIRST_CLIENT_OBJECT_ID
         self.unread_bytes = b""
+        self.received_file_descriptors: list[int] = []
         self.globals: dict[str, tuple[int, int]] = {}
         self.registry_id = self.new_object_id()
         self.send(WL_DISPLAY_ID, WL_DISPLAY_GET_REGISTRY, struct.pack("<I", self.registry_id))
@@ -124,7 +150,8 @@ class WaylandConnection:
             readable, _, _ = select.select([self.connection], [], [], REPLY_TIMEOUT_SECONDS)
             if not readable:
                 raise TimeoutError("the compositor did not answer")
-            received = self.connection.recv(BYTES_READ_AT_ONCE)
+            received, file_descriptors, _, _ = socket.recv_fds(self.connection, BYTES_READ_AT_ONCE, MAXIMUM_FILE_DESCRIPTORS_AT_ONCE)
+            self.received_file_descriptors.extend(file_descriptors)
             if not received:
                 return None
             self.unread_bytes += received
@@ -273,7 +300,7 @@ class InputMethodClient:
         self.client.close()
 
 
-class PointerConstraintClient:
+class WireWindowClient:
     def __init__(self, socket_path: Path, width: int, height: int, argb_pixel: bytes) -> None:
         self.client = WaylandConnection(socket_path)
         self.wm_base_id = self.client.bind("xdg_wm_base")
@@ -290,13 +317,19 @@ class PointerConstraintClient:
         self.client.send(compositor_id, WL_COMPOSITOR_CREATE_SURFACE, struct.pack("<I", self.surface_id))
         self.xdg_surface_id = self.client.new_object_id()
         self.client.send(self.wm_base_id, XDG_WM_BASE_GET_XDG_SURFACE, struct.pack("<II", self.xdg_surface_id, self.surface_id))
-        toplevel_id = self.client.new_object_id()
-        self.client.send(self.xdg_surface_id, XDG_SURFACE_GET_TOPLEVEL, struct.pack("<I", toplevel_id))
+        self.toplevel_id = self.client.new_object_id()
+        self.seat_id = seat_id
+        self.client.send(self.xdg_surface_id, XDG_SURFACE_GET_TOPLEVEL, struct.pack("<I", self.toplevel_id))
         self.client.send(self.surface_id, WL_SURFACE_COMMIT)
         self.constraint_id = 0
         self.constraint_is_active = False
         self.pointer_motion_count = 0
         self.relative_motion = (0.0, 0.0)
+        self.close_requested = False
+        self.decoration_id = 0
+        self.decoration_mode = 0
+        self.shortcuts_inhibitor_id = 0
+        self.shortcuts_are_inhibited = False
         self.handle_events(self.client.round_trip(), then_map_with=(shm_id, width, height, argb_pixel))
 
     def handle_events(self, events: list[tuple[int, int, bytes]], then_map_with: tuple[int, int, int, bytes] | None = None) -> None:
@@ -308,6 +341,12 @@ class PointerConstraintClient:
                 if then_map_with is not None:
                     self.attach_buffer(*then_map_with)
                     then_map_with = None
+            if object_id == self.toplevel_id and opcode == XDG_TOPLEVEL_CLOSE:
+                self.close_requested = True
+            if self.decoration_id and object_id == self.decoration_id and opcode == DECORATION_CONFIGURE:
+                self.decoration_mode = struct.unpack_from("<I", arguments)[0]
+            if self.shortcuts_inhibitor_id and object_id == self.shortcuts_inhibitor_id:
+                self.shortcuts_are_inhibited = opcode == SHORTCUTS_INHIBITOR_ACTIVE
             if object_id == self.constraint_id and opcode == POINTER_CONSTRAINT_ACTIVATED:
                 self.constraint_is_active = True
             if object_id == self.constraint_id and opcode == POINTER_CONSTRAINT_ACTIVATED + 1:
@@ -354,6 +393,90 @@ class PointerConstraintClient:
         self.update()
         self.pointer_motion_count = 0
         self.relative_motion = (0.0, 0.0)
+
+    def ask_for_server_side_decorations(self) -> None:
+        manager_id = self.client.bind(DECORATION_MANAGER_INTERFACE)
+        self.decoration_id = self.client.new_object_id()
+        self.client.send(manager_id, DECORATION_MANAGER_GET_TOPLEVEL_DECORATION, struct.pack("<II", self.decoration_id, self.toplevel_id))
+        self.client.send(self.decoration_id, DECORATION_SET_MODE, struct.pack("<I", DECORATION_SERVER_SIDE))
+        self.update()
+
+    def inhibit_shortcuts(self) -> None:
+        manager_id = self.client.bind(SHORTCUTS_INHIBIT_MANAGER_INTERFACE)
+        self.shortcuts_inhibitor_id = self.client.new_object_id()
+        self.client.send(manager_id, SHORTCUTS_INHIBIT_MANAGER_INHIBIT, struct.pack("<III", self.shortcuts_inhibitor_id, self.surface_id, self.seat_id))
+        self.update()
+
+    def close(self) -> None:
+        self.client.close()
+
+
+def copy_with_data_control(socket_path: Path, mime_type: str, text: str) -> "WaylandConnection":
+    owner = WaylandConnection(socket_path)
+    manager_id = owner.bind(DATA_CONTROL_MANAGER_INTERFACE)
+    seat_id = owner.bind("wl_seat")
+    source_id = owner.new_object_id()
+    owner.send(manager_id, DATA_CONTROL_MANAGER_CREATE_DATA_SOURCE, struct.pack("<I", source_id))
+    owner.send(source_id, DATA_CONTROL_SOURCE_OFFER, encoded_string(mime_type))
+    device_id = owner.new_object_id()
+    owner.send(manager_id, DATA_CONTROL_MANAGER_GET_DATA_DEVICE, struct.pack("<II", device_id, seat_id))
+    owner.send(device_id, DATA_CONTROL_DEVICE_SET_SELECTION, struct.pack("<I", source_id))
+    owner.round_trip()
+    owner.data_control_source_id = source_id
+    owner.data_control_text = text.encode()
+    return owner
+
+
+def answer_data_control_requests(owner: "WaylandConnection") -> None:
+    for object_id, opcode, _ in owner.round_trip():
+        if object_id == owner.data_control_source_id and opcode == DATA_CONTROL_SOURCE_SEND:
+            file_descriptor = owner.received_file_descriptors.pop(0)
+            os.write(file_descriptor, owner.data_control_text)
+            os.close(file_descriptor)
+
+
+def paste_with_data_control(socket_path: Path, owner: "WaylandConnection", mime_type: str) -> str:
+    reader = WaylandConnection(socket_path)
+    manager_id = reader.bind(DATA_CONTROL_MANAGER_INTERFACE)
+    seat_id = reader.bind("wl_seat")
+    device_id = reader.new_object_id()
+    reader.send(manager_id, DATA_CONTROL_MANAGER_GET_DATA_DEVICE, struct.pack("<II", device_id, seat_id))
+    offer_id = 0
+    for object_id, opcode, arguments in reader.round_trip():
+        if object_id == device_id and opcode == DATA_CONTROL_DEVICE_SELECTION:
+            offer_id = struct.unpack_from("<I", arguments)[0]
+    if not offer_id:
+        raise RuntimeError("the data control device was never offered the clipboard")
+    read_end, write_end = os.pipe()
+    reader.send(offer_id, DATA_CONTROL_OFFER_RECEIVE, encoded_string(mime_type), [write_end])
+    os.close(write_end)
+    reader.round_trip()
+    answer_data_control_requests(owner)
+    with os.fdopen(read_end) as pipe:
+        text = pipe.read()
+    reader.close()
+    return text
+
+
+class IdleNotificationClient:
+    def __init__(self, socket_path: Path, timeout_seconds: float) -> None:
+        self.client = WaylandConnection(socket_path)
+        notifier_id = self.client.bind(IDLE_NOTIFIER_INTERFACE)
+        seat_id = self.client.bind("wl_seat")
+        self.notification_id = self.client.new_object_id()
+        timeout_milliseconds = int(timeout_seconds * MILLISECONDS_PER_SECOND)
+        self.client.send(notifier_id, IDLE_NOTIFIER_GET_IDLE_NOTIFICATION, struct.pack("<III", self.notification_id, timeout_milliseconds, seat_id))
+        self.is_idle = False
+        self.update()
+
+    def update(self) -> None:
+        for object_id, opcode, _ in self.client.round_trip():
+            if object_id != self.notification_id:
+                continue
+            if opcode == IDLE_NOTIFICATION_IDLED:
+                self.is_idle = True
+            if opcode == IDLE_NOTIFICATION_RESUMED:
+                self.is_idle = False
 
     def close(self) -> None:
         self.client.close()

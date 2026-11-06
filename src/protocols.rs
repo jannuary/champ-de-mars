@@ -4,7 +4,8 @@ use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
     delegate_output, delegate_seat, delegate_security_context, delegate_shm, delegate_xdg_dialog,
-    delegate_input_method_manager, delegate_text_input_manager, delegate_virtual_keyboard_manager,
+    delegate_ext_data_control, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit,
+    delegate_text_input_manager, delegate_virtual_keyboard_manager, delegate_xdg_decoration,
     delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
@@ -15,7 +16,10 @@ use smithay::{
         pointer::{CursorImageStatus, Focus},
     },
     reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_protocols::xdg::{
+            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+            shell::server::xdg_toplevel,
+        },
         wayland_server::{
             Client, DisplayHandle, Resource,
             protocol::{
@@ -38,13 +42,19 @@ use smithay::{
         },
         selection::{
             SelectionHandler, SelectionSource, SelectionTarget,
+            ext_data_control::{DataControlHandler, DataControlState},
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
             },
         },
+        keyboard_shortcuts_inhibit::{
+            KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
+            KeyboardShortcutsInhibitor, KeyboardShortcutsInhibitorSeat,
+        },
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+            decoration::{XdgDecorationHandler, XdgDecorationState},
             dialog::XdgDialogHandler,
         },
         shm::{ShmHandler, ShmState},
@@ -345,6 +355,7 @@ impl SeatHandler for Desktop {
             .and_then(WaylandFocus::wl_surface)
             .and_then(|surface| self.display_handle.get_client(surface.id()).ok());
         set_data_device_focus(&self.display_handle, seat, focused_client);
+        self.move_shortcut_inhibitor_to(seat, focused);
         let text_input = seat.text_input();
         text_input.leave();
         let focused_surface = focused
@@ -456,11 +467,95 @@ delegate_security_context!(Desktop);
 delegate_text_input_manager!(Desktop);
 delegate_input_method_manager!(Desktop);
 delegate_virtual_keyboard_manager!(Desktop);
+delegate_ext_data_control!(Desktop);
+delegate_keyboard_shortcuts_inhibit!(Desktop);
+delegate_xdg_decoration!(Desktop);
+
+impl DataControlHandler for Desktop {
+    fn data_control_state(&self) -> &DataControlState {
+        &self.data_control_state
+    }
+}
+
+impl KeyboardShortcutsInhibitHandler for Desktop {
+    fn keyboard_shortcuts_inhibit_state(&mut self) -> &mut KeyboardShortcutsInhibitState {
+        &mut self.keyboard_shortcuts_inhibit_state
+    }
+
+    fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        let inhibitor_has_focus = keyboard
+            .current_focus()
+            .and_then(|focus| focus.wl_surface().map(|surface| surface.into_owned()))
+            .is_some_and(|focused_surface| focused_surface == *inhibitor.wl_surface());
+        if inhibitor_has_focus {
+            inhibitor.activate();
+            self.shortcut_inhibited_surface = Some(inhibitor.wl_surface().clone());
+        }
+    }
+
+    fn inhibitor_destroyed(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
+        if self.shortcut_inhibited_surface.as_ref() == Some(inhibitor.wl_surface()) {
+            self.shortcut_inhibited_surface = None;
+        }
+    }
+}
+
+impl XdgDecorationHandler for Desktop {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        ask_for_client_side_decorations(&toplevel);
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecorationMode) {
+        ask_for_client_side_decorations(&toplevel);
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        ask_for_client_side_decorations(&toplevel);
+    }
+}
+
+fn ask_for_client_side_decorations(toplevel: &ToplevelSurface) {
+    toplevel.with_pending_state(|state| state.decoration_mode = Some(DecorationMode::ClientSide));
+    if toplevel.is_initial_configure_sent() {
+        toplevel.send_pending_configure();
+    }
+}
+
+impl Desktop {
+    pub fn release_shortcut_inhibitor(&mut self) {
+        let Some(surface) = self.shortcut_inhibited_surface.take() else {
+            return;
+        };
+        if let Some(inhibitor) = self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface) {
+            inhibitor.inactivate();
+        }
+    }
+
+    // Takes the new focus rather than reading it, as Smithay holds the keyboard
+    // locked while announcing a focus change.
+    fn move_shortcut_inhibitor_to(
+        &mut self,
+        seat: &Seat<Self>,
+        focused: Option<&KeyboardFocusTarget>,
+    ) {
+        self.release_shortcut_inhibitor();
+        let Some(surface) = focused.and_then(WaylandFocus::wl_surface) else {
+            return;
+        };
+        let Some(inhibitor) = seat.keyboard_shortcuts_inhibitor_for_surface(&surface) else {
+            return;
+        };
+        inhibitor.activate();
+        self.shortcut_inhibited_surface = Some(surface.into_owned());
+    }
+}
 
 pub fn advertise_input_method_protocols(display_handle: &DisplayHandle) {
     TextInputManagerState::new::<Desktop>(display_handle);
     InputMethodManagerState::new::<Desktop, _>(display_handle, client_is_outside_any_sandbox);
     VirtualKeyboardManagerState::new::<Desktop, _>(display_handle, client_is_outside_any_sandbox);
+    XdgDecorationState::new::<Desktop>(display_handle);
 }
 
 impl InputMethodHandler for Desktop {

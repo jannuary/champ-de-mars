@@ -130,6 +130,10 @@ pub struct Desktop {
     pub dmabuf_state: DmabufState,
     pub seat_state: SeatState<Desktop>,
     pub data_device_state: DataDeviceState,
+    pub data_control_state: smithay::wayland::selection::ext_data_control::DataControlState,
+    pub keyboard_shortcuts_inhibit_state: smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
+    pub shortcut_inhibited_surface: Option<WlSurface>,
+    pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<Desktop>,
     pub seat: Seat<Desktop>,
     pub cursor_status: CursorImageStatus,
     pub grab_cursor_icon: Option<CursorIcon>,
@@ -245,6 +249,20 @@ impl Desktop {
             dmabuf_state: DmabufState::new(),
             seat_state,
             data_device_state: DataDeviceState::new::<Desktop>(&display_handle),
+            data_control_state: smithay::wayland::selection::ext_data_control::DataControlState::new::<Desktop, _>(
+                &display_handle,
+                None,
+                client_is_outside_any_sandbox,
+            ),
+            keyboard_shortcuts_inhibit_state:
+                smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState::new::<Desktop>(
+                    &display_handle,
+                ),
+            shortcut_inhibited_surface: None,
+            idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState::new(
+                &display_handle,
+                event_loop.handle(),
+            ),
             seat,
             cursor_status: CursorImageStatus::default_named(),
             grab_cursor_icon: None,

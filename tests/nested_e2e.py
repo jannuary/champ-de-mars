@@ -15,7 +15,17 @@ sys.dont_write_bytecode = True
 from PIL import Image, ImageChops
 
 from session_e2e import BACKGROUND_PIXEL, write_wallpaper_wider_than_display
-from wayland_wire import PRIVILEGED_INTERFACES, InputMethodClient, PointerConstraintClient, WaylandConnection, globals_of_a_sandboxed_client, try_to_unlock_with_a_refused_lock
+from wayland_wire import (
+    PRIVILEGED_INTERFACES,
+    IdleNotificationClient,
+    InputMethodClient,
+    WaylandConnection,
+    WireWindowClient,
+    copy_with_data_control,
+    globals_of_a_sandboxed_client,
+    paste_with_data_control,
+    try_to_unlock_with_a_refused_lock,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 COMPOSITOR_BINARY = REPOSITORY_ROOT / "target" / "release" / "champ-de-mars"
@@ -109,6 +119,13 @@ SETTLED_ALLOWING_TEXT_CURSOR_BLINK_MAXIMUM_DIFFERENCE_RATIO = 0.001
 MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM_SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/e2e/"
 CUSTOM_SHORTCUT_MARKER_NAME = "custom-shortcut-ran"
+CLIPBOARD_MANAGER_TEXT = "copied through data control"
+IDLE_NOTIFICATION_TIMEOUT_SECONDS = 1.0
+IDLE_NOTIFICATION_SETTLE_SECONDS = 4.0
+IDLE_RESUME_MOTION_DISTANCE_PIXELS = 10
+CLIENT_SIDE_DECORATION_MODE = 1
+KEY_ESCAPE = 1
+SHORTCUT_INHIBIT_SETTLE_SECONDS = 1.0
 POINTER_LOCK_WINDOW_SIZE = 200
 POINTER_LOCK_WINDOW_COLOR = (0, 0, 255)
 POINTER_LOCK_WINDOW_ARGB = bytes([255, 0, 0, 255])
@@ -1064,7 +1081,7 @@ def bounds_of_color(screen: Image.Image, color: tuple[int, int, int]) -> tuple[i
 
 
 def check_pointer_lock(scenario: Scenario) -> None:
-    window = PointerConstraintClient(
+    window = WireWindowClient(
         compositor_socket_path(), POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_ARGB
     )
     screen = scenario.wait_until(
@@ -1105,6 +1122,88 @@ def check_pointer_lock(scenario: Scenario) -> None:
         "the pointer lock window closes",
         lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is None,
     )
+
+
+def open_wire_window(scenario: Scenario, description: str) -> tuple[WireWindowClient, tuple[int, int]]:
+    window = WireWindowClient(
+        compositor_socket_path(), POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_ARGB
+    )
+    screen = scenario.wait_until(description, lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is not None)
+    center = center_of(bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR))
+    move_pointer(center)
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    return window, center
+
+
+def wait_until_window_state(window: WireWindowClient, description: str, condition) -> None:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while not condition():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"timed out waiting for {description}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+        window.update()
+
+
+def check_client_side_decorations(scenario: Scenario) -> None:
+    window, _ = open_wire_window(scenario, "a window that asks for title bars opens")
+    window.ask_for_server_side_decorations()
+    wait_until_window_state(window, "the compositor's answer about title bars", lambda: window.decoration_mode)
+    if window.decoration_mode != CLIENT_SIDE_DECORATION_MODE:
+        raise RuntimeError(f"an app that asks for a server-side title bar should be told to draw its own, but got mode {window.decoration_mode}")
+    print("ok: an app that asks for a server-side title bar is told to draw its own", flush=True)
+    window.close()
+    scenario.wait_until("the title bar window closes", lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is None)
+
+
+def check_shortcut_inhibition(scenario: Scenario) -> None:
+    window, _ = open_wire_window(scenario, "a window that inhibits shortcuts opens")
+    window.inhibit_shortcuts()
+    wait_until_window_state(window, "the shortcut inhibitor to turn on", lambda: window.shortcuts_are_inhibited)
+    press_keys(KEY_LEFT_ALT, KEY_Q)
+    time.sleep(SHORTCUT_INHIBIT_SETTLE_SECONDS)
+    window.update()
+    if window.close_requested:
+        raise RuntimeError("Mod+Q closed a window that had asked to keep the keyboard shortcuts")
+    print("ok: a window that inhibits shortcuts keeps Mod+Q for itself", flush=True)
+    press_keys(KEY_LEFT_ALT, KEY_ESCAPE)
+    wait_until_window_state(window, "Mod+Escape to give the shortcuts back", lambda: not window.shortcuts_are_inhibited)
+    press_keys(KEY_LEFT_ALT, KEY_Q)
+    wait_until_window_state(window, "Mod+Q to close the window once shortcuts are back", lambda: window.close_requested)
+    print("ok: Mod+Escape gives the shortcuts back", flush=True)
+    window.close()
+    scenario.wait_until("the shortcut window closes", lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is None)
+
+
+def check_clipboard_manager_access() -> None:
+    socket_path = compositor_socket_path()
+    owner = copy_with_data_control(socket_path, "text/plain", CLIPBOARD_MANAGER_TEXT)
+    pasted = paste_with_data_control(socket_path, owner, "text/plain")
+    owner.close()
+    if pasted != CLIPBOARD_MANAGER_TEXT:
+        raise RuntimeError(f"a clipboard manager should read back {CLIPBOARD_MANAGER_TEXT!r}, but got {pasted!r}")
+    print("ok: a clipboard manager can set and read the clipboard through data control", flush=True)
+
+
+def check_idle_notification() -> None:
+    idle = IdleNotificationClient(compositor_socket_path(), IDLE_NOTIFICATION_TIMEOUT_SECONDS)
+    deadline = time.monotonic() + IDLE_NOTIFICATION_SETTLE_SECONDS + IDLE_NOTIFICATION_TIMEOUT_SECONDS
+    while not idle.is_idle:
+        if time.monotonic() > deadline:
+            raise RuntimeError("an idle notification never arrived after the timeout with no input")
+        time.sleep(POLL_INTERVAL_SECONDS)
+        idle.update()
+    print("ok: an app that asked to hear about idleness is told when the user goes idle", flush=True)
+    start = LEFT_MONITOR_CENTER
+    move_pointer_in_steps(start, (start[0] + IDLE_RESUME_MOTION_DISTANCE_PIXELS, start[1]))
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while idle.is_idle:
+        if time.monotonic() > deadline:
+            raise RuntimeError("the user came back, but the idle notification never resumed")
+        time.sleep(POLL_INTERVAL_SECONDS)
+        idle.update()
+    print("ok: the same app is told when the user comes back", flush=True)
+    idle.close()
 
 
 def check_screen_capture(scenario: Scenario) -> None:
@@ -1692,6 +1791,10 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_typing_survives_a_super_chord()
     check_input_method(scenario)
     check_pointer_lock(scenario)
+    check_client_side_decorations(scenario)
+    check_shortcut_inhibition(scenario)
+    check_clipboard_manager_access()
+    check_idle_notification()
 
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled(
@@ -1839,6 +1942,10 @@ switch-to-workspace-left=@as []
 switch-to-workspace-right=@as []
 switch-to-workspace-up=@as []
 switch-to-workspace-down=@as []
+cycle-windows=@as []
+cycle-windows-backward=@as []
+cycle-group=@as []
+cycle-group-backward=@as []
 """)
 
     bind_custom_shortcut(work_directory / CUSTOM_SHORTCUT_MARKER_NAME)

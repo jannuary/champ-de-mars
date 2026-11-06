@@ -55,6 +55,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+L | Lock the screen (see below) |
 | Mod+O, or a quick Super tap | Open or close the overview, where every workspace shows as a scaled copy of its layout. Pushing the pointer into a monitor's top-left corner or against its bottom edge does the same |
 | Mod+Shift+E | Quit |
+| Mod+Escape | Take the shortcuts back from a focused app that has inhibited them, such as a virtual machine. Focusing it again inhibits them again |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
 | Volume, mute, microphone mute, play, pause, stop, next and previous keys | Change the volume in 5% steps up to 100%, and control the media player. Brightness keys step the brightness by 5% when `brightnessctl` is installed. They use `wpctl` and `playerctl` |
 
@@ -143,7 +144,7 @@ An app that uses the Wayland `idle-inhibit` protocol, such as a video player, ke
 
 ## Sandboxed apps
 
-Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management, `input-method`, `virtual-keyboard` or `security-context` itself, so a sandboxed app can't read the screen, draw over everything, take the lock or read and inject keystrokes.
+Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management, `input-method`, `virtual-keyboard`, `ext-data-control` or `security-context` itself, so a sandboxed app can't read the screen, draw over everything, take the lock, read or inject keystrokes or watch the clipboard.
 
 ## X11 apps
 
@@ -181,7 +182,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `cursor-shape`
 - [x] `wlr-foreign-toplevel-management`, for docks to list, activate and close windows
 - [x] `xdg-foreign`, so portal dialogs attach to their app, and `xdg-dialog` for modal dialogs
-- [ ] `xdg-decoration`, so apps can ask for or decline server-side title bars
+- [x] `xdg-decoration`. There are no server-side title bars, so apps that ask for one are told to draw their own
 - [x] `xdg-activation`, with single-use user-input tokens and focus-stealing prevention
 - [x] `wp_presentation` (`presentation-time`), with monotonic feedback from DRM page flips and conservative submission feedback in a nested window
 - [ ] `single-pixel-buffer`, `alpha-modifier`, `content-type`
@@ -215,7 +216,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [ ] Touchscreens
 - [ ] Drawing tablets
 - [x] `pointer-constraints` and `relative-pointer`, so games and 3D tools can lock or confine the pointer. A constraint only takes effect while the app has the keyboard and the pointer is over it, and ends when focus moves, the overview opens or the session locks
-- [ ] `keyboard-shortcuts-inhibit`, for virtual machines and remote desktops
+- [x] `keyboard-shortcuts-inhibit`, for virtual machines and remote desktops. While a focused app has inhibited the shortcuts, only Ctrl+Alt+F1 to F12, the media keys and Mod+Escape still work. Mod+Escape gives the shortcuts back until focus moves
 - [x] `text-input` and `input-method`, for typing Chinese, Japanese, Korean and emoji pickers, with the candidate popup drawn under the text cursor
 - [x] `virtual-keyboard`, which input methods such as fcitx5 use to pass keys through
 - [ ] `virtual-pointer`
@@ -225,7 +226,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Copy and paste, including between X11 and Wayland apps
 - [x] Drag and drop between Wayland apps
 - Middle-click paste (`primary-selection`) is left out on purpose, so pressing the middle button never pastes by accident.
-- [ ] Clipboard managers (`ext-data-control`)
+- [x] Clipboard managers (`ext-data-control`), for apps outside a sandbox
 
 ### Windows and shell
 
@@ -247,7 +248,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Lock screen with `ext-session-lock`
 - [x] Idle blanking and locking from GNOME's settings, and `idle-inhibit`
 - [x] `security-context`, so Flatpak apps can't capture the screen or take the lock
-- [ ] `ext-idle-notify`, for `swayidle` and similar tools
+- [x] `ext-idle-notify`, for `swayidle` and similar tools. Apps that inhibit idle hold it back
 - [ ] Following GNOME's automatic suspend settings
 
 ### Screen capture

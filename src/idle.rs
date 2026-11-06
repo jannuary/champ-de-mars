@@ -5,7 +5,7 @@ use std::{
 };
 
 use smithay::{
-    delegate_idle_inhibit,
+    delegate_idle_inhibit, delegate_idle_notify,
     reexports::{
         calloop::{
             LoopHandle,
@@ -14,7 +14,12 @@ use smithay::{
         },
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
     },
-    wayland::{compositor::get_parent, idle_inhibit::IdleInhibitHandler, seat::WaylandFocus},
+    wayland::{
+        compositor::get_parent,
+        idle_inhibit::IdleInhibitHandler,
+        idle_notify::{IdleNotifierHandler, IdleNotifierState},
+        seat::WaylandFocus,
+    },
 };
 
 use crate::{logind::end_with_the_compositor, state::Desktop, wallpaper::read_gnome_setting};
@@ -118,6 +123,8 @@ pub fn watch_for_idle_and_dead_lockers(loop_handle: &LoopHandle<'static, Desktop
         Timer::from_duration(LOCK_WATCH_INTERVAL),
         |_, _, desktop: &mut Desktop| {
             desktop.restart_dead_locker();
+            let idle_is_inhibited = desktop.idle_is_inhibited();
+            desktop.idle_notifier_state.set_is_inhibited(idle_is_inhibited);
             desktop.act_on_idle_time();
             TimeoutAction::ToDuration(LOCK_WATCH_INTERVAL)
         },
@@ -130,6 +137,7 @@ pub fn watch_for_idle_and_dead_lockers(loop_handle: &LoopHandle<'static, Desktop
 impl Desktop {
     pub fn note_user_activity(&mut self) {
         self.last_user_activity = Instant::now();
+        self.idle_notifier_state.notify_activity(&self.seat);
         self.idle_lock_was_attempted = false;
         if self.screen_is_blanked_by_idle {
             self.screen_is_blanked_by_idle = false;
@@ -197,4 +205,11 @@ impl IdleInhibitHandler for Desktop {
     }
 }
 
+impl IdleNotifierHandler for Desktop {
+    fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
+        &mut self.idle_notifier_state
+    }
+}
+
 delegate_idle_inhibit!(Desktop);
+delegate_idle_notify!(Desktop);

@@ -145,6 +145,10 @@ KEY_PAGE_DOWN = 109
 KEY_L = 38
 KEY_X = 45
 KEY_1 = 2
+KEY_A = 30
+KEY_C = 46
+KEY_LEFT_META = 125
+TEXT_TYPED_AFTER_SUPER_CHORD = "12"
 PASSWORD_FILE_VARIABLE = "CHAMP_DE_MARS_E2E_PASSWORD_FILE"
 LOCKER_PROGRAM = "swaylock"
 HIDDEN_DESKTOP_MAXIMUM_CHANNEL = 8
@@ -732,6 +736,35 @@ def check_keyboard_layout_switch() -> None:
     press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_SPACE)
     wait_for_layout("0")
     print("ok: Mod+Shift+Space switches the keyboard layout", flush=True)
+
+
+def read_clipboard_text() -> str:
+    return subprocess.run(
+        ["wl-paste", "--no-newline", "--type", "text/plain"],
+        env=os.environ | {"WAYLAND_DISPLAY": compositor_socket_name()},
+        capture_output=True,
+        text=True,
+        timeout=STEP_TIMEOUT_SECONDS,
+    ).stdout
+
+
+def check_typing_survives_a_super_chord() -> None:
+    for key_code, state in [
+        (KEY_LEFT_META, "PRESSED"),
+        (KEY_LEFT_SHIFT, "PRESSED"),
+        (KEY_LEFT_SHIFT, "RELEASED"),
+        (KEY_LEFT_META, "RELEASED"),
+    ]:
+        send_key(key_code, state)
+    type_text(TEXT_TYPED_AFTER_SUPER_CHORD)
+    press_keys(KEY_LEFT_CTRL, KEY_A)
+    press_keys(KEY_LEFT_CTRL, KEY_C)
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while read_clipboard_text() != TEXT_TYPED_AFTER_SUPER_CHORD:
+        if time.monotonic() > deadline:
+            raise RuntimeError("typing after releasing Shift and then Super should still reach the window")
+        time.sleep(POLL_INTERVAL_SECONDS)
+    print("ok: typing works after Super is held with another modifier", flush=True)
 
 
 def choose_capture_mode(scenario: Scenario, mode_offset: int) -> None:
@@ -1485,6 +1518,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_resize_from_the_window_edge(scenario)
     check_session_lock(scenario, compositor)
     move_pointer(LEFT_MONITOR_CENTER)
+    check_typing_survives_a_super_chord()
 
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled(

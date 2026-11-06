@@ -928,9 +928,7 @@ impl Desktop {
             Some(running) if !running.is_finished() => running,
             _ => WindowSwapAnimation::returning_to_mosaic(Vec::new()),
         };
-        animation
-            .starting_positions
-            .push((window.clone(), starting_location));
+        animation.spring_window_in(window, starting_location);
         monitor.window_swap_animation = Some(animation);
         self.redraw_requested = true;
     }

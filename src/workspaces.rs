@@ -28,10 +28,21 @@ enum GlidePace {
     ReturningToMosaic,
 }
 
+impl GlidePace {
+    fn duration(self) -> Duration {
+        match self {
+            GlidePace::Swap => WINDOW_SWAP_DURATION,
+            GlidePace::AlongsideOpeningWindow => SPAWN_ANIMATION_DURATION,
+            GlidePace::ReturningToMosaic => RETURN_TO_MOSAIC_DURATION,
+        }
+    }
+}
+
 pub struct WindowSwapAnimation {
     pub started_at: Instant,
     pub starting_positions: Vec<(Window, Point<i32, Logical>)>,
     pace: GlidePace,
+    springing_window: Option<Window>,
 }
 
 impl WindowSwapAnimation {
@@ -40,6 +51,7 @@ impl WindowSwapAnimation {
             started_at: Instant::now(),
             starting_positions,
             pace: GlidePace::Swap,
+            springing_window: None,
         }
     }
 
@@ -53,6 +65,7 @@ impl WindowSwapAnimation {
             started_at: Instant::now() + start_delay,
             starting_positions,
             pace: GlidePace::AlongsideOpeningWindow,
+            springing_window: None,
         }
     }
 
@@ -63,21 +76,36 @@ impl WindowSwapAnimation {
             started_at: Instant::now(),
             starting_positions,
             pace: GlidePace::ReturningToMosaic,
+            springing_window: None,
         }
+    }
+
+    pub fn spring_window_in(&mut self, window: &Window, starting_location: Point<i32, Logical>) {
+        self.starting_positions
+            .push((window.clone(), starting_location));
+        self.springing_window = Some(window.clone());
     }
 
     fn duration(&self) -> Duration {
-        match self.pace {
-            GlidePace::Swap => WINDOW_SWAP_DURATION,
-            GlidePace::AlongsideOpeningWindow => SPAWN_ANIMATION_DURATION,
-            GlidePace::ReturningToMosaic => RETURN_TO_MOSAIC_DURATION,
+        if self.springing_window.is_none() {
+            return self.pace.duration();
+        }
+        self.pace
+            .duration()
+            .max(GlidePace::ReturningToMosaic.duration())
+    }
+
+    fn pace_for(&self, window: &Window) -> GlidePace {
+        match self.springing_window.as_ref() == Some(window) {
+            true => GlidePace::ReturningToMosaic,
+            false => self.pace,
         }
     }
 
-    fn eased_progress(&self) -> f64 {
+    fn eased_progress(&self, pace: GlidePace) -> f64 {
         let elapsed = self.started_at.elapsed().as_secs_f64();
-        let progress = (elapsed / self.duration().as_secs_f64()).min(1.0);
-        match self.pace {
+        let progress = (elapsed / pace.duration().as_secs_f64()).min(1.0);
+        match pace {
             GlidePace::Swap => progress * progress * (3.0 - 2.0 * progress),
             GlidePace::AlongsideOpeningWindow if progress >= 1.0 => 1.0,
             GlidePace::AlongsideOpeningWindow => spawn_spring_scale(elapsed),
@@ -106,7 +134,7 @@ impl WindowSwapAnimation {
         else {
             return destination;
         };
-        let eased = self.eased_progress();
+        let eased = self.eased_progress(self.pace_for(window));
         (
             (start.x as f64 + (destination.x - start.x) as f64 * eased).round() as i32,
             (start.y as f64 + (destination.y - start.y) as f64 * eased).round() as i32,

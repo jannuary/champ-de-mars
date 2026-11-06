@@ -84,6 +84,7 @@ pub struct PendingStartup {
 
 pub struct Desktop {
     pub start_time: Instant,
+    pub presentation_state: smithay::wayland::presentation::PresentationState,
     pub socket_name: OsString,
     pub display_handle: DisplayHandle,
     pub loop_signal: LoopSignal,
@@ -200,6 +201,10 @@ impl Desktop {
             focused_window: None,
             overview_is_open: false,
             foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState::default(),
+            presentation_state: smithay::wayland::presentation::PresentationState::new::<Desktop>(
+                &display_handle,
+                libc::CLOCK_MONOTONIC as u32,
+            ),
             hot_spots_are_armed: true,
             overview_transition: None,
             overview_super_pressed_at: None,

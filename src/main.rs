@@ -17,6 +17,7 @@ mod nested;
 mod output_scale;
 mod overview;
 mod panel;
+mod presentation;
 mod protocols;
 mod render;
 mod resize;

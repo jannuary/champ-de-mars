@@ -178,7 +178,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `xdg-foreign`, so portal dialogs attach to their app, and `xdg-dialog` for modal dialogs
 - [ ] `xdg-decoration`, so apps can ask for or decline server-side title bars
 - [ ] `xdg-activation`, so an app can hand focus to another, such as a link opening the browser
-- [ ] `presentation-time`, for smooth video and games
+- [x] `presentation-time`, with monotonic feedback from DRM page flips and conservative submission feedback in a nested window
 - [ ] `single-pixel-buffer`, `alpha-modifier`, `content-type`
 - [ ] `linux-drm-syncobj` explicit sync, which the NVIDIA driver needs
 - [ ] `fifo` and `commit-timing`
@@ -257,6 +257,8 @@ python3 tests/nested_e2e.py
 ```
 
 Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing while the mouse button stays held, and that releasing it keeps the layout already shown.
+
+Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.
 
 Screenshots and logs end up in `target/nested-e2e`. It unlocks by sending `swaylock` the signal it has for that. To go through your real password too, including one failed attempt, set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file holding it.
 

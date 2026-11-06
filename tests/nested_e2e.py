@@ -1749,6 +1749,8 @@ switch-to-workspace-down=@as []
                 stderr=compositor_log,
             )
             scenario_runner = run_live_layout_scenario if "--live-layout" in sys.argv else run_scenario
+            if "--presentation" in sys.argv:
+                from presentation_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)

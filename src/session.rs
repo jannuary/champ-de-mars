@@ -70,6 +70,7 @@ struct SessionDisplay {
     output: Output,
     needs_redraw: bool,
     page_flip_is_pending: bool,
+    presentation_feedback: Option<smithay::desktop::utils::OutputPresentationFeedback>,
     idle_frame_callback_is_scheduled: bool,
     queued_frame_hides_desktop: bool,
 }
@@ -161,10 +162,15 @@ pub fn start(
     )?;
 
     let backend_for_page_flips = backend.clone();
-    loop_handle.insert_source(drm_notifier, move |drm_event, _, desktop| match drm_event {
-        DrmEvent::VBlank(crtc) => handle_page_flip(&backend_for_page_flips, desktop, crtc),
-        DrmEvent::Error(drm_error) => tracing::error!("DRM error: {drm_error}"),
-    })?;
+    loop_handle.insert_source(
+        drm_notifier,
+        move |drm_event, metadata, desktop| match drm_event {
+            DrmEvent::VBlank(crtc) => {
+                handle_page_flip(&backend_for_page_flips, desktop, crtc, *metadata)
+            }
+            DrmEvent::Error(drm_error) => tracing::error!("DRM error: {drm_error}"),
+        },
+    )?;
 
     let backend_for_session_events = backend.clone();
     loop_handle.insert_source(session_notifier, move |session_event, _, desktop| {
@@ -232,6 +238,7 @@ fn connect_display(
         output,
         needs_redraw: true,
         page_flip_is_pending: false,
+        presentation_feedback: None,
         idle_frame_callback_is_scheduled: false,
         queued_frame_hides_desktop: false,
     })
@@ -510,6 +517,7 @@ fn handle_page_flip(
     backend: &Rc<RefCell<SessionBackend>>,
     desktop: &mut Desktop,
     crtc: crtc::Handle,
+    metadata: Option<smithay::backend::drm::DrmEventMetadata>,
 ) {
     {
         let mut backend = backend.borrow_mut();
@@ -520,8 +528,23 @@ fn handle_page_flip(
         let Some(display) = flipped_display else {
             return;
         };
-        if let Err(flip_error) = display.scanout_surface.frame_submitted() {
-            tracing::warn!("failed to finish page flip: {flip_error}");
+        let submitted = match display.scanout_surface.frame_submitted() {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!("failed to finish page flip: {error}");
+                false
+            }
+        };
+        if let Some(mut feedback) = display.presentation_feedback.take() {
+            if submitted {
+                crate::presentation::finish_drm_feedback(
+                    &mut feedback,
+                    metadata,
+                    display.frame_interval(),
+                );
+            } else {
+                feedback.discarded();
+            }
         }
         display.page_flip_is_pending = false;
         if display.queued_frame_hides_desktop {
@@ -630,6 +653,7 @@ impl SessionBackend {
         self.session_is_active = false;
         for display in &mut self.displays {
             display.page_flip_is_pending = false;
+            display.presentation_feedback = None;
         }
         self.libinput_context.suspend();
         self.drm_device.pause();
@@ -667,13 +691,18 @@ impl SessionBackend {
         .map_err(|render_error| format!("{render_error:?}"))?;
 
         let Some(damage) = render_result.damage.cloned() else {
+            crate::presentation::take_feedback(desktop, &display.output, &render_result.states)
+                .discarded();
             return Ok(false);
         };
+        let feedback =
+            crate::presentation::take_feedback(desktop, &display.output, &render_result.states);
         let sync_point = render_result.sync.clone();
         drop(framebuffer);
         display
             .scanout_surface
             .queue_buffer(Some(sync_point), Some(damage), NO_USER_DATA)?;
+        display.presentation_feedback = Some(feedback);
         display.queued_frame_hides_desktop = desktop.session_is_locked();
         Ok(true)
     }

@@ -87,14 +87,19 @@ pub fn start(
                             FULL_REDRAW_BUFFER_AGE,
                             &mut damage_tracker,
                         )
-                        .map(|_| ())
+                        .map(|result| {
+                            crate::presentation::take_all_feedback(desktop, &result.states)
+                        })
                         .map_err(|render_error| format!("{render_error:?}").into())
                     });
-                if let Err(render_error) = render_result {
-                    tracing::warn!("failed to render frame: {render_error}");
-                }
-                if let Err(submit_error) = winit_backend.submit(Some(&[window_rectangle])) {
-                    tracing::warn!("failed to present frame: {submit_error}");
+                match render_result {
+                    Ok(feedbacks) => match winit_backend.submit(Some(&[window_rectangle])) {
+                        Ok(()) => crate::presentation::finish_nested_feedback(feedbacks),
+                        Err(submit_error) => {
+                            tracing::warn!("failed to present frame: {submit_error}")
+                        }
+                    },
+                    Err(render_error) => tracing::warn!("failed to render frame: {render_error}"),
                 }
                 let outputs: Vec<Output> = desktop
                     .monitors

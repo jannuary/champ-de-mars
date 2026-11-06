@@ -16,7 +16,9 @@ use crate::{
 
 const FIRST_MONITOR_INDEX: usize = 0;
 pub const WORKSPACE_SLIDE_DURATION: Duration = Duration::from_millis(250);
-const WINDOW_SWAP_DURATION: Duration = Duration::from_millis(180);
+const WINDOW_SWAP_DURATION: Duration = Duration::from_millis(700);
+const WINDOW_SWAP_FREQUENCY_PER_SECOND: f64 = 3.0;
+const WINDOW_SWAP_DAMPING_RATIO: f64 = 0.5;
 const RETURN_TO_MOSAIC_DURATION: Duration = Duration::from_millis(1200);
 const RETURN_TO_MOSAIC_FREQUENCY_PER_SECOND: f64 = 2.2;
 const RETURN_TO_MOSAIC_DAMPING_RATIO: f64 = 0.45;
@@ -106,7 +108,12 @@ impl WindowSwapAnimation {
         let elapsed = self.started_at.elapsed().as_secs_f64();
         let progress = (elapsed / pace.duration().as_secs_f64()).min(1.0);
         match pace {
-            GlidePace::Swap => progress * progress * (3.0 - 2.0 * progress),
+            GlidePace::Swap if progress >= 1.0 => 1.0,
+            GlidePace::Swap => damped_spring_response(
+                elapsed,
+                WINDOW_SWAP_FREQUENCY_PER_SECOND,
+                WINDOW_SWAP_DAMPING_RATIO,
+            ),
             GlidePace::AlongsideOpeningWindow if progress >= 1.0 => 1.0,
             GlidePace::AlongsideOpeningWindow => spawn_spring_scale(elapsed),
             GlidePace::ReturningToMosaic if progress >= 1.0 => 1.0,

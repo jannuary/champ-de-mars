@@ -83,6 +83,7 @@ When even that isn't enough, the window you used longest ago becomes a miniature
 - A new window scales out of nothing with a gentle spring and fades in over 150 ms, and the whole animation finishes in under 400 ms.
 - A closing window shrinks into its place and fades out right away, with no bounce. Once it's gone, the remaining windows glide into the gap.
 - A window dropped back into the mosaic springs into its slot with a bounce that grows with how far it was dragged.
+- Swapping two windows, and the windows that move aside while you drag one, spring into place with a small bounce.
 
 ## GNOME integration
 

@@ -149,6 +149,7 @@ fn sync_group(
 }
 
 pub fn sync_workspace_protocol(desktop: &mut Desktop) {
+    crate::foreign_toplevel::sync_foreign_toplevel_protocol(desktop);
     let snapshots = snapshot(desktop);
     let display_handle = desktop.display_handle.clone();
     for instance in &mut desktop.workspace_protocol.managers {

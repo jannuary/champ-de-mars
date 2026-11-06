@@ -320,7 +320,7 @@ impl Desktop {
         let under = if self.capture_picker_open && !self.session_is_locked() {
             self.capture_picker_surface_under(location)
         } else if self.overview_is_open && !self.session_is_locked() {
-            None
+            self.overview_dock_surface_under(location)
         } else {
             self.surface_under(location)
         };
@@ -366,7 +366,7 @@ impl Desktop {
         let under = if self.capture_picker_open && !self.session_is_locked() {
             self.capture_picker_surface_under(location)
         } else if self.overview_is_open && !self.session_is_locked() {
-            None
+            self.overview_dock_surface_under(location)
         } else {
             self.surface_under(location)
         };
@@ -402,7 +402,14 @@ impl Desktop {
             return;
         }
 
-        if self.overview_is_open && !self.capture_picker_open && !self.session_is_locked() {
+        if self.overview_is_open
+            && !self.capture_picker_open
+            && !self.session_is_locked()
+            && self
+                .overview_dock_surface_under(pointer.current_location())
+                .is_none()
+            && !pointer.is_grabbed()
+        {
             if button_state == ButtonState::Pressed {
                 self.swallowed_pointer_button = Some(button);
                 if button == EVDEV_LEFT_BUTTON {
@@ -517,7 +524,10 @@ impl Desktop {
 
     fn process_pointer_axis<Backend: InputBackend>(&mut self, event: Backend::PointerAxisEvent) {
         let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
-        let scroll_switches_workspace = self.overview_is_open
+        let pointer_is_on_dock = self
+            .overview_dock_surface_under(self.seat.get_pointer().unwrap().current_location())
+            .is_some();
+        let scroll_switches_workspace = (self.overview_is_open && !pointer_is_on_dock)
             || self.compositor_modifier.is_held(&modifiers)
             || self.dragged_window.is_some();
         if scroll_switches_workspace && !self.session_is_locked() {

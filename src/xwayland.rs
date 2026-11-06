@@ -138,6 +138,9 @@ impl Desktop {
             monitor_index = self.adopt_dialog(&window, parent, monitor_index);
         }
         self.place_window_on_monitor(window.clone(), monitor_index);
+        if self.overview_is_open {
+            self.set_overview_open(false);
+        }
         self.focus_window(Some(&window));
     }
 

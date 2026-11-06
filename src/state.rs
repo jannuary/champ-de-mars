@@ -93,6 +93,8 @@ pub struct Desktop {
     pub unmanaged_windows: Vec<Window>,
     pub focused_window: Option<Window>,
     pub overview_is_open: bool,
+    pub overview_dock: crate::dock::OverviewDock,
+    pub foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState,
     pub hot_spots_are_armed: bool,
     pub overview_transition: Option<crate::overview::OverviewTransition>,
     pub overview_super_pressed: bool,
@@ -181,6 +183,7 @@ impl Desktop {
         CursorShapeManagerState::new::<Desktop>(&display_handle);
         advertise_screencopy(&display_handle);
         advertise_workspace_protocol(&display_handle);
+        crate::foreign_toplevel::advertise_foreign_toplevel_protocol(&display_handle);
         SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);
         IdleInhibitManagerState::new::<Desktop>(&display_handle);
         advertise_output_scale_protocols(&display_handle);
@@ -197,6 +200,8 @@ impl Desktop {
             unmanaged_windows: Vec::new(),
             focused_window: None,
             overview_is_open: false,
+            overview_dock: crate::dock::OverviewDock::default(),
+            foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState::default(),
             hot_spots_are_armed: true,
             overview_transition: None,
             overview_super_pressed: false,
@@ -272,6 +277,7 @@ impl Desktop {
     }
 
     pub fn finish_startup(&mut self) {
+        self.overview_dock.start(&self.socket_name);
         self.publish_keyboard_layout();
         let Some(startup) = self.pending_startup.take() else {
             return;

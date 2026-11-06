@@ -37,6 +37,7 @@ PRIVILEGED_INTERFACES = {
     SESSION_LOCK_MANAGER_INTERFACE,
     SECURITY_CONTEXT_MANAGER_INTERFACE,
     "ext_workspace_manager_v1",
+    "zwlr_foreign_toplevel_manager_v1",
 }
 
 

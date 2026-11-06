@@ -632,6 +632,7 @@ fn layer_elements(
     let scale = output_scale(output);
     layers
         .into_iter()
+        .filter(|(layer, _)| desktop.overview_is_open || !crate::dock::is_overview_dock(layer))
         .flat_map(|(layer, geometry)| {
             let piece_foreground = is_panel_piece(&layer)
                 .then(|| style_for_piece(desktop, output, layer.namespace()).foreground);

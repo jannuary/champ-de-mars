@@ -200,6 +200,9 @@ impl Desktop {
         mark_recently_used(&awaiting.window);
         start_spawn_animation(&awaiting.window);
         self.place_window_on_monitor(awaiting.window.clone(), monitor_index);
+        if self.overview_is_open {
+            self.set_overview_open(false);
+        }
         self.focus_window(Some(&awaiting.window));
     }
 
@@ -324,6 +327,9 @@ impl Desktop {
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
         if self.session_is_locked() {
             return self.lock_surface_under(location);
+        }
+        if self.overview_is_open {
+            return self.overview_dock_surface_under(location);
         }
         self.surface_under_layers_above_windows(location)
             .or_else(|| self.window_surface_under(location))

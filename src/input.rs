@@ -163,12 +163,10 @@ impl Desktop {
     fn process_key<Backend: InputBackend>(&mut self, event: Backend::KeyboardKeyEvent) {
         let keyboard = self.seat.get_keyboard().unwrap();
         let compositor_modifier = self.compositor_modifier;
-        let compositor_action = keyboard.input::<CompositorAction, _>(
+        let (filter_result, modifiers_changed) = keyboard.input_intercept(
             self,
             event.key_code(),
             event.state(),
-            SERIAL_COUNTER.next_serial(),
-            event.time_msec(),
             |desktop, modifiers, keysym_handle| {
                 let keysym = keysym_handle.modified_sym();
                 let is_super = matches!(keysym, Keysym::Super_L | Keysym::Super_R);
@@ -240,6 +238,26 @@ impl Desktop {
                     .map_or(FilterResult::Forward, FilterResult::Intercept)
             },
         );
+
+        let compositor_action = match filter_result {
+            FilterResult::Forward => {
+                keyboard.input_forward(
+                    self,
+                    event.key_code(),
+                    event.state(),
+                    SERIAL_COUNTER.next_serial(),
+                    event.time_msec(),
+                    modifiers_changed,
+                );
+                None
+            }
+            FilterResult::Intercept(compositor_action) => {
+                if modifiers_changed {
+                    self.send_modifiers_to_keyboard_focus();
+                }
+                Some(compositor_action)
+            }
+        };
 
         if let Some(compositor_action) = compositor_action {
             self.run_compositor_action(compositor_action);

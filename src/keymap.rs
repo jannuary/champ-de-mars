@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use smithay::input::keyboard::XkbConfig;
+use smithay::{
+    input::keyboard::{KeyboardTarget, XkbConfig},
+    utils::SERIAL_COUNTER,
+};
 
 use crate::state::Desktop;
 
@@ -56,6 +59,22 @@ fn keyboard_layout_state_path(desktop: &Desktop) -> Option<PathBuf> {
 }
 
 impl Desktop {
+    // Smithay sends modifiers only along with a forwarded key, so a modifier whose
+    // key the compositor keeps, such as Super, would otherwise leave clients stale.
+    pub fn send_modifiers_to_keyboard_focus(&mut self) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        let Some(focus) = keyboard.current_focus() else {
+            return;
+        };
+        let seat = self.seat.clone();
+        focus.modifiers(
+            &seat,
+            self,
+            keyboard.modifier_state(),
+            SERIAL_COUNTER.next_serial(),
+        );
+    }
+
     pub fn cycle_keyboard_layout(&mut self) {
         let keyboard = self.seat.get_keyboard().unwrap();
         keyboard.with_xkb_state(self, |mut xkb_context| xkb_context.cycle_next_layout());

@@ -61,7 +61,6 @@ struct WindowTiling {
     floating_offset: Option<Point<i32, Logical>>,
     floating_size: Option<Size<i32, Logical>>,
     dialog_parent: Option<Window>,
-    resize_location: Option<Point<i32, Logical>>,
     rubber_frame: Option<Rectangle<i32, Logical>>,
     rubber_spring: Option<RubberSpring>,
     spawned_at: Option<Instant>,
@@ -235,7 +234,6 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             floating_offset: None,
             floating_size: None,
             dialog_parent: None,
-            resize_location: None,
             rubber_frame: None,
             rubber_spring: None,
             spawned_at: None,
@@ -283,14 +281,6 @@ pub fn remember_preferred_size(window: &Window) {
 
 pub fn set_preferred_size(window: &Window, size: Size<i32, Logical>) {
     with_tiling(window, |tiling| tiling.preferred_size = size);
-}
-
-pub fn set_resize_location(window: &Window, location: Point<i32, Logical>) {
-    with_tiling(window, |tiling| tiling.resize_location = Some(location));
-}
-
-pub fn take_resize_location(window: &Window) -> Option<Point<i32, Logical>> {
-    with_tiling(window, |tiling| tiling.resize_location.take())
 }
 
 const RUBBER_SPRING_DURATION: Duration = Duration::from_millis(350);
@@ -918,9 +908,7 @@ impl Desktop {
                 continue;
             }
             apply_region_to_window(&window, tiling_mode(&window), region);
-            let location =
-                with_tiling(&window, |tiling| tiling.resize_location).unwrap_or(region.loc);
-            self.space.map_element(window, location, false);
+            self.space.map_element(window, region.loc, false);
         }
 
         self.monitors[monitor_index].keep_workspaces_dynamic();
@@ -1268,15 +1256,15 @@ impl Desktop {
                         }) {
                             return None;
                         }
-                        let target_positions = placements
+                        let target_regions = placements
                             .into_iter()
                             .filter(|placement| placement.window != *dragged_window)
-                            .map(|placement| (placement.window, placement.region.loc))
+                            .map(|placement| (placement.window, placement.region))
                             .collect();
                         Some(DragCandidate {
                             swap_with: target,
                             placeholder,
-                            target_positions,
+                            target_regions,
                         })
                     })
                     .collect()
@@ -1311,7 +1299,7 @@ impl Desktop {
             }
         }
         let starting_positions = best
-            .target_positions
+            .target_regions
             .iter()
             .filter_map(|(window, _)| {
                 let location = self
@@ -1330,24 +1318,44 @@ impl Desktop {
                 Some((window.clone(), location))
             })
             .collect();
+        apply_region_to_window(dragged_window, TilingMode::Mosaic, best.placeholder);
+        for (window, region) in &best.target_regions {
+            if miniature_region(window).is_none() {
+                apply_region_to_window(window, tiling_mode(window), *region);
+            }
+        }
         self.monitors[monitor_index].drag_preview = Some(DragPreview {
             dragged_window: dragged_window.clone(),
             candidates: candidates.clone(),
             swap_with: best.swap_with.clone(),
             placeholder: best.placeholder,
-            target_positions: best.target_positions.clone(),
+            target_regions: best.target_regions.clone(),
             animation: WindowSwapAnimation::swap(starting_positions),
         });
         self.redraw_requested = true;
     }
 
     pub fn clear_mosaic_drag_preview(&mut self, monitor_index: usize) {
-        let monitor = &mut self.monitors[monitor_index];
-        let Some(preview) = monitor.drag_preview.take() else {
+        let Some(preview) = self.monitors[monitor_index].drag_preview.take() else {
             return;
         };
+        if let Some(areas) = self.monitor_areas(monitor_index)
+            && let Some(placements) =
+                regions_for_workspace(self.monitors[monitor_index].active_workspace(), areas)
+        {
+            for placement in placements {
+                if !placement.is_miniature {
+                    apply_region_to_window(
+                        &placement.window,
+                        tiling_mode(&placement.window),
+                        placement.region,
+                    );
+                }
+            }
+        }
+        let monitor = &mut self.monitors[monitor_index];
         let starting_positions = preview
-            .target_positions
+            .target_regions
             .iter()
             .filter_map(|(window, _)| {
                 let location = self

@@ -71,9 +71,9 @@ Opening a window packs it into a centred mosaic at its natural size. When the wi
 
 When even that isn't enough, the window you used longest ago becomes a miniature: a live thumbnail, at most 256 pixels on its longest side, that keeps its place in the mosaic. More windows become miniatures, oldest first, until everything fits, but the one you used last always stays a full window. Click a miniature, or focus it with Mod+N, to bring it back; the window you used longest ago then takes its turn as a miniature. Miniatures grow back into windows on their own once there's room again. A window that still can't fit, even with the others as miniatures, overflows to the next workspace, and you follow it.
 
-- Drag a window by its header bar, or anywhere with Mod held, to preview its place in the mosaic as the other windows move aside. Drop it to swap places, or drag it to the left or right screen edge to tile it to that half.
+- Drag a window by its header bar, or anywhere with Mod held, to preview its place in the mosaic as the other windows move and resize into their new layout. Drop it to keep that layout, or drag it to the left or right screen edge to tile it to that half.
 - Dialogs, such as file pickers, float over the window that opened them instead of joining the mosaic. Drag or resize them freely. Clicking a modal dialog's parent leaves the keyboard on the dialog.
-- Resize a window by its edges or with Mod+right drag. The edge you drag follows the pointer while the opposite side stays where it is. On release the window glides to its place in the mosaic, which rearranges itself as you resize. Dragging past a window's minimum size stretches a rubber band instead: the contents stretch to fill it, and the further you drag, the more it resists. On release the window springs back.
+- Resize a window by its edges or with Mod+right drag. The whole mosaic moves and resizes continuously while you drag, including the window being resized. Releasing the button keeps the layout already on screen. Dragging past a window's minimum size stretches a rubber band instead: the contents stretch to fill it, and the further you drag, the more it resists. On release the window springs back.
 - Resizing a tiled window moves the divider next to it, and whatever shares the divider follows as you drag. The divider stops when a neighbour reaches its minimum size, and goes back to the middle once nothing is tiled there.
 - Once a side holds a window, dropping on the top or bottom third of that edge splits the side into quarters. The window already there takes the other quarter. Dropping in the middle third takes the whole half and sends the windows there back to the mosaic.
 - A quarter is split evenly unless a window needs more height, in which case the split moves to give it room. If both windows need more than the side has, the split doesn't happen.
@@ -252,6 +252,8 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 cargo build --release
 python3 tests/nested_e2e.py
 ```
+
+Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing while the mouse button stays held, and that releasing it keeps the layout already shown.
 
 Screenshots and logs end up in `target/nested-e2e`. It unlocks by sending `swaylock` the signal it has for that. To go through your real password too, including one failed attempt, set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file holding it.
 

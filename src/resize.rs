@@ -13,9 +13,8 @@ use crate::{
     state::Desktop,
     tiling::{
         EdgeSplits, Half, Side, TilingMode, clear_rubber_band, client_maximum_size,
-        client_minimum_size, inset_by_spacing, set_preferred_size, set_resize_location,
-        set_rubber_frame, start_rubber_spring, take_resize_location, take_rubber_frame,
-        tiling_mode, workspace_fits,
+        client_minimum_size, inset_by_spacing, set_preferred_size, set_rubber_frame,
+        start_rubber_spring, take_rubber_frame, tiling_mode, workspace_fits,
     },
     window_grab::{WindowGrab, WindowGrabKind},
 };
@@ -415,7 +414,6 @@ impl Desktop {
             self.resize_dialog(window, monitor_index, location, size);
             return;
         }
-        set_resize_location(window, location);
         set_preferred_size(window, size);
         self.retile_monitor(monitor_index);
     }
@@ -472,7 +470,6 @@ impl Desktop {
             return;
         };
         set_window_is_resizing(&resize.window, false);
-        let released_location = take_resize_location(&resize.window);
         let released_frame = take_rubber_frame(&resize.window);
         if tiling_mode(&resize.window) == TilingMode::Mosaic
             && let Some(size) = resize.requested_size
@@ -482,9 +479,6 @@ impl Desktop {
         let Some(monitor_index) = self.monitor_index_holding(&resize.window) else {
             return;
         };
-        if let (Some(released_location), None) = (released_location, released_frame) {
-            self.glide_window_from(monitor_index, &resize.window, released_location);
-        }
         self.retile_monitor(monitor_index);
         if let Some(released_frame) = released_frame {
             let settled_location = self

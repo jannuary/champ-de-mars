@@ -61,9 +61,7 @@ SELECTION_COLOR_TOLERANCE = 3
 PREMULTIPLIED_SELECTION_COLOR = (0.05, 0.1375, 0.25, 0.25)
 SCREENSHOT_DIMMING_OPACITY = 0.5
 LIVE_RESIZE_DISTANCE_PIXELS = 40
-# While it is being resized, the client draws about 6 pixels above and left of the geometry
-# the compositor places, so the measured edge sits that far from the pointer's edge.
-CLIENT_RESIZE_DRAWING_OFFSET_PIXELS = 6
+CALCULATOR_EQUALS_BUTTON_SAMPLE_INSET = (32, 80)
 COLOR_CHANNEL_MAXIMUM = 255
 DIALOG_REACTION_SETTLE_SECONDS = 1.0
 DOUBLE_CLICK_PRESS_COUNT = 2
@@ -96,7 +94,6 @@ CLOSING_SAMPLE_SECONDS = 0.6
 CLOSING_SHRUNK_WIDTH_TOLERANCE_PIXELS = 20
 FILLED_CONTENT_MINIMUM_CHANNEL = 200
 FILLED_CONTENT_SAMPLE_INSET_PIXELS = 20
-EDGE_FOLLOW_TOLERANCE_PIXELS = JUST_OUTSIDE_WINDOW_EDGE + CLIENT_RESIZE_DRAWING_OFFSET_PIXELS
 WALLPAPER_SPOT_ON_LEFT_MONITOR = (60, 60)
 GRIM_REGION_IN_RIGHT_MONITOR = (1250, 120, 1550, 620)
 GRIM_CAPTURE_MAXIMUM_DIFFERENCE_RATIO = 0.01
@@ -583,13 +580,25 @@ def check_outside_selection_is_dimmed(scenario: Scenario, outside_point: tuple[i
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
-def check_resize_moves_the_grabbed_edge_live(scenario: Scenario, dragged_from_the_left: bool) -> None:
+def window_bounds_without_cursor(
+    screen: Image.Image, monitor: tuple[int, int, int, int], pointer: tuple[int, int]
+) -> tuple[int, int, int, int] | None:
+    without_cursor = screen.copy()
+    cursor_area = (
+        pointer[0] - CURSOR_CROP_RADIUS, pointer[1] - CURSOR_CROP_RADIUS,
+        pointer[0] + CURSOR_CROP_RADIUS, pointer[1] + CURSOR_CROP_RADIUS,
+    )
+    without_cursor.paste(tuple(BACKGROUND_PIXEL), cursor_area)
+    return window_bounds(without_cursor, monitor)
+
+
+def check_resize_reflows_live(scenario: Scenario, dragged_from_the_left: bool) -> None:
+    move_pointer(LEFT_MONITOR_CENTER)
     start = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
     if start is None:
         raise RuntimeError("no window on the right monitor to resize")
-    grabbed_index = 0 if dragged_from_the_left else 1
-    far_index = grabbed_index + 2
     center_x, center_y = center_of(start)
+    resized_dimension = 0 if dragged_from_the_left else 1
     grab_point = (
         (start[0] - JUST_OUTSIDE_WINDOW_EDGE, center_y)
         if dragged_from_the_left
@@ -604,26 +613,23 @@ def check_resize_moves_the_grabbed_edge_live(scenario: Scenario, dragged_from_th
             if dragged_from_the_left
             else (grab_point[0], grab_point[1] - distance)
         )
-        shell_eval(f"e2ePointer.notify_absolute_motion(e2eClutter.CURRENT_TIME, {pointer[0]}, {pointer[1]})")
-        expected_edge = pointer[grabbed_index] + JUST_OUTSIDE_WINDOW_EDGE
-        wait_for_edges_to_follow(scenario, grabbed_index, expected_edge, far_index, start[far_index], step == DRAG_STEP_COUNT)
+        move_pointer(pointer)
+
+        def resized_and_centered(screen: Image.Image) -> bool:
+            bounds = window_bounds_without_cursor(screen, RIGHT_MONITOR, pointer)
+            return bounds is not None and (
+                nearly_equal(size_of(bounds)[resized_dimension], size_of(start)[resized_dimension] + distance)
+                and nearly_equal(center_of(bounds)[0], center_x)
+                and nearly_equal(center_of(bounds)[1], center_y)
+            )
+
+        held = scenario.wait_until(f"resize step {step} keeps the mosaic centered while held", resized_and_centered)
     send_pointer_button("RELEASED")
-    scenario.wait_for_settled("the window settles into the mosaic after letting go", lambda screen: True)
-    edge = "left" if dragged_from_the_left else "top"
-    print(f"ok: dragging the {edge} edge moves that edge with the pointer while the opposite edge stays", flush=True)
-
-
-def wait_for_edges_to_follow(
-    scenario: Scenario, grabbed_index: int, expected_edge: int, far_index: int, far_edge: int, is_final_step: bool
-) -> None:
-    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
-    while True:
-        bounds = window_bounds(capture_screen(scenario.work_directory), RIGHT_MONITOR)
-        if bounds and has_followed(bounds[grabbed_index], expected_edge, is_final_step) and nearly_equal(bounds[far_index], far_edge):
-            return
-        if time.monotonic() > deadline:
-            raise RuntimeError(f"the window is {bounds}; its dragged edge should be at {expected_edge} and its far edge at {far_edge}")
-        time.sleep(POLL_INTERVAL_SECONDS)
+    released = scenario.wait_for_settled("release keeps the layout shown during resizing", resized_and_centered)
+    if any(not nearly_equal(before, after) for before, after in zip(
+        window_bounds_without_cursor(held, RIGHT_MONITOR, pointer), window_bounds_without_cursor(released, RIGHT_MONITOR, pointer)
+    )):
+        raise RuntimeError("the mosaic moved after releasing the resize button")
 
 
 def check_drag_past_minimum_springs_back(scenario: Scenario) -> None:
@@ -709,12 +715,6 @@ def check_closing_window_shrinks_back_into_nothing(scenario: Scenario) -> None:
     if not shrinking:
         raise RuntimeError(f"a closing window should shrink back into nothing, but its widths were {widths} from {full_width}")
     print(f"ok: a closing window shrinks from {full_width} px through {shrinking}", flush=True)
-
-
-def has_followed(edge: int, expected_edge: int, is_final_step: bool) -> bool:
-    if is_final_step:
-        return abs(edge - expected_edge) <= EDGE_FOLLOW_TOLERANCE_PIXELS
-    return edge <= expected_edge + EDGE_FOLLOW_TOLERANCE_PIXELS
 
 
 def check_keyboard_layout_switch() -> None:
@@ -1078,16 +1078,16 @@ def check_modifier_resize(scenario: Scenario) -> None:
     send_pointer_button("PRESSED", CLUTTER_SECONDARY_BUTTON)
     move_pointer_in_steps(lower_right_corner_area, resized_to)
 
-    def grew_from_its_top_left_corner(screen: Image.Image) -> bool:
+    def grew_in_the_mosaic(screen: Image.Image) -> bool:
         bounds = window_bounds(screen, LEFT_MONITOR)
         return (
             nearly_equal(size_of(bounds)[0], start_width + MODIFIER_RESIZE_GROWTH[0])
             and nearly_equal(size_of(bounds)[1], start_height + MODIFIER_RESIZE_GROWTH[1])
-            and nearly_equal(bounds[0], start_bounds[0])
-            and nearly_equal(bounds[1], start_bounds[1])
+            and nearly_equal(center_of(bounds)[0], center_of(start_bounds)[0])
+            and nearly_equal(center_of(bounds)[1], center_of(start_bounds)[1])
         )
 
-    screen = scenario.wait_for_settled("the resize button grows the window live, keeping its top-left corner", grew_from_its_top_left_corner)
+    screen = scenario.wait_for_settled("the resize button grows the window live in the centered mosaic", grew_in_the_mosaic)
     save_cursor_artifact(cursor_crop(screen, resized_to), "resize")
     send_pointer_button("RELEASED", CLUTTER_SECONDARY_BUTTON)
     send_key(KEY_LEFT_ALT, "RELEASED")
@@ -1503,8 +1503,8 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_new_window_grows_out_of_nothing(scenario)
     scenario.wait_for_settled("a new editor opens alone on the right monitor", lambda screen: shows_window(screen, RIGHT_MONITOR))
     check_cancelled_drag_glides_back(scenario)
-    check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=True)
-    check_resize_moves_the_grabbed_edge_live(scenario, dragged_from_the_left=False)
+    check_resize_reflows_live(scenario, dragged_from_the_left=True)
+    check_resize_reflows_live(scenario, dragged_from_the_left=False)
     check_drag_past_minimum_springs_back(scenario)
     check_closing_window_shrinks_back_into_nothing(scenario)
     scenario.wait_for_settled("closing the new editor leaves the right monitor empty", lambda screen: shows_wallpaper(screen, RIGHT_MONITOR))
@@ -1514,6 +1514,72 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     if exit_status != 0:
         raise RuntimeError(f"the compositor exited with status {exit_status}")
     print("ok: the quit key exits the compositor with status 0", flush=True)
+
+
+def run_live_layout_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
+    move_pointer(LEFT_MONITOR_CENTER)
+    fill_host_with_compositor_window()
+    scenario.wait_for_settled("the calculator is ready on the left", lambda screen: shows_window(screen, LEFT_MONITOR))
+    move_pointer(RIGHT_MONITOR_CENTER)
+    press_keys(KEY_LEFT_ALT, KEY_RETURN)
+    scenario.wait_for_settled("the editor is ready on the right", lambda screen: shows_window(screen, RIGHT_MONITOR))
+    check_resize_reflows_live(scenario, dragged_from_the_left=True)
+    check_resize_reflows_live(scenario, dragged_from_the_left=False)
+    check_drag_past_minimum_springs_back(scenario)
+    move_pointer(LEFT_MONITOR_CENTER)
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_RIGHT)
+    before = scenario.wait_for_settled("the calculator joins the editor", lambda screen: shows_wallpaper(screen, LEFT_MONITOR))
+    calculator = calculator_bounds_in_mosaic(before)
+    editor = window_bounds(before, RIGHT_MONITOR_LEFT_HALF)
+    grab_point = center_of(calculator)
+    move_pointer(grab_point)
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    send_pointer_button("PRESSED")
+    move_pointer_in_steps(grab_point, center_of(editor))
+    sample = (
+        calculator[2] - CALCULATOR_EQUALS_BUTTON_SAMPLE_INSET[0],
+        calculator[3] - CALCULATOR_EQUALS_BUTTON_SAMPLE_INSET[1],
+    )
+    if min(before.getpixel(sample)) >= FILLED_CONTENT_MINIMUM_CHANNEL:
+        raise RuntimeError("the neighbour sample did not start on the calculator equals button")
+    held = scenario.wait_for_settled(
+        "the editor moves into the calculator's place before release",
+        lambda screen: min(screen.getpixel(sample)) >= FILLED_CONTENT_MINIMUM_CHANNEL,
+    )
+    send_pointer_button("RELEASED")
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    move_pointer(LEFT_MONITOR_CENTER)
+    scenario.wait_for_settled(
+        "dropping keeps the neighbour in the position already shown",
+        lambda screen: monitor_matches(held, screen, RIGHT_MONITOR_RIGHT_HALF),
+    )
+    before_resize = capture_screen(scenario.work_directory)
+    neighbour_before = window_bounds(before_resize, RIGHT_MONITOR_LEFT_HALF)
+    editor_before = window_bounds(before_resize, RIGHT_MONITOR_RIGHT_HALF)
+    grab_point = (editor_before[0] + FILLED_CONTENT_SAMPLE_INSET_PIXELS, center_of(editor_before)[1])
+    resize_to = (grab_point[0] - LIVE_RESIZE_DISTANCE_PIXELS, grab_point[1])
+    move_pointer(grab_point)
+    send_key(KEY_LEFT_ALT, "PRESSED")
+    send_pointer_button("PRESSED", CLUTTER_SECONDARY_BUTTON)
+    move_pointer_in_steps(grab_point, resize_to)
+
+    def neighbour_has_reflowed(screen: Image.Image) -> bool:
+        neighbour = window_bounds_without_cursor(screen, RIGHT_MONITOR_LEFT_HALF, resize_to)
+        return neighbour is not None and abs(neighbour[0] - neighbour_before[0]) > SAME_LENGTH_TOLERANCE_PIXELS
+
+    held_resize = scenario.wait_for_settled("resizing repositions the neighbour before release", neighbour_has_reflowed)
+    send_pointer_button("RELEASED", CLUTTER_SECONDARY_BUTTON)
+    send_key(KEY_LEFT_ALT, "RELEASED")
+    move_pointer(LEFT_MONITOR_CENTER)
+    released_resize = scenario.wait_for_settled("release keeps the neighbour's live layout", neighbour_has_reflowed)
+    neighbour_held = window_bounds_without_cursor(held_resize, RIGHT_MONITOR_LEFT_HALF, resize_to)
+    neighbour_released = window_bounds(released_resize, RIGHT_MONITOR_LEFT_HALF)
+    if any(not nearly_equal(before, after) for before, after in zip(neighbour_held, neighbour_released)):
+        raise RuntimeError("the neighbour moved after releasing the resize button")
+    press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_E)
+    compositor.wait(timeout=STEP_TIMEOUT_SECONDS)
 
 
 def environment_isolated_from_the_running_session(work_directory: Path) -> dict[str, str]:
@@ -1601,7 +1667,8 @@ switch-to-workspace-down=@as []
                 stdout=compositor_log,
                 stderr=compositor_log,
             )
-            run_scenario(Scenario(work_directory), compositor)
+            scenario_runner = run_live_layout_scenario if "--live-layout" in sys.argv else run_scenario
+            scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)
             return 1
@@ -1622,7 +1689,7 @@ def main() -> int:
         return run_on_private_bus()
     with tempfile.TemporaryDirectory(prefix="champ-de-mars-nested-e2e-", ignore_cleanup_errors=True) as work_directory_name:
         return subprocess.run(
-            ["dbus-run-session", "--", sys.executable, __file__],
+            ["dbus-run-session", "--", sys.executable, __file__, *sys.argv[1:]],
             env=environment_isolated_from_the_running_session(Path(work_directory_name)),
         ).returncode
 

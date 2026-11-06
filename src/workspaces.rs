@@ -119,7 +119,7 @@ impl WindowSwapAnimation {
 pub struct DragCandidate {
     pub swap_with: Option<Window>,
     pub placeholder: Rectangle<i32, Logical>,
-    pub target_positions: Vec<(Window, Point<i32, Logical>)>,
+    pub target_regions: Vec<(Window, Rectangle<i32, Logical>)>,
 }
 
 pub struct DragPreview {
@@ -127,17 +127,17 @@ pub struct DragPreview {
     pub candidates: Vec<DragCandidate>,
     pub swap_with: Option<Window>,
     pub placeholder: Rectangle<i32, Logical>,
-    pub target_positions: Vec<(Window, Point<i32, Logical>)>,
+    pub target_regions: Vec<(Window, Rectangle<i32, Logical>)>,
     pub animation: WindowSwapAnimation,
 }
 
 impl DragPreview {
     pub fn position(&self, window: &Window, original: Point<i32, Logical>) -> Point<i32, Logical> {
         let destination = self
-            .target_positions
+            .target_regions
             .iter()
             .find(|(candidate, _)| candidate == window)
-            .map_or(original, |(_, location)| *location);
+            .map_or(original, |(_, region)| region.loc);
         self.animation.position(window, destination)
     }
 }

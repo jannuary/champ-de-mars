@@ -136,8 +136,12 @@ pub fn watch_for_idle_and_dead_lockers(loop_handle: &LoopHandle<'static, Desktop
 
 impl Desktop {
     pub fn note_user_activity(&mut self) {
-        self.last_user_activity = Instant::now();
         self.idle_notifier_state.notify_activity(&self.seat);
+        self.keep_screen_awake();
+    }
+
+    fn keep_screen_awake(&mut self) {
+        self.last_user_activity = Instant::now();
         self.idle_lock_was_attempted = false;
         if self.screen_is_blanked_by_idle {
             self.screen_is_blanked_by_idle = false;
@@ -150,11 +154,11 @@ impl Desktop {
             return;
         }
         let Some(blank_screen_after) = self.idle_settings.blank_screen_after else {
-            self.note_user_activity();
+            self.keep_screen_awake();
             return;
         };
         if self.idle_is_inhibited() {
-            self.note_user_activity();
+            self.keep_screen_awake();
             return;
         }
         let idle_time = self.last_user_activity.elapsed();

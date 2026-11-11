@@ -256,7 +256,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 ### Screen capture
 
 - [x] Screenshots and recordings through `wlr-screencopy`
-- [ ] `ext-image-copy-capture`
+- [x] `ext-image-copy-capture`, for whole displays and single windows, into shared memory. The cursor can be painted into a display's frames but not captured on its own
 - [x] Screen sharing through the desktop portal, for browsers and video calls
 
 ## Test
@@ -274,7 +274,7 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 
 `python3 tests/nested_e2e.py --surface-protocols` checks single-pixel buffers, alpha multipliers, fifo barriers and timed commits with a real shared-memory window.
 
-`python3 tests/nested_e2e.py --window-protocols` checks the window list, the system bell and an app-drawn window icon in the overview.
+`python3 tests/nested_e2e.py --window-protocols` checks the window list, the system bell, capturing a single window with `grim -T` and an app-drawn window icon in the overview.
 
 `python3 tests/nested_e2e.py --virtual-pointer` clicks a window with a virtual pointer.
 

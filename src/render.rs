@@ -556,6 +556,26 @@ fn window_elements(
     elements
 }
 
+pub fn lone_window_elements(
+    window: &Window,
+    renderer: &mut GlesRenderer,
+    scale: Scale<f64>,
+) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    let Some(surface) = window.wl_surface() else {
+        return Vec::new();
+    };
+    let render_location =
+        (Point::<i32, Logical>::default() - window.geometry().loc).to_physical_precise_round(scale);
+    render_elements_from_surface_tree(
+        renderer,
+        &surface,
+        render_location,
+        scale,
+        FULLY_OPAQUE,
+        Kind::Unspecified,
+    )
+}
+
 fn miniature_elements(
     desktop: &Desktop,
     miniatures_front_to_back: Vec<(Window, Rectangle<i32, Logical>)>,

@@ -21,6 +21,19 @@ impl ForeignToplevelListHandler for Desktop {
 
 delegate_foreign_toplevel_list!(Desktop);
 
+impl Desktop {
+    pub fn window_listed_as(
+        &self,
+        resource: &smithay::reexports::wayland_protocols::ext::foreign_toplevel_list::v1::server::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
+    ) -> Option<Window> {
+        let handle = ForeignToplevelHandle::from_resource(resource)?;
+        self.listed_windows
+            .iter()
+            .find(|listed| listed.handle.identifier() == handle.identifier())
+            .map(|listed| listed.window.clone())
+    }
+}
+
 fn tell_about_changed_names(handle: &ForeignToplevelHandle, title: &str, application_id: &str) {
     let title_changed = handle.title() != title;
     let application_id_changed = handle.app_id() != application_id;

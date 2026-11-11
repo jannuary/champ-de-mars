@@ -8,6 +8,7 @@ mod foreign_toplevel;
 mod foreign_toplevel_list;
 mod graphical_session;
 mod idle;
+mod image_copy_capture;
 mod input;
 mod input_settings;
 mod keymap;

@@ -8,6 +8,8 @@ from activation_e2e import (
     PIXEL_BYTES,
     WL_SHM_CREATE_POOL,
     WL_SHM_POOL_CREATE_BUFFER,
+    WINDOW_HEIGHT,
+    WINDOW_WIDTH,
     WL_SURFACE_COMMIT,
     ActivationClient,
     color_bounds,
@@ -21,6 +23,7 @@ SYSTEM_BELL_RING = 1
 TOPLEVEL_LIST_TOPLEVEL = 0
 LISTED_TOPLEVEL_CLOSED = 0
 LISTED_TOPLEVEL_APP_ID = 3
+LISTED_TOPLEVEL_IDENTIFIER = 4
 
 APPLICATION_ID = "window-protocols"
 WINDOW_COLOR = 0x00305070
@@ -60,6 +63,7 @@ class WindowListClient:
         self.connection = WaylandConnection(desktop.compositor_socket_path())
         self.list = self.connection.bind("ext_foreign_toplevel_list_v1")
         self.application_ids: dict[int, str] = {}
+        self.identifiers: dict[int, str] = {}
         self.closed: set[int] = set()
         self.update()
 
@@ -69,11 +73,17 @@ class WindowListClient:
                 self.application_ids[struct.unpack("<I", arguments)[0]] = ""
             if object_id in self.application_ids and opcode == LISTED_TOPLEVEL_APP_ID:
                 self.application_ids[object_id] = decoded_string(arguments, 0)[0]
+            if object_id in self.application_ids and opcode == LISTED_TOPLEVEL_IDENTIFIER:
+                self.identifiers[object_id] = decoded_string(arguments, 0)[0]
             if object_id in self.application_ids and opcode == LISTED_TOPLEVEL_CLOSED:
                 self.closed.add(object_id)
 
     def open_application_ids(self) -> set[str]:
         return {application_id for handle, application_id in self.application_ids.items() if handle not in self.closed}
+
+    def identifier_of(self, application_id: str) -> str:
+        handle = next(handle for handle, listed_id in self.application_ids.items() if listed_id == application_id)
+        return self.identifiers[handle]
 
     def wait_until(self, description: str, condition) -> None:
         deadline = time.monotonic() + desktop.STEP_TIMEOUT_SECONDS
@@ -105,6 +115,18 @@ def check_bell(scenario: desktop.Scenario, client: WindowProtocolClient) -> None
     print("ok: an app ringing the system bell plays the bell sound", flush=True)
 
 
+def check_window_capture(scenario: desktop.Scenario, window_list: WindowListClient) -> None:
+    captured = desktop.capture_with_grim(scenario.work_directory, "-T", window_list.identifier_of(APPLICATION_ID))
+    if captured.size != (WINDOW_WIDTH, WINDOW_HEIGHT):
+        raise RuntimeError(f"capturing one window should give an image of its size, but gave {captured.size}")
+    expected = ((WINDOW_COLOR >> 16) & 255, (WINDOW_COLOR >> 8) & 255, WINDOW_COLOR & 255)
+    corners_and_center = [(0, 0), (WINDOW_WIDTH - 1, 0), (0, WINDOW_HEIGHT - 1), (WINDOW_WIDTH - 1, WINDOW_HEIGHT - 1), (WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2)]
+    wrong = [spot for spot in corners_and_center if captured.getpixel(spot)[:3] != expected]
+    if wrong:
+        raise RuntimeError(f"a captured window should show only that window, but {wrong} show something else")
+    print("ok: grim captures a single window by its window list identifier", flush=True)
+
+
 def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> None:
     desktop.move_pointer(desktop.LEFT_MONITOR_CENTER)
     desktop.fill_host_with_compositor_window()
@@ -116,6 +138,7 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
     window_list.wait_until("a window list client hears about a newly opened window", lambda open_ids: APPLICATION_ID in open_ids)
 
     check_bell(scenario, client)
+    check_window_capture(scenario, window_list)
 
     client.set_drawn_icon(ICON_COLOR)
     desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_O)

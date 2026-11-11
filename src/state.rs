@@ -194,6 +194,7 @@ impl Desktop {
         OutputManagerState::new_with_xdg_output::<Desktop>(&display_handle);
         CursorShapeManagerState::new::<Desktop>(&display_handle);
         advertise_screencopy(&display_handle);
+        crate::image_copy_capture::advertise_image_copy_capture(&display_handle);
         advertise_workspace_protocol(&display_handle);
         crate::foreign_toplevel::advertise_foreign_toplevel_protocol(&display_handle);
         SecurityContextState::new::<Desktop, _>(&display_handle, client_is_outside_any_sandbox);

@@ -15,13 +15,16 @@ use smithay::{
     },
     output::Output,
     reexports::{
+        wayland_protocols::ext::image_copy_capture::v1::server::ext_image_copy_capture_frame_v1::{
+            ExtImageCopyCaptureFrameV1, FailureReason,
+        },
         wayland_protocols_wlr::screencopy::v1::server::{
             zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
             zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
         },
         wayland_server::{
             Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-            protocol::{wl_buffer::WlBuffer, wl_shm},
+            protocol::{wl_buffer::WlBuffer, wl_output, wl_shm},
         },
     },
     utils::{Buffer, Clock, Monotonic, Physical, Rectangle, Size, Transform},
@@ -37,7 +40,7 @@ const MANAGER_VERSION: u32 = 3;
 const FIRST_VERSION_WITH_DAMAGE: u32 = 2;
 const FIRST_VERSION_WITH_BUFFER_DONE: u32 = 3;
 const BYTES_PER_PIXEL: i32 = 4;
-const OFFERED_FORMAT: wl_shm::Format = wl_shm::Format::Xrgb8888;
+pub const OFFERED_FORMAT: wl_shm::Format = wl_shm::Format::Xrgb8888;
 const FULL_REDRAW_BUFFER_AGE: usize = 0;
 const BITS_IN_LOWER_SECONDS_WORD: u32 = 32;
 
@@ -48,13 +51,35 @@ pub struct ScreencopyFrameData {
     was_copied: AtomicBool,
 }
 
+pub enum CaptureFrame {
+    Screencopy(ZwlrScreencopyFrameV1),
+    ImageCopy(ExtImageCopyCaptureFrameV1),
+}
+
+impl CaptureFrame {
+    fn is_alive(&self) -> bool {
+        match self {
+            Self::Screencopy(frame) => frame.is_alive(),
+            Self::ImageCopy(frame) => frame.is_alive(),
+        }
+    }
+
+    fn failed(&self) {
+        match self {
+            Self::Screencopy(frame) => frame.failed(),
+            Self::ImageCopy(frame) => frame.failed(FailureReason::Unknown),
+        }
+    }
+}
+
 pub struct PendingScreencopy {
-    frame: ZwlrScreencopyFrameV1,
-    buffer: WlBuffer,
-    output: Output,
-    region: Rectangle<i32, Physical>,
-    draws_cursor: bool,
-    waits_for_new_frame: bool,
+    pub frame: CaptureFrame,
+    pub buffer: WlBuffer,
+    pub output: Output,
+    pub only_window: Option<smithay::desktop::Window>,
+    pub region: Rectangle<i32, Physical>,
+    pub draws_cursor: bool,
+    pub waits_for_new_frame: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -190,9 +215,10 @@ impl Dispatch<ZwlrScreencopyFrameV1, ScreencopyFrameData> for Desktop {
             return;
         }
         desktop.pending_screencopies.push(PendingScreencopy {
-            frame: frame.clone(),
+            frame: CaptureFrame::Screencopy(frame.clone()),
             buffer,
             output: data.output.clone(),
+            only_window: None,
             region: data.region,
             draws_cursor: data.draws_cursor,
             waits_for_new_frame,
@@ -201,7 +227,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, ScreencopyFrameData> for Desktop {
     }
 }
 
-fn buffer_fits_region(buffer: &WlBuffer, region_size: Size<i32, Physical>) -> bool {
+pub fn buffer_fits_region(buffer: &WlBuffer, region_size: Size<i32, Physical>) -> bool {
     with_buffer_contents(buffer, |_, _, buffer_data: BufferData| {
         buffer_data.format == OFFERED_FORMAT
             && buffer_data.width == region_size.w
@@ -270,17 +296,28 @@ pub fn render_output_rgba(
             .filter(|element| draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
             .collect();
 
+    render_elements_to_rgba(renderer, output_size, output_scale(output), &elements)
+}
+
+fn render_elements_to_rgba<RenderedElement>(
+    renderer: &mut GlesRenderer,
+    output_size: Size<i32, Physical>,
+    scale: smithay::utils::Scale<f64>,
+    elements: &[RenderedElement],
+) -> Result<Vec<u8>, Box<dyn Error>>
+where
+    RenderedElement: smithay::backend::renderer::element::RenderElement<GlesRenderer>,
+{
     let buffer_size: Size<i32, Buffer> = (output_size.w, output_size.h).into();
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, buffer_size)?;
     let mut framebuffer = renderer.bind(&mut texture)?;
-    let mut damage_tracker =
-        OutputDamageTracker::new(output_size, output_scale(output), Transform::Normal);
+    let mut damage_tracker = OutputDamageTracker::new(output_size, scale, Transform::Normal);
     let rendered_output = damage_tracker
         .render_output(
             renderer,
             &mut framebuffer,
             FULL_REDRAW_BUFFER_AGE,
-            &elements,
+            elements,
             BACKGROUND_COLOR,
         )
         .map_err(|render_error| format!("{render_error:?}"))?;
@@ -290,6 +327,26 @@ pub fn render_output_rgba(
     let mapping = renderer.copy_framebuffer(&framebuffer, whole_output, Fourcc::Abgr8888)?;
     let rendered = renderer.map_texture(&mapping)?;
     Ok(rendered.to_vec())
+}
+
+fn render_window(
+    desktop: &Desktop,
+    renderer: &mut GlesRenderer,
+    window: &smithay::desktop::Window,
+    output: &Output,
+    window_size: Size<i32, Physical>,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    if desktop.desktop_is_hidden() {
+        return Err("the desktop is hidden".into());
+    }
+    let scale = output_scale(output);
+    let elements = crate::render::lone_window_elements(window, renderer, scale);
+    let rendered_rgba = render_elements_to_rgba(renderer, window_size, scale, &elements)?;
+    Ok(cropped_xrgb_pixels(
+        &rendered_rgba,
+        window_size,
+        Rectangle::from_size(window_size),
+    ))
 }
 
 // Smithay's GlesMapping always reports itself as flipped, but rendering with
@@ -329,18 +386,33 @@ fn cropped_xrgb_pixels(
 }
 
 fn report_copied(copy: &PendingScreencopy) {
-    if copy.waits_for_new_frame && copy.frame.version() >= FIRST_VERSION_WITH_DAMAGE {
-        copy.frame
-            .damage(0, 0, copy.region.size.w as u32, copy.region.size.h as u32);
-    }
     let captured_at: Duration = Clock::<Monotonic>::new().now().into();
     let seconds = captured_at.as_secs();
-    copy.frame.flags(Flags::empty());
-    copy.frame.ready(
-        (seconds >> BITS_IN_LOWER_SECONDS_WORD) as u32,
-        seconds as u32,
-        captured_at.subsec_nanos(),
-    );
+    let seconds_upper_word = (seconds >> BITS_IN_LOWER_SECONDS_WORD) as u32;
+    let seconds_lower_word = seconds as u32;
+    match &copy.frame {
+        CaptureFrame::Screencopy(frame) => {
+            if copy.waits_for_new_frame && frame.version() >= FIRST_VERSION_WITH_DAMAGE {
+                frame.damage(0, 0, copy.region.size.w as u32, copy.region.size.h as u32);
+            }
+            frame.flags(Flags::empty());
+            frame.ready(
+                seconds_upper_word,
+                seconds_lower_word,
+                captured_at.subsec_nanos(),
+            );
+        }
+        CaptureFrame::ImageCopy(frame) => {
+            frame.transform(wl_output::Transform::Normal);
+            frame.damage(0, 0, copy.region.size.w, copy.region.size.h);
+            frame.presentation_time(
+                seconds_upper_word,
+                seconds_lower_word,
+                captured_at.subsec_nanos(),
+            );
+            frame.ready();
+        }
+    }
 }
 
 pub fn complete_pending_screencopies(
@@ -360,15 +432,21 @@ pub fn complete_pending_screencopies(
     desktop.pending_screencopies = waiting;
 
     for copy in ready {
-        let copied = render_output_region(
-            desktop,
-            renderer,
-            &copy.output,
-            copy.region,
-            copy.draws_cursor,
-            true,
-        )
-        .and_then(|pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size));
+        let rendered = match &copy.only_window {
+            Some(window) => {
+                render_window(desktop, renderer, window, &copy.output, copy.region.size)
+            }
+            None => render_output_region(
+                desktop,
+                renderer,
+                &copy.output,
+                copy.region,
+                copy.draws_cursor,
+                true,
+            ),
+        };
+        let copied = rendered
+            .and_then(|pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size));
         match copied {
             Ok(()) => report_copied(&copy),
             Err(copy_error) => {

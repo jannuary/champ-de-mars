@@ -17,6 +17,7 @@ mod logind;
 mod monitor_config;
 mod mosaic;
 mod nested;
+mod output_management;
 mod output_scale;
 mod overview;
 mod panel;

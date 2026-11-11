@@ -64,6 +64,10 @@ SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO = 0.002
 TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO = 0.0001
 
 BOOT_TIMEOUT_SECONDS = 180
+OUTPUT_ARRANGEMENT_CLIENT = REPOSITORY_ROOT / "tests" / "output_arrangement_client.py"
+SMALLER_MODE_WIDTH = 1024
+SMALLER_MODE_HEIGHT = 768
+LARGER_SCALE = 2
 IDLE_SECONDS_BEFORE_DISPLAYS_POWER_OFF = 30
 IDLE_SECONDS_BEFORE_SUSPEND = 50
 POWER_OFF_LOG_LINE = "off while idle"
@@ -178,6 +182,19 @@ lock-enabled=false
 [org/gnome/settings-daemon/plugins/power]
 sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
 sleep-inactive-ac-type='suspend'
+
+[org/gnome/settings-daemon/plugins/media-keys]
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/']
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode]
+name='smaller mode'
+binding='<Super>F9'
+command='python3 {OUTPUT_ARRANGEMENT_CLIENT} mode {SMALLER_MODE_WIDTH}x{SMALLER_MODE_HEIGHT}'
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale]
+name='larger scale'
+binding='<Super>F8'
+command='python3 {OUTPUT_ARRANGEMENT_CLIENT} scale {LARGER_SCALE}'
 """)
 
     (systemd_directory / "champ-de-mars-under-test.service").write_text(f"""
@@ -490,8 +507,24 @@ def run_scenario(machine: VirtualMachine) -> None:
     wait_for_screen(machine, "closing every window reveals the wallpaper, zoomed to fill the display", desktop_is_empty)
     machine.save_screenshot("11-empty-desktop")
 
+    unscaled_screen = wait_for_settled_screen(machine, "the empty desktop finished drawing", desktop_is_empty)
+    machine.press_keys("meta_l-f8")
+    wait_for_settled_screen(
+        machine,
+        "a display management client doubles the scale, which draws the panel larger",
+        lambda screen: desktop_is_empty(screen) and screen.difference_ratio(unscaled_screen) > TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO,
+    )
+    machine.save_screenshot("12-scale-doubled")
+    machine.press_keys("meta_l-f9")
+    wait_for_settled_screen(
+        machine,
+        "a display management client switches the display to a smaller mode",
+        lambda screen: (screen.width, screen.height) == (SMALLER_MODE_WIDTH, SMALLER_MODE_HEIGHT) and desktop_is_empty(screen),
+    )
+    machine.save_screenshot("13-smaller-mode")
+
     wait_for_new_log_line(machine, POWER_OFF_LOG_LINE, "an idle session powers its display off after GNOME's blank screen delay")
-    machine.save_screenshot("12-display-powered-off")
+    machine.save_screenshot("14-display-powered-off")
     power_ons_so_far = machine.serial_output().count(POWER_ON_LOG_LINE)
     machine.press_keys("shift")
     wait_for_screen(

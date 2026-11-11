@@ -169,6 +169,10 @@ pub struct Desktop {
     pub last_user_activity: Instant,
     pub screen_is_blanked_by_idle: bool,
     pub displays_should_be_powered_off: bool,
+    pub connected_displays: Vec<crate::output_management::KnownDisplay>,
+    pub output_management: crate::output_management::OutputManagementState,
+    pub display_arrangement: Option<crate::monitor_config::MonitorConfiguration>,
+    pub display_arrangement_changed: bool,
     pub idle_lock_was_attempted: bool,
     pub idle_sleep_was_attempted: bool,
     pub idle_inhibiting_surfaces: Vec<WlSurface>,
@@ -205,6 +209,7 @@ impl Desktop {
         crate::surface_protocols::advertise_surface_protocols(&display_handle);
         crate::protocols::advertise_bell_and_icon_protocols(&display_handle);
         crate::virtual_pointer::advertise_virtual_pointer(&display_handle);
+        crate::output_management::advertise_output_management(&display_handle);
         crate::pointer_constraints::advertise_pointer_constraint_protocols(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
@@ -314,6 +319,10 @@ impl Desktop {
             last_user_activity: Instant::now(),
             screen_is_blanked_by_idle: false,
             displays_should_be_powered_off: false,
+            connected_displays: Vec::new(),
+            output_management: crate::output_management::OutputManagementState::default(),
+            display_arrangement: None,
+            display_arrangement_changed: false,
             idle_lock_was_attempted: false,
             idle_sleep_was_attempted: false,
             idle_inhibiting_surfaces: Vec::new(),

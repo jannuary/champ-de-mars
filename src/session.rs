@@ -29,7 +29,10 @@ use smithay::{
 };
 
 use crate::{
-    monitor_config::{ModeSetting, configuration_for, read_gnome_monitor_configurations},
+    monitor_config::{
+        ModeSetting, MonitorConfiguration, configuration_for, read_gnome_monitor_configurations,
+    },
+    output_management::{DisplayMode, DisplayUse, KnownDisplay},
     panel::refresh_panel_styles,
     render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
@@ -113,7 +116,8 @@ pub fn start(
     let renderer = unsafe { GlesRenderer::new(egl_context)? };
     advertise_dmabuf_support(desktop, &renderer);
 
-    let planned_displays = find_connected_displays(&drm_device_fd, &[])?;
+    let (planned_displays, known_displays) = find_connected_displays(&drm_device_fd, &[], None)?;
+    desktop.publish_connected_displays(known_displays);
     if planned_displays.is_empty() {
         return Err("no connected display found".into());
     }
@@ -256,8 +260,16 @@ fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop)
         .iter()
         .map(|display| (display.name.clone(), display.crtc))
         .collect();
-    let planned = match find_connected_displays(&backend_ref.drm_device_fd, &kept) {
-        Ok(planned) => planned,
+    let scanned = find_connected_displays(
+        &backend_ref.drm_device_fd,
+        &kept,
+        desktop.display_arrangement.as_ref(),
+    );
+    let planned = match scanned {
+        Ok((planned, known_displays)) => {
+            desktop.publish_connected_displays(known_displays);
+            planned
+        }
         Err(scan_error) => {
             tracing::warn!("failed to look for connected displays: {scan_error}");
             return;
@@ -269,11 +281,9 @@ fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop)
     }
 
     let still_planned = |display: &SessionDisplay| {
-        planned.iter().any(|plan| {
-            plan.name == display.name
-                && plan.crtc == display.crtc
-                && plan.drm_mode == display.drm_mode
-        })
+        planned
+            .iter()
+            .any(|plan| plan.name == display.name && plan.crtc == display.crtc)
     };
     let (staying, leaving): (Vec<_>, Vec<_>) = std::mem::take(&mut backend_ref.displays)
         .into_iter()
@@ -293,8 +303,21 @@ fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop)
             .iter_mut()
             .find(|display| display.name == plan.name);
         if let Some(display) = existing {
+            let mode_to_switch_to = (plan.drm_mode != display.drm_mode).then_some(plan.mode);
+            if mode_to_switch_to.is_some() {
+                match display.scanout_surface.use_mode(plan.drm_mode) {
+                    Ok(()) => {
+                        display.drm_mode = plan.drm_mode;
+                        display.page_flip_is_pending = false;
+                    }
+                    Err(mode_error) => {
+                        tracing::warn!("failed to change the mode of {}: {mode_error}", plan.name);
+                        continue;
+                    }
+                }
+            }
             display.output.change_current_state(
-                None,
+                mode_to_switch_to,
                 Some(plan.transform),
                 Some(OutputScale::Fractional(plan.scale)),
                 Some(plan.location),
@@ -327,6 +350,7 @@ fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop)
     }
     desktop.arrange_layers();
     desktop.retile_every_monitor();
+    desktop.resize_lock_surfaces();
     desktop.redraw_requested = true;
 }
 
@@ -383,7 +407,8 @@ fn logical_width(mode: Mode, transform: Transform, scale: f64) -> i32 {
 fn find_connected_displays(
     drm_device_fd: &DrmDeviceFd,
     kept: &[(String, crtc::Handle)],
-) -> Result<Vec<ConnectedDisplay>, Box<dyn Error>> {
+    arrangement_chosen_while_running: Option<&MonitorConfiguration>,
+) -> Result<(Vec<ConnectedDisplay>, Vec<KnownDisplay>), Box<dyn Error>> {
     let resources = drm_device_fd.resource_handles()?;
     let mut connectors: Vec<connector::Info> = resources
         .connectors()
@@ -395,19 +420,25 @@ fn find_connected_displays(
 
     let names: Vec<String> = connectors.iter().map(connector_name).collect();
     let name_references: Vec<&str> = names.iter().map(String::as_str).collect();
-    let saved_configurations = read_gnome_monitor_configurations();
-    let configuration = configuration_for(&saved_configurations, &name_references);
+    let configurations: Vec<MonitorConfiguration> = arrangement_chosen_while_running
+        .cloned()
+        .into_iter()
+        .chain(read_gnome_monitor_configurations())
+        .collect();
+    let configuration = configuration_for(&configurations, &name_references);
     match configuration {
-        Some(_) => tracing::info!("arranging displays as GNOME saved them"),
+        Some(_) => tracing::info!("arranging displays as GNOME saved or a display tool chose them"),
         None => tracing::info!(
             "GNOME saved no arrangement for these displays; placing them left to right"
         ),
     }
 
     let mut displays: Vec<ConnectedDisplay> = Vec::new();
+    let mut known_displays: Vec<KnownDisplay> = Vec::new();
     let mut next_unarranged_x = OUTPUT_ORIGIN.0;
     for connector in connectors {
         let name = connector_name(&connector);
+        known_displays.push(known_display_not_in_use(&name, &connector));
         if configuration.is_some_and(|configuration| configuration.disables(&name)) {
             tracing::info!("leaving {name} off, as GNOME's settings say");
             continue;
@@ -455,6 +486,18 @@ fn find_connected_displays(
                 (location, UNSCALED, Transform::Normal)
             }
         };
+        if let Some(known_display) = known_displays.last_mut() {
+            known_display.in_use = Some(DisplayUse {
+                mode_index: connector
+                    .modes()
+                    .iter()
+                    .position(|candidate| *candidate == drm_mode)
+                    .unwrap_or_default(),
+                location,
+                scale,
+                transform,
+            });
+        }
         displays.push(ConnectedDisplay {
             name,
             connector,
@@ -467,7 +510,30 @@ fn find_connected_displays(
         });
     }
 
-    Ok(displays)
+    Ok((displays, known_displays))
+}
+
+fn known_display_not_in_use(name: &str, connector: &connector::Info) -> KnownDisplay {
+    let (width_millimeters, height_millimeters) = connector.size().unwrap_or((0, 0));
+    let modes = connector
+        .modes()
+        .iter()
+        .map(|drm_mode| {
+            let mode = Mode::from(*drm_mode);
+            DisplayMode {
+                width: mode.size.w,
+                height: mode.size.h,
+                refresh_millihertz: mode.refresh,
+                is_preferred: drm_mode.mode_type().contains(ModeTypeFlags::PREFERRED),
+            }
+        })
+        .collect();
+    KnownDisplay {
+        name: name.to_string(),
+        physical_size_millimeters: (width_millimeters as i32, height_millimeters as i32),
+        modes,
+        in_use: None,
+    }
 }
 
 // A keyboard can appear as several devices, and each reports its own presses and
@@ -560,6 +626,9 @@ fn handle_page_flip(
 }
 
 fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop) {
+    if std::mem::take(&mut desktop.display_arrangement_changed) {
+        rescan_displays(backend, desktop);
+    }
     let mut backend_ref = backend.borrow_mut();
     if desktop.redraw_requested {
         desktop.redraw_requested = false;

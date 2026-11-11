@@ -137,9 +137,9 @@ fn compositor_action_for_keysym(
         Keysym::n => Some(CompositorAction::FocusNextWindow),
         Keysym::o => Some(CompositorAction::ToggleOverview),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
-        Keysym::S if shift_is_held => Some(CompositorAction::StartRegionScreenshot),
+        Keysym::s if shift_is_held => Some(CompositorAction::StartRegionScreenshot),
         Keysym::space if shift_is_held => Some(CompositorAction::CycleKeyboardLayout),
-        Keysym::E => Some(CompositorAction::Quit),
+        Keysym::e if shift_is_held => Some(CompositorAction::Quit),
         _ => None,
     }
 }
@@ -250,13 +250,20 @@ impl Desktop {
                         false => FilterResult::Forward,
                     };
                 }
+                let unshifted_latin_keysym = keysym_handle
+                    .raw_latin_sym_or_raw_current_sym()
+                    .unwrap_or(keysym);
                 let is_lock_shortcut = !modifiers.shift
                     && !has_extra_modifier
-                    && keysym_handle.raw_latin_sym_or_raw_current_sym() == Some(Keysym::l);
+                    && unshifted_latin_keysym == Keysym::l;
                 if is_lock_shortcut {
                     return FilterResult::Intercept(CompositorAction::LockSession);
                 }
-                compositor_action_for_keysym(keysym, modifiers.shift, swap_modifier_is_held)
+                compositor_action_for_keysym(
+                    unshifted_latin_keysym,
+                    modifiers.shift,
+                    swap_modifier_is_held,
+                )
                     .or_else(|| {
                         desktop
                             .custom_shortcut_command(&keysym_handle, modifiers.shift)

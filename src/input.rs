@@ -479,6 +479,10 @@ impl Desktop {
             return;
         }
 
+        if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {
+            self.swallowed_pointer_button = None;
+            return;
+        }
         if self.overview_is_open && !self.capture_picker_open && !self.session_is_locked() {
             if button_state == ButtonState::Pressed {
                 self.swallowed_pointer_button = Some(button);
@@ -497,10 +501,6 @@ impl Desktop {
                     }
                 }
             }
-            return;
-        }
-        if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {
-            self.swallowed_pointer_button = None;
             return;
         }
         if button_state == ButtonState::Pressed && self.session_is_locked() {

@@ -598,7 +598,11 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
                 }
                 schedule_idle_frame_callbacks(backend, &mut backend_ref, display_index)
             }
-            Err(render_error) => tracing::warn!("failed to render frame: {render_error}"),
+            Err(render_error) => {
+                tracing::warn!("failed to render frame: {render_error}");
+                backend_ref.displays[display_index].needs_redraw = true;
+                schedule_idle_frame_callbacks(backend, &mut backend_ref, display_index)
+            }
         }
     }
 }

@@ -93,6 +93,7 @@ PRIVILEGED_INTERFACES = {
     DATA_CONTROL_MANAGER_INTERFACE,
     INPUT_METHOD_MANAGER_INTERFACE,
     VIRTUAL_KEYBOARD_MANAGER_INTERFACE,
+    "zwlr_virtual_pointer_manager_v1",
     "zwlr_screencopy_manager_v1",
     "zwlr_layer_shell_v1",
     SESSION_LOCK_MANAGER_INTERFACE,

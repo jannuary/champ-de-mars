@@ -144,7 +144,7 @@ An app that uses the Wayland `idle-inhibit` protocol, such as a video player, ke
 
 ## Sandboxed apps
 
-Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management, window lists, `input-method`, `virtual-keyboard`, `ext-data-control` or `security-context` itself, so a sandboxed app can't read the screen, draw over everything, take the lock, read or inject keystrokes or watch the clipboard.
+Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management, window lists, `input-method`, `virtual-keyboard`, `virtual-pointer`, `ext-data-control` or `security-context` itself, so a sandboxed app can't read the screen, draw over everything, take the lock, read or inject keystrokes, move the pointer or watch the clipboard.
 
 ## X11 apps
 
@@ -219,7 +219,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `keyboard-shortcuts-inhibit`, for virtual machines and remote desktops. While a focused app has inhibited the shortcuts, only Ctrl+Alt+F1 to F12, the media keys and Mod+Escape still work. Mod+Escape gives the shortcuts back until focus moves
 - [x] `text-input` and `input-method`, for typing Chinese, Japanese, Korean and emoji pickers, with the candidate popup drawn under the text cursor
 - [x] `virtual-keyboard`, which input methods such as fcitx5 use to pass keys through
-- [ ] `virtual-pointer`
+- [x] `virtual-pointer`, for remote control and automation tools outside a sandbox
 
 ### Clipboard
 
@@ -273,6 +273,8 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 `python3 tests/nested_e2e.py --surface-protocols` checks single-pixel buffers, alpha multipliers, fifo barriers and timed commits with a real shared-memory window.
 
 `python3 tests/nested_e2e.py --window-protocols` checks the window list, the system bell and an app-drawn window icon in the overview.
+
+`python3 tests/nested_e2e.py --virtual-pointer` clicks a window with a virtual pointer.
 
 Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.
 

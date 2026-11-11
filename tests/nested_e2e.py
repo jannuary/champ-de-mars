@@ -1994,6 +1994,8 @@ cycle-group-backward=@as []
                 from surface_protocols_e2e import run_scenario as scenario_runner
             if "--window-protocols" in sys.argv:
                 from window_protocols_e2e import run_scenario as scenario_runner
+            if "--virtual-pointer" in sys.argv:
+                from virtual_pointer_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)

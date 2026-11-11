@@ -1,5 +1,3 @@
-//! Follows GNOME's keyboard, mouse and touchpad settings.
-
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader},
@@ -24,7 +22,6 @@ const MILLISECONDS_PER_SECOND: u32 = 1000;
 const LOWEST_POINTER_SPEED: f64 = -1.0;
 const HIGHEST_POINTER_SPEED: f64 = 1.0;
 
-/// GNOME's own defaults, used for anything it doesn't say.
 const DEFAULT_REPEAT_DELAY_MILLISECONDS: u32 = 500;
 const DEFAULT_REPEAT_INTERVAL_MILLISECONDS: u32 = 30;
 
@@ -36,7 +33,6 @@ pub struct KeyboardSettings {
 }
 
 impl KeyboardSettings {
-    /// Repeat rate and delay as `wl_keyboard` wants them. A rate of 0 turns repeat off.
     pub fn repeat_rate_and_delay(&self) -> (i32, i32) {
         let rate = match self.repeats {
             true => MILLISECONDS_PER_SECOND / self.repeat_interval_milliseconds.max(1),
@@ -125,7 +121,6 @@ fn boolean(values: &SchemaValues, schema: &str, key: &str, default: bool) -> boo
         .unwrap_or(default)
 }
 
-/// GSettings prints unsigned integers with their type, as in `uint32 500`.
 fn milliseconds(values: &SchemaValues, schema: &str, key: &str, default: u32) -> u32 {
     value(values, schema, key)
         .and_then(|text| text.split_whitespace().last()?.parse().ok())
@@ -224,7 +219,6 @@ impl InputSettings {
     }
 }
 
-/// Reads `gsettings list-recursively` lines, such as `org.gnome.x key 'value'`.
 fn parse_listed_values(listing: &str, values: &mut SchemaValues) {
     for line in listing.lines() {
         let mut parts = line.splitn(3, ' ');

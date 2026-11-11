@@ -149,8 +149,6 @@ impl CursorTheme {
         self.animations.get(&key)?.as_ref()
     }
 
-    /// The cursor image for `icon`, drawn at `buffer_scale` times the theme size
-    /// so it stays sharp on a scaled output.
     pub fn frame(
         &mut self,
         icon: CursorIcon,

@@ -37,8 +37,6 @@ pub fn tell_window_its_scale(window: &Window, output: &Output) {
 }
 
 impl Desktop {
-    /// Lets every window and layer surface on a monitor know the scale it is
-    /// shown at, so it can draw its buffers at that scale and stay sharp.
     pub fn tell_surfaces_their_scale(&self, monitor_index: usize) {
         let Some(monitor) = self.monitors.get(monitor_index) else {
             return;

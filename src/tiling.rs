@@ -779,8 +779,6 @@ fn apply_region_to_toplevel(
 }
 
 impl Desktop {
-    /// Where every window of a workspace sits when it is shown, front to back,
-    /// whether or not that workspace is the one on screen.
     pub fn workspace_layout(
         &self,
         monitor_index: usize,
@@ -1289,7 +1287,7 @@ impl Desktop {
             let current_distance = candidates
                 .iter()
                 .find(|candidate| candidate.swap_with == old.swap_with)
-                .map(&distance)
+                .map(distance)
                 .unwrap_or(f64::INFINITY);
             const SWITCH_DISTANCE_RATIO_SQUARED: f64 = 0.25;
             if distance(best) > current_distance * SWITCH_DISTANCE_RATIO_SQUARED {

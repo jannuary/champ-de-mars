@@ -42,8 +42,6 @@ enum HotSpotNearness {
     Away,
 }
 
-/// How close a point is to the monitor's top-left corner or its bottom edge,
-/// the places that open and close the overview.
 fn hot_spot_nearness(
     location: Point<f64, Logical>,
     monitor: Rectangle<i32, Logical>,
@@ -66,8 +64,6 @@ fn hot_spot_nearness(
 }
 
 impl Desktop {
-    /// Toggles the overview when the pointer pushes into a hot spot. It fires
-    /// once, and again only after the pointer has moved well away.
     pub fn check_hot_spots(&mut self, location: Point<f64, Logical>) {
         let Some(monitor_index) = self.monitor_index_at(location) else {
             return;
@@ -194,15 +190,10 @@ fn shown_in_slot(
 
 struct OverviewPlacement {
     window: Window,
-    /// Where the window is shown once the overview is open.
     in_slot: Rectangle<i32, Logical>,
-    /// Where it sits at full size, with its workspace beside the current one
-    /// as it would be if the overview's strip of workspaces were not zoomed out.
     at_full_size: Rectangle<i32, Logical>,
 }
 
-/// Each workspace is shown as a scaled-down copy of its own layout, so opening
-/// the overview only zooms out and no window changes place.
 pub fn window_regions(
     desktop: &Desktop,
     output: &Output,

@@ -1,5 +1,3 @@
-//! Reads the monitor arrangement GNOME saves in `~/.config/monitors.xml`.
-
 use std::{collections::BTreeSet, path::PathBuf};
 
 use smithay::utils::{Logical, Point, Transform};
@@ -49,7 +47,6 @@ impl MonitorConfiguration {
     }
 }
 
-/// The saved configuration for exactly these connected displays, if GNOME has one.
 pub fn configuration_for<'configurations>(
     configurations: &'configurations [MonitorConfiguration],
     connected: &[&str],

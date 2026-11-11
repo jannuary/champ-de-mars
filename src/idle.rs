@@ -124,7 +124,9 @@ pub fn watch_for_idle_and_dead_lockers(loop_handle: &LoopHandle<'static, Desktop
         |_, _, desktop: &mut Desktop| {
             desktop.restart_dead_locker();
             let idle_is_inhibited = desktop.idle_is_inhibited();
-            desktop.idle_notifier_state.set_is_inhibited(idle_is_inhibited);
+            desktop
+                .idle_notifier_state
+                .set_is_inhibited(idle_is_inhibited);
             desktop.act_on_idle_time();
             TimeoutAction::ToDuration(LOCK_WATCH_INTERVAL)
         },

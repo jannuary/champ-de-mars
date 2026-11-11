@@ -254,9 +254,8 @@ impl Desktop {
                 let unshifted_latin_keysym = keysym_handle
                     .raw_latin_sym_or_raw_current_sym()
                     .unwrap_or(keysym);
-                let is_lock_shortcut = !modifiers.shift
-                    && !has_extra_modifier
-                    && unshifted_latin_keysym == Keysym::l;
+                let is_lock_shortcut =
+                    !modifiers.shift && !has_extra_modifier && unshifted_latin_keysym == Keysym::l;
                 if is_lock_shortcut {
                     return FilterResult::Intercept(CompositorAction::LockSession);
                 }
@@ -265,13 +264,13 @@ impl Desktop {
                     modifiers.shift,
                     swap_modifier_is_held,
                 )
-                    .or_else(|| {
-                        desktop
-                            .custom_shortcut_command(&keysym_handle, modifiers.shift)
-                            .filter(|_| !has_extra_modifier)
-                            .map(CompositorAction::RunCustomShortcut)
-                    })
-                    .map_or(FilterResult::Forward, FilterResult::Intercept)
+                .or_else(|| {
+                    desktop
+                        .custom_shortcut_command(&keysym_handle, modifiers.shift)
+                        .filter(|_| !has_extra_modifier)
+                        .map(CompositorAction::RunCustomShortcut)
+                })
+                .map_or(FilterResult::Forward, FilterResult::Intercept)
             },
         );
 

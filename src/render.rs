@@ -865,9 +865,10 @@ pub fn desktop_elements(
                     None,
                     None,
                     Kind::Unspecified,
-                ) {
-                    icons.push(DesktopElement::Image(icon));
-                }
+                )
+            {
+                icons.push(DesktopElement::Image(icon));
+            }
         }
         let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
         let wallpaper =
@@ -1126,14 +1127,14 @@ pub fn desktop_elements(
             .monitors
             .iter_mut()
             .find(|monitor| monitor.output == *output)
-        {
-            if progress >= 1.0 {
-                monitor.workspace_slide = None;
-            }
-            if !swap_animation_active {
-                monitor.window_swap_animation = None;
-            }
+    {
+        if progress >= 1.0 {
+            monitor.workspace_slide = None;
         }
+        if !swap_animation_active {
+            monitor.window_swap_animation = None;
+        }
+    }
     let wallpaper_element =
         wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
 

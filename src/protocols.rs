@@ -3,10 +3,10 @@ use std::{os::fd::OwnedFd, sync::Arc};
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
-    delegate_output, delegate_seat, delegate_security_context, delegate_shm, delegate_xdg_dialog,
     delegate_ext_data_control, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit,
+    delegate_output, delegate_seat, delegate_security_context, delegate_shm,
     delegate_text_input_manager, delegate_virtual_keyboard_manager, delegate_xdg_decoration,
-    delegate_xdg_foreign, delegate_xdg_shell,
+    delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
         find_popup_root_surface, get_popup_toplevel_coords,
@@ -35,6 +35,13 @@ use smithay::{
             is_sync_subsurface,
         },
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        input_method::{
+            InputMethodHandler, InputMethodManagerState, PopupSurface as InputMethodPopupSurface,
+        },
+        keyboard_shortcuts_inhibit::{
+            KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
+            KeyboardShortcutsInhibitor, KeyboardShortcutsInhibitorSeat,
+        },
         output::OutputHandler,
         seat::WaylandFocus,
         security_context::{
@@ -42,15 +49,11 @@ use smithay::{
         },
         selection::{
             SelectionHandler, SelectionSource, SelectionTarget,
-            ext_data_control::{DataControlHandler, DataControlState},
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
             },
-        },
-        keyboard_shortcuts_inhibit::{
-            KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
-            KeyboardShortcutsInhibitor, KeyboardShortcutsInhibitorSeat,
+            ext_data_control::{DataControlHandler, DataControlState},
         },
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
@@ -59,9 +62,6 @@ use smithay::{
         },
         shm::{ShmHandler, ShmState},
         tablet_manager::TabletSeatHandler,
-        input_method::{
-            InputMethodHandler, InputMethodManagerState, PopupSurface as InputMethodPopupSurface,
-        },
         text_input::{TextInputManagerState, TextInputSeat},
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_foreign::{XdgForeignHandler, XdgForeignState},

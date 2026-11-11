@@ -96,7 +96,8 @@ impl Desktop {
             Some(match &*constraint {
                 PointerConstraint::Locked(_) => PointerConstraintEffect::Locked,
                 PointerConstraint::Confined(confined) => {
-                    let surface_bounds = bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
+                    let surface_bounds =
+                        bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
                     let bounds = confined
                         .region()
                         .and_then(|region| region_bounds(region, surface_origin))
@@ -142,14 +143,19 @@ fn region_bounds(
         .map(|bounds| Rectangle::new(bounds.loc + surface_origin.to_i32_round(), bounds.size))
 }
 
-pub fn clamp_into(location: Point<f64, Logical>, bounds: Rectangle<f64, Logical>) -> Point<f64, Logical> {
+pub fn clamp_into(
+    location: Point<f64, Logical>,
+    bounds: Rectangle<f64, Logical>,
+) -> Point<f64, Logical> {
     (
-        location
-            .x
-            .clamp(bounds.loc.x, bounds.loc.x + bounds.size.w - LAST_INSIDE_PIXEL_OFFSET),
-        location
-            .y
-            .clamp(bounds.loc.y, bounds.loc.y + bounds.size.h - LAST_INSIDE_PIXEL_OFFSET),
+        location.x.clamp(
+            bounds.loc.x,
+            bounds.loc.x + bounds.size.w - LAST_INSIDE_PIXEL_OFFSET,
+        ),
+        location.y.clamp(
+            bounds.loc.y,
+            bounds.loc.y + bounds.size.h - LAST_INSIDE_PIXEL_OFFSET,
+        ),
     )
         .into()
 }

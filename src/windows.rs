@@ -247,11 +247,9 @@ impl Desktop {
 
     pub fn focus_window(&mut self, window: Option<&Window>) {
         let modal_dialog = window.and_then(|window| {
-            self.shown_dialogs_of(window).into_iter().find(|dialog| {
-                dialog
-                    .toplevel()
-                    .is_some_and(toplevel_is_modal)
-            })
+            self.shown_dialogs_of(window)
+                .into_iter()
+                .find(|dialog| dialog.toplevel().is_some_and(toplevel_is_modal))
         });
         let window = modal_dialog.as_ref().or(window);
         let serial = SERIAL_COUNTER.next_serial();

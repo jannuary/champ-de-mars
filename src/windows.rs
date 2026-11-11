@@ -250,7 +250,7 @@ impl Desktop {
             self.shown_dialogs_of(window).into_iter().find(|dialog| {
                 dialog
                     .toplevel()
-                    .is_some_and(|toplevel| toplevel_is_modal(toplevel))
+                    .is_some_and(toplevel_is_modal)
             })
         });
         let window = modal_dialog.as_ref().or(window);

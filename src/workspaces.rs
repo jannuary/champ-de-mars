@@ -57,8 +57,6 @@ impl WindowSwapAnimation {
         }
     }
 
-    /// Moves windows aside on the same spring a new window grows out on, so
-    /// both finish together.
     pub fn alongside_opening_window(
         starting_positions: Vec<(Window, Point<i32, Logical>)>,
         start_delay: Duration,
@@ -71,8 +69,6 @@ impl WindowSwapAnimation {
         }
     }
 
-    /// A window dropped off the mosaic springs into its slot, so the further
-    /// it was dragged, the more it overshoots before settling.
     pub fn returning_to_mosaic(starting_positions: Vec<(Window, Point<i32, Logical>)>) -> Self {
         Self {
             started_at: Instant::now(),
@@ -180,11 +176,13 @@ impl DragPreview {
 pub struct WorkspaceSlide {
     pub started_at: Instant,
     pub direction: i32,
-    pub outgoing_windows: Vec<(
-        Window,
-        Option<Point<i32, Logical>>,
-        Option<Rectangle<i32, Logical>>,
-    )>,
+    pub outgoing_windows: Vec<OutgoingWindow>,
+}
+
+pub struct OutgoingWindow {
+    pub window: Window,
+    pub location: Option<Point<i32, Logical>>,
+    pub miniature_region: Option<Rectangle<i32, Logical>>,
 }
 
 #[derive(Clone, Copy)]
@@ -356,9 +354,6 @@ impl Desktop {
         self.monitors.push(Monitor::new(output.clone()));
     }
 
-    /// Takes a monitor away, as when its display is unplugged: its windows move to
-    /// the first remaining monitor and its panels are asked to close. The last
-    /// monitor is never removed.
     pub fn remove_monitor(&mut self, output: &Output) {
         let Some(removed_index) = self
             .monitors
@@ -554,12 +549,10 @@ impl Desktop {
             .active_workspace()
             .windows_bottom_to_top
             .iter()
-            .map(|window| {
-                (
-                    window.clone(),
-                    self.space.element_location(window),
-                    crate::tiling::miniature_region(window),
-                )
+            .map(|window| OutgoingWindow {
+                window: window.clone(),
+                location: self.space.element_location(window),
+                miniature_region: crate::tiling::miniature_region(window),
             })
             .collect();
         monitor.workspace_slide = Some(WorkspaceSlide {

@@ -856,8 +856,8 @@ pub fn desktop_elements(
                 .overview_icons
                 .get(&application_id)
                 .and_then(Option::as_ref);
-            if let Some(buffer) = buffer {
-                if let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
+            if let Some(buffer) = buffer
+                && let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
                     crate::overview::icon_location(*region, output_geometry.loc),
                     buffer,
@@ -868,7 +868,6 @@ pub fn desktop_elements(
                 ) {
                     icons.push(DesktopElement::Image(icon));
                 }
-            }
         }
         let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
         let wallpaper =
@@ -1086,13 +1085,13 @@ pub fn desktop_elements(
             .outgoing_windows
             .iter()
             .rev()
-            .filter_map(|(window, location, _)| location.map(|location| (window.clone(), location)))
+            .filter_map(|outgoing| Some((outgoing.window.clone(), outgoing.location?)))
             .collect();
         let outgoing_miniatures = slide
             .outgoing_windows
             .iter()
             .rev()
-            .filter_map(|(window, _, region)| region.map(|region| (window.clone(), region)))
+            .filter_map(|outgoing| Some((outgoing.window.clone(), outgoing.miniature_region?)))
             .collect();
         let mut outgoing = window_elements(
             desktop,
@@ -1122,8 +1121,8 @@ pub fn desktop_elements(
     if swap_animation_active || drag_animation_active || window_is_animating {
         desktop.redraw_requested = true;
     }
-    if progress >= 1.0 || !swap_animation_active {
-        if let Some(monitor) = desktop
+    if (progress >= 1.0 || !swap_animation_active)
+        && let Some(monitor) = desktop
             .monitors
             .iter_mut()
             .find(|monitor| monitor.output == *output)
@@ -1135,7 +1134,6 @@ pub fn desktop_elements(
                 monitor.window_swap_animation = None;
             }
         }
-    }
     let wallpaper_element =
         wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
 

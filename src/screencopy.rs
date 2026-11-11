@@ -322,7 +322,7 @@ fn cropped_xrgb_pixels(
     region: Rectangle<i32, Physical>,
 ) -> Vec<u8> {
     let mut pixels = crop_rgba(rendered_rgba, output_size, region);
-    for pixel in pixels.chunks_exact_mut(BYTES_PER_PIXEL as usize) {
+    for pixel in pixels.as_chunks_mut::<{ BYTES_PER_PIXEL as usize }>().0 {
         pixel.swap(0, 2);
     }
     pixels

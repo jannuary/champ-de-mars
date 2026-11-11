@@ -244,10 +244,6 @@ fn connect_display(
     })
 }
 
-/// Brings the outputs in line with the displays connected now, after one was
-/// plugged in or out: new displays get an output, gone ones lose theirs and
-/// their windows move over, and the rest take the arrangement GNOME saved for
-/// this set of displays.
 fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop) {
     let mut backend_ref = backend.borrow_mut();
     if !backend_ref.session_is_active {
@@ -625,7 +621,6 @@ fn schedule_idle_frame_callbacks(
         Timer::from_duration(frame_interval),
         move |_, _, desktop| {
             let mut backend = backend.borrow_mut();
-            // The display may have been unplugged since, so look it up again.
             if let Some(display) = backend
                 .displays
                 .iter_mut()

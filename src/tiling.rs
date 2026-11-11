@@ -55,6 +55,7 @@ struct WindowTiling {
     mode: TilingMode,
     preferred_size: Size<i32, Logical>,
     moved_out_to_be_alone: bool,
+    zone_before_whole_workspace: Option<TilingMode>,
     last_used: u64,
     miniature_region: Option<Rectangle<i32, Logical>>,
     is_carried: bool,
@@ -228,6 +229,7 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
             mode: TilingMode::Mosaic,
             preferred_size: window.geometry().size,
             moved_out_to_be_alone: false,
+            zone_before_whole_workspace: None,
             last_used: 0,
             miniature_region: None,
             is_carried: false,
@@ -1010,6 +1012,13 @@ impl Desktop {
             .count()
             == 1;
         let was_visible = monitor.active_workspace().holds_window(window);
+        let mode_until_now = tiling_mode(window);
+        if !mode_until_now.needs_whole_workspace() {
+            let zone_left_behind = Some(mode_until_now).filter(|zone| zone.side().is_some());
+            with_tiling(window, |tiling| {
+                tiling.zone_before_whole_workspace = zone_left_behind
+            });
+        }
         set_tiling_mode(window, mode);
         if already_alone || !was_visible {
             self.retile_monitor(monitor_index);
@@ -1032,18 +1041,21 @@ impl Desktop {
         let moved_out = with_tiling(window, |tiling| {
             std::mem::replace(&mut tiling.moved_out_to_be_alone, false)
         });
+        let zone_to_return_to =
+            with_tiling(window, |tiling| tiling.zone_before_whole_workspace.take());
         let monitor = &mut self.monitors[monitor_index];
         let previous_index = monitor.active_workspace_index.checked_sub(1);
         let return_index = previous_index.filter(|_| moved_out);
-        let Some(return_index) = return_index else {
-            self.retile_monitor(monitor_index);
-            return;
-        };
-
-        monitor.active_workspace_mut().remove_window(window);
-        monitor.workspaces[return_index].add_window(window.clone());
-        self.space.unmap_elem(window);
-        self.show_workspace(monitor_index, return_index);
+        if let Some(return_index) = return_index {
+            monitor.active_workspace_mut().remove_window(window);
+            monitor.workspaces[return_index].add_window(window.clone());
+            self.space.unmap_elem(window);
+            self.show_workspace(monitor_index, return_index);
+        }
+        match zone_to_return_to {
+            Some(zone) => self.tile_window_to_zone(window, zone),
+            None => self.retile_monitor(monitor_index),
+        }
     }
 
     pub fn maximize_focused_window(&mut self) {

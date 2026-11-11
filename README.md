@@ -80,7 +80,7 @@ When even that isn't enough, the window you used longest ago becomes a miniature
 - Once a side holds a window, dropping on the top or bottom third of that edge splits the side into quarters. The window already there takes the other quarter. Dropping in the middle third takes the whole half and sends the windows there back to the mosaic.
 - A quarter is split evenly unless a window needs more height, in which case the split moves to give it room. If both windows need more than the side has, the split doesn't happen.
 - When one of two quarters leaves, the other grows back to the whole half.
-- Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back.
+- Maximizing or going fullscreen moves a window to a workspace of its own, and restoring it brings it back to where it was: the mosaic, its half or its quarter.
 - Windows have 12 px rounded corners in a squircle shape, the curve x⁴ + y⁴ = r⁴, except while maximized or fullscreen. Miniatures get the same corners scaled down with them.
 - A new window scales out of nothing with a gentle spring and fades in over 150 ms, and the whole animation finishes in under 400 ms.
 - A closing window shrinks into its place and fades out right away, with no bounce. Once it's gone, the remaining windows glide into the gap.
@@ -161,7 +161,6 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - Retiling is instant except when swapping mosaic windows, opening or closing one, or dropping one back, when the other windows glide.
 - From MosaicWM, there are no per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
-- A quarter that was maximized comes back to the mosaic, not to its quarter.
 - Windows can't be minimized, on purpose.
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
 - Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback.

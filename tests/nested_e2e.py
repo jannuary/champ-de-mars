@@ -1773,9 +1773,19 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     )
 
     press_keys(KEY_LEFT_ALT, KEY_LEFT)
-    scenario.wait_for_settled(
+    tiled_to_the_left_half = scenario.wait_for_settled(
         "the tile shortcut fills the left half of the monitor",
         lambda screen: is_filled_by_window(screen, RIGHT_MONITOR_LEFT_HALF),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_UP)
+    scenario.wait_for_settled(
+        "a window tiled to a half can still be maximized",
+        lambda screen: is_filled_by_window(screen, RIGHT_MONITOR_BELOW_PANEL_BAR),
+    )
+    press_keys(KEY_LEFT_ALT, KEY_DOWN)
+    scenario.wait_for_settled(
+        "restoring it brings it back to its half, not to the mosaic",
+        lambda screen: monitor_matches(tiled_to_the_left_half, screen, RIGHT_MONITOR),
     )
 
     drag_pointer(EMPTY_HEADER_BAR_SPOT_OF_TILED_CALCULATOR, RIGHT_EDGE_OF_RIGHT_MONITOR)

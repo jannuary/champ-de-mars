@@ -57,6 +57,7 @@ BACKGROUND_PIXEL = bytes((40, 120, 90))
 BACKGROUND_COLOR_TOLERANCE = 1
 EMPTY_DESKTOP_MINIMUM_BACKGROUND_RATIO = 0.99
 MAXIMIZED_WINDOW_MAXIMUM_BACKGROUND_RATIO = 0.01
+SECOND_WINDOW_MINIMUM_COVERED_RATIO = 0.1
 SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO = 0.03
 SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO = 0.002
 TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO = 0.0001
@@ -340,13 +341,17 @@ def desktop_is_empty(screen: Screen) -> bool:
     return screen.background_ratio() > EMPTY_DESKTOP_MINIMUM_BACKGROUND_RATIO
 
 
-def wait_for_settled_screen(machine: VirtualMachine, description: str) -> Screen:
+def shows_windows_in_the_mosaic(screen: Screen) -> bool:
+    return not window_is_maximized(screen) and not desktop_is_empty(screen)
+
+
+def wait_for_settled_screen(machine: VirtualMachine, description: str, condition=lambda screen: True) -> Screen:
     previous_screen: list[Screen] = []
 
     def matches_previous(screen: Screen) -> bool:
         is_settled = bool(previous_screen) and screen.difference_ratio(previous_screen[-1]) < SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO
         previous_screen.append(screen)
-        return is_settled and window_is_maximized(screen)
+        return is_settled and condition(screen)
 
     return wait_for_screen(machine, description, matches_previous)
 
@@ -368,16 +373,19 @@ def click_until_calculator_reacts(machine: VirtualMachine, calculator_screen: Sc
         screen = machine.capture_screen()
         if screen is not None and screen.difference_ratio(calculator_screen) > SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO:
             print("ok: pointer motion and clicks press a calculator button", flush=True)
-            return wait_for_settled_screen(machine, "the calculator reacted to the click")
+            return wait_for_settled_screen(machine, "the calculator reacted to the click", window_is_maximized)
     machine.save_screenshot("failure")
     raise TimeoutError("clicking across the calculator never changed it")
 
 
 def run_scenario(machine: VirtualMachine) -> None:
     wait_for_compositor_to_start(machine)
-    calculator_screen = wait_for_screen(machine, "the startup calculator fills the whole display", window_is_maximized)
-    calculator_screen = wait_for_settled_screen(machine, "the calculator finished drawing")
-    machine.save_screenshot("1-calculator-maximized")
+    mosaic_screen = wait_for_settled_screen(machine, "the startup calculator opens in the mosaic at its own size", shows_windows_in_the_mosaic)
+    machine.save_screenshot("1-calculator-in-mosaic")
+
+    machine.press_keys("meta_l-up")
+    calculator_screen = wait_for_settled_screen(machine, "Super+Up maximizes the calculator over the whole display", window_is_maximized)
+    machine.save_screenshot("2-calculator-maximized")
 
     for key in ["7", "asterisk", "6", "ret"]:
         machine.press_keys(key)
@@ -386,11 +394,11 @@ def run_scenario(machine: VirtualMachine) -> None:
         "typing 7*6 reaches the focused calculator",
         lambda screen: screen.difference_ratio(calculator_screen) > TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO,
     )
-    calculator_screen = wait_for_settled_screen(machine, "the calculator shows the result")
-    machine.save_screenshot("2-calculator-result")
+    calculator_screen = wait_for_settled_screen(machine, "the calculator shows the result", window_is_maximized)
+    machine.save_screenshot("3-calculator-result")
 
     calculator_screen = click_until_calculator_reacts(machine, calculator_screen)
-    machine.save_screenshot("3-calculator-clicked")
+    machine.save_screenshot("4-calculator-clicked")
 
     machine.press_keys("f10")
     wait_for_screen(
@@ -399,7 +407,7 @@ def run_scenario(machine: VirtualMachine) -> None:
         lambda screen: screen.difference_ratio(calculator_screen) > SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
     )
     time.sleep(POPUP_ANIMATION_SECONDS)
-    machine.save_screenshot("3b-popup-menu-open")
+    machine.save_screenshot("5-popup-menu-open")
     machine.press_keys("esc")
     wait_for_screen(
         machine,
@@ -407,65 +415,54 @@ def run_scenario(machine: VirtualMachine) -> None:
         lambda screen: screen.difference_ratio(calculator_screen) < SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
     )
 
+    machine.press_keys("meta_l-down")
+    mosaic_screen = wait_for_settled_screen(machine, "Super+Down brings the calculator back to the mosaic", shows_windows_in_the_mosaic)
+    machine.save_screenshot("6-calculator-restored")
+
     machine.press_keys("meta_l-ret")
-    editor_screen = wait_for_screen(
+    two_windows_screen = wait_for_settled_screen(
         machine,
-        "Super+Return opens a second maximized window on top",
-        lambda screen: window_is_maximized(screen)
-        and screen.difference_ratio(calculator_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+        "Super+Return opens the text editor beside the calculator",
+        lambda screen: shows_windows_in_the_mosaic(screen)
+        and mosaic_screen.background_ratio() - screen.background_ratio() > SECOND_WINDOW_MINIMUM_COVERED_RATIO,
     )
-    editor_screen = wait_for_settled_screen(machine, "the text editor finished drawing")
-    machine.save_screenshot("4-editor-maximized")
+    machine.save_screenshot("7-editor-beside-calculator")
 
     machine.press_keys("ctrl-t")
     wait_for_screen(
         machine,
         "Ctrl+T reaches the newly opened text editor",
-        lambda screen: screen.difference_ratio(editor_screen) > TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO,
+        lambda screen: screen.difference_ratio(two_windows_screen) > TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO,
     )
-    machine.save_screenshot("5-editor-new-tab")
+    two_windows_screen = wait_for_settled_screen(machine, "the editor finished opening its tab", shows_windows_in_the_mosaic)
+    machine.save_screenshot("8-editor-new-tab")
 
-    machine.press_keys("meta_l-n")
-    wait_for_screen(
-        machine,
-        "Super+N brings the calculator back to the top",
-        lambda screen: screen.difference_ratio(calculator_screen) < SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
-    )
-    machine.save_screenshot("6-back-to-calculator")
-
-    machine.press_keys("meta_l-q")
-    wait_for_screen(
-        machine,
-        "Super+Q closes the calculator and reveals the editor",
-        lambda screen: window_is_maximized(screen)
-        and screen.difference_ratio(calculator_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
-    )
-    machine.save_screenshot("7-calculator-closed")
-
-    machine.press_keys("meta_l-ret")
     machine.press_keys("ctrl-alt-f2")
     other_virtual_terminal_screen = wait_for_screen(
         machine,
         "Ctrl+Alt+F2 leaves the session for another virtual terminal",
-        lambda screen: screen.difference_ratio(editor_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+        lambda screen: screen.difference_ratio(two_windows_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
     )
-    machine.save_screenshot("8-other-virtual-terminal")
+    machine.save_screenshot("9-other-virtual-terminal")
 
     machine.press_keys("ctrl-alt-f1")
-    wait_for_screen(
+    wait_for_settled_screen(
         machine,
         "Ctrl+Alt+F1 returns to a working session",
-        lambda screen: window_is_maximized(screen)
-        and screen.difference_ratio(other_virtual_terminal_screen) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+        lambda screen: screen.difference_ratio(two_windows_screen) < SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
     )
-    wait_for_settled_screen(machine, "the restored session finished drawing")
-    machine.save_screenshot("9-session-restored")
+    machine.save_screenshot("10-session-restored")
 
     machine.press_keys("meta_l-q")
-    time.sleep(POLL_INTERVAL_SECONDS)
+    wait_for_settled_screen(
+        machine,
+        "Super+Q closes the focused editor and leaves the calculator",
+        lambda screen: shows_windows_in_the_mosaic(screen)
+        and screen.background_ratio() - two_windows_screen.background_ratio() > SECOND_WINDOW_MINIMUM_COVERED_RATIO,
+    )
     machine.press_keys("meta_l-q")
     wait_for_screen(machine, "closing every window reveals the wallpaper, zoomed to fill the display", desktop_is_empty)
-    machine.save_screenshot("10-empty-desktop")
+    machine.save_screenshot("11-empty-desktop")
 
     machine.press_keys("meta_l-shift-e")
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS

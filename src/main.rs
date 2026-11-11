@@ -2,6 +2,7 @@ mod activation;
 mod closing;
 mod cursor;
 mod custom_shortcuts;
+mod dash;
 mod dbus_idle_inhibit;
 mod explicit_sync;
 mod focus;
@@ -169,6 +170,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         starts_graphical_session: is_login_session,
     });
     desktop.start_xwayland();
+    desktop.start_dash();
     let loop_handle = event_loop.handle();
     idle::watch_idle_settings(&loop_handle);
     dbus_idle_inhibit::listen_for_apps_inhibiting_idle_over_dbus(&loop_handle);

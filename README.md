@@ -238,6 +238,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Live mosaic rearrangement while moving and resizing windows
 - [x] Workspaces, published with `ext-workspace`
 - [x] Overview, with hot corners and quick Super taps; holding and releasing Super leaves it unchanged
+- [x] A dash along the bottom of the overview, with GNOME's favourite apps (`org.gnome.shell favorite-apps`) followed by the other running apps. Clicking a running app goes to its window; clicking any other starts it. It's part of the panel, so it needs `gjs` and Astal. There's no app grid, and favourites can't be rearranged or pinned from it
 - [x] Open, close and swap animations
 - [x] `wlr-layer-shell` panels, launchers and notifications
 - [x] X11 apps through Xwayland
@@ -279,6 +280,8 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 `python3 tests/nested_e2e.py --window-protocols` checks the window list, the system bell, capturing a single window with `grim -T` and an app-drawn window icon in the overview.
 
 `python3 tests/nested_e2e.py --virtual-pointer` clicks a window with a virtual pointer.
+
+`python3 tests/nested_e2e.py --dash` opens the overview, goes to a running app's workspace from the dash and starts a favourite from it.
 
 Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.
 

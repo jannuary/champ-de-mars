@@ -874,6 +874,7 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
     save_pending_screenshot(desktop, &mut backend_ref.renderer);
     refresh_panel_styles(desktop, &mut backend_ref.renderer);
     sync_workspace_protocol(desktop);
+    desktop.tell_dash_which_apps_run();
 
     for display_index in 0..backend_ref.displays.len() {
         let display = &mut backend_ref.displays[display_index];

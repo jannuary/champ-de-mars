@@ -344,6 +344,7 @@ impl Desktop {
             CompositorAction::LockSession => {
                 self.overview_is_open = false;
                 self.overview_transition = None;
+                self.tell_dash_whether_overview_is_open();
                 self.lock_session();
             }
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
@@ -411,8 +412,6 @@ impl Desktop {
         let pointer_is_locked = matches!(constraint, Some(PointerConstraintEffect::Locked));
         let under = if self.capture_picker_open && !self.session_is_locked() {
             self.capture_picker_surface_under(location)
-        } else if self.overview_is_open && !self.session_is_locked() {
-            None
         } else {
             self.surface_under(location)
         };
@@ -487,8 +486,6 @@ impl Desktop {
         };
         let under = if self.capture_picker_open && !self.session_is_locked() {
             self.capture_picker_surface_under(location)
-        } else if self.overview_is_open && !self.session_is_locked() {
-            None
         } else {
             self.surface_under(location)
         };
@@ -536,7 +533,14 @@ impl Desktop {
             self.swallowed_pointer_button = None;
             return;
         }
-        if self.overview_is_open && !self.capture_picker_open && !self.session_is_locked() {
+        let pointer_is_over_the_dash = self
+            .dash_surface_under(pointer.current_location())
+            .is_some();
+        if self.overview_is_open
+            && !self.capture_picker_open
+            && !self.session_is_locked()
+            && !pointer_is_over_the_dash
+        {
             if button_state == ButtonState::Pressed {
                 self.swallowed_pointer_button = Some(button);
                 if button == EVDEV_LEFT_BUTTON {

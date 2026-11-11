@@ -331,3 +331,28 @@ window {
 .recording-pill:hover {
   background: #f9e36b;
 }
+
+.dash-app {
+  padding: 6px 6px 2px 6px;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.dash-app:hover {
+  background: #3c3c3c;
+}
+
+.dash-running-dot {
+  min-width: 5px;
+  min-height: 5px;
+  margin-top: 3px;
+  border-radius: 999px;
+  background-color: #ffffff;
+}
+
+.dash-separator {
+  margin: 10px 4px;
+  background-color: #3c3c3c;
+}

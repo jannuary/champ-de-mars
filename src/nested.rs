@@ -77,6 +77,7 @@ pub fn start(
                 save_pending_screenshot(desktop, winit_backend.renderer());
                 refresh_panel_styles(desktop, winit_backend.renderer());
                 sync_workspace_protocol(desktop);
+                desktop.tell_dash_which_apps_run();
                 let window_rectangle = Rectangle::from_size(winit_backend.window_size());
                 let render_result = winit_backend
                     .bind()

@@ -154,6 +154,16 @@ EXPECTED_MEDIA_COMMANDS = {
 }
 
 STEP_TIMEOUT_SECONDS = 20
+DBUS_INHIBIT_SETTLE_SECONDS = 2.0
+DBUS_IDLE_INHIBITING_APP = """
+const Gio = imports.gi.Gio;
+const GLib = imports.gi.GLib;
+Gio.DBus.session.call_sync(
+    'org.freedesktop.ScreenSaver', '/org/freedesktop/ScreenSaver', 'org.freedesktop.ScreenSaver', 'Inhibit',
+    new GLib.Variant('(ss)', ['champ-de-mars-e2e', 'checking that idle is held off']),
+    null, Gio.DBusCallFlags.NONE, -1, null);
+new GLib.MainLoop(null, false).run();
+"""
 POLL_INTERVAL_SECONDS = 0.2
 NO_WORKSPACE_CHANGE_SETTLE_SECONDS = 1.0
 KEY_EVENT_GAP_SECONDS = 0.05
@@ -1206,6 +1216,31 @@ def check_idle_notification() -> None:
     idle.close()
 
 
+def check_apps_hold_off_idle_over_dbus() -> None:
+    inhibiting_app = subprocess.Popen(["gjs", "-c", DBUS_IDLE_INHIBITING_APP])
+    try:
+        time.sleep(DBUS_INHIBIT_SETTLE_SECONDS)
+        idle = IdleNotificationClient(compositor_socket_path(), IDLE_NOTIFICATION_TIMEOUT_SECONDS)
+        deadline = time.monotonic() + IDLE_NOTIFICATION_SETTLE_SECONDS + IDLE_NOTIFICATION_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(POLL_INTERVAL_SECONDS)
+            idle.update()
+            if idle.is_idle:
+                raise RuntimeError("the session went idle while an app held it awake over D-Bus")
+        print("ok: an app asking org.freedesktop.ScreenSaver to inhibit keeps the session from going idle", flush=True)
+    finally:
+        inhibiting_app.terminate()
+        inhibiting_app.wait()
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while not idle.is_idle:
+        if time.monotonic() > deadline:
+            raise RuntimeError("the session never went idle after the inhibiting app quit")
+        time.sleep(POLL_INTERVAL_SECONDS)
+        idle.update()
+    print("ok: the session goes idle again once that app quits", flush=True)
+    idle.close()
+
+
 def check_screen_capture(scenario: Scenario) -> None:
     capture_directory = scenario.work_directory
     region = GRIM_REGION_IN_RIGHT_MONITOR
@@ -1795,6 +1830,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_shortcut_inhibition(scenario)
     check_clipboard_manager_access()
     check_idle_notification()
+    check_apps_hold_off_idle_over_dbus()
 
     press_keys(KEY_LEFT_ALT, KEY_Q)
     scenario.wait_for_settled(

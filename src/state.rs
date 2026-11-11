@@ -182,6 +182,7 @@ pub struct Desktop {
     pub idle_lock_was_attempted: bool,
     pub idle_sleep_was_attempted: bool,
     pub idle_inhibiting_surfaces: Vec<WlSurface>,
+    pub idle_is_inhibited_over_dbus: bool,
     pub sleep_inhibitor: Option<Child>,
     pub is_preparing_for_sleep: bool,
 }
@@ -339,6 +340,7 @@ impl Desktop {
             idle_lock_was_attempted: false,
             idle_sleep_was_attempted: false,
             idle_inhibiting_surfaces: Vec::new(),
+            idle_is_inhibited_over_dbus: false,
             sleep_inhibitor: None,
             is_preparing_for_sleep: false,
             display_handle,

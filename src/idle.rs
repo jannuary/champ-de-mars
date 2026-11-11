@@ -309,6 +309,9 @@ impl Desktop {
 
     fn idle_is_inhibited(&mut self) -> bool {
         self.idle_inhibiting_surfaces.retain(Resource::is_alive);
+        if self.idle_is_inhibited_over_dbus {
+            return true;
+        }
         self.idle_inhibiting_surfaces
             .iter()
             .any(|surface| self.surface_belongs_to_a_shown_window(surface))

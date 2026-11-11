@@ -71,7 +71,7 @@ While dragging a window, scroll (with or without Mod) or press Mod+Page Up, Mod+
 
 Opening a window packs it into a centred mosaic at its natural size. When the windows no longer fit they shrink together, down to their minimum sizes, and grow back when there's room again.
 
-When even that isn't enough, the window you used longest ago becomes a miniature: a live thumbnail, at most 256 pixels on its longest side, that keeps its place in the mosaic. More windows become miniatures, oldest first, until everything fits, but the one you used last always stays a full window. Click a miniature, or focus it with Mod+N, to bring it back; the window you used longest ago then takes its turn as a miniature. Miniatures grow back into windows on their own once there's room again. A window that still can't fit, even with the others as miniatures, overflows to the next workspace, and you follow it.
+When even that isn't enough, the window you used longest ago becomes a miniature: a live thumbnail, at most 256 pixels on its longest side, that keeps its place in the mosaic, with the app's icon in its centre. More windows become miniatures, oldest first, until everything fits, but the one you used last always stays a full window. Click a miniature, or focus it with Mod+N, to bring it back; the window you used longest ago then takes its turn as a miniature. Miniatures grow back into windows on their own once there's room again. A window that still can't fit, even with the others as miniatures, overflows to the next workspace, and you follow it.
 
 - Drag a window by its header bar, or anywhere with Mod held, to preview its place in the mosaic as the other windows move and resize into their new layout. Drop it to keep that layout, or drag it to the left or right screen edge to tile it to that half.
 - Dialogs, such as file pickers, float over the window that opened them instead of joining the mosaic. Drag or resize them freely. Clicking a modal dialog's parent leaves the keyboard on the dialog.
@@ -160,7 +160,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - Touchpad gestures, touchscreens, drawing tablets, night light, direct scanout, the hardware cursor plane, variable refresh rate, explicit sync and headset leasing were written without hardware to try them on. The session test's virtual display has no gamma table, no variable refresh and no accelerated clients, so it only shows that the rest of the session still works with them in place.
 - Retiling is instant except when swapping mosaic windows, opening or closing one, or dropping one back, when the other windows glide.
 - From MosaicWM, there are no per-workspace toggles yet.
-- Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
+- Only a click brings a miniature back, not resting the pointer on it. Miniatures don't shrink below 256 pixels to make more room.
 - Windows can't be minimized, on purpose.
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
 - Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback.
@@ -168,7 +168,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - Apps can hold off idling with `idle-inhibit` or by asking `org.freedesktop.ScreenSaver` over D-Bus, as Chromium and Electron apps do. Requests to `org.gnome.SessionManager` aren't heard.
 - An input method's candidate popup can't be clicked, and it isn't moved to stay on screen, so near the bottom of a monitor it can run off the edge. Pick candidates with the keyboard.
 - In a window, the desktop around it only reports where the pointer is, not how far it moved, so a locked pointer reports that movement but can't keep the desktop's own cursor still.
-- Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
+- Wallpapers in JPEG, PNG or WebP are decoded directly. Other formats, such as the JPEG XL default on Fedora, are decoded through glycin, which needs `gjs`. GNOME's `.xml` slideshows leave a plain background.
 - The wallpaper is always zoomed, whatever GNOME's picture options say.
 
 ## Checklist

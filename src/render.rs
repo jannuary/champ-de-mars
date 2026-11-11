@@ -73,6 +73,7 @@ render_elements! {
     Window=RoundedElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Scaled=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Rubber=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Icon=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
 render_elements! {
@@ -556,6 +557,80 @@ fn window_elements(
     elements
 }
 
+fn icon_buffer_of(desktop: &mut Desktop, window: &Window) -> Option<MemoryRenderBuffer> {
+    let icon_source = crate::overview::icon_source(window)?;
+    let application_id = icon_source.cache_key();
+    if let crate::overview::IconSource::DrawnByTheApp(buffer) = &icon_source {
+        desktop
+            .overview_icons
+            .entry(application_id.clone())
+            .or_insert_with(|| {
+                crate::overview::icon_drawn_by_the_app(buffer).map(crate::overview::icon_buffer)
+            });
+    }
+    if !desktop.overview_icons.contains_key(&application_id)
+        && !desktop.overview_icon_requests.contains_key(&application_id)
+    {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let id = application_id.clone();
+        let wayland_display = desktop.socket_name.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::overview::load_icon(&id, &wayland_display));
+        });
+        desktop
+            .overview_icon_requests
+            .insert(application_id.clone(), receiver);
+    }
+    if let Some(receiver) = desktop.overview_icon_requests.get(&application_id) {
+        match receiver.try_recv() {
+            Ok(pixels) => {
+                desktop.overview_icons.insert(
+                    application_id.clone(),
+                    pixels.map(crate::overview::icon_buffer),
+                );
+                desktop.overview_icon_requests.remove(&application_id);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => desktop.redraw_requested = true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                desktop.overview_icons.insert(application_id.clone(), None);
+                desktop.overview_icon_requests.remove(&application_id);
+            }
+        }
+    }
+    desktop
+        .overview_icons
+        .get(&application_id)
+        .cloned()
+        .flatten()
+}
+
+fn miniature_icon_elements(
+    desktop: &mut Desktop,
+    miniatures: &[(Window, Rectangle<i32, Logical>)],
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Vec<MemoryRenderBufferRenderElement<GlesRenderer>> {
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    miniatures
+        .iter()
+        .filter_map(|(window, region)| {
+            let buffer = icon_buffer_of(desktop, window)?;
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                crate::overview::icon_location(*region, output_geometry.loc),
+                &buffer,
+                Some(FULLY_OPAQUE),
+                None,
+                None,
+                Kind::Unspecified,
+            )
+            .ok()
+        })
+        .collect()
+}
+
 pub fn lone_window_elements(
     window: &Window,
     renderer: &mut GlesRenderer,
@@ -840,63 +915,18 @@ pub fn desktop_elements(
         };
         let mut icons = Vec::new();
         for (window, region) in &windows {
-            let Some(icon_source) = crate::overview::icon_source(window) else {
+            let Some(buffer) = icon_buffer_of(desktop, window) else {
                 continue;
             };
-            let application_id = icon_source.cache_key();
-            if let crate::overview::IconSource::DrawnByTheApp(buffer) = &icon_source {
-                desktop
-                    .overview_icons
-                    .entry(application_id.clone())
-                    .or_insert_with(|| {
-                        crate::overview::icon_drawn_by_the_app(buffer)
-                            .map(crate::overview::icon_buffer)
-                    });
-            }
-            if !desktop.overview_icons.contains_key(&application_id)
-                && !desktop.overview_icon_requests.contains_key(&application_id)
-            {
-                let (sender, receiver) = std::sync::mpsc::channel();
-                let id = application_id.clone();
-                let wayland_display = desktop.socket_name.clone();
-                std::thread::spawn(move || {
-                    let _ = sender.send(crate::overview::load_icon(&id, &wayland_display));
-                });
-                desktop
-                    .overview_icon_requests
-                    .insert(application_id.clone(), receiver);
-            }
-            if let Some(receiver) = desktop.overview_icon_requests.get(&application_id) {
-                match receiver.try_recv() {
-                    Ok(pixels) => {
-                        desktop.overview_icons.insert(
-                            application_id.clone(),
-                            pixels.map(crate::overview::icon_buffer),
-                        );
-                        desktop.overview_icon_requests.remove(&application_id);
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => desktop.redraw_requested = true,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        desktop.overview_icons.insert(application_id.clone(), None);
-                        desktop.overview_icon_requests.remove(&application_id);
-                    }
-                }
-            }
-            let buffer = desktop
-                .overview_icons
-                .get(&application_id)
-                .and_then(Option::as_ref);
-            if let Some(buffer) = buffer
-                && let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    crate::overview::icon_location(*region, output_geometry.loc),
-                    buffer,
-                    Some(progress as f32),
-                    None,
-                    None,
-                    Kind::Unspecified,
-                )
-            {
+            if let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                crate::overview::icon_location(*region, output_geometry.loc),
+                &buffer,
+                Some(progress as f32),
+                None,
+                None,
+                Kind::Unspecified,
+            ) {
                 icons.push(DesktopElement::Image(icon));
             }
         }
@@ -1054,7 +1084,7 @@ pub fn desktop_elements(
     let swap_animation_active = monitor
         .and_then(|monitor| monitor.window_swap_animation.as_ref())
         .is_some_and(|animation| !animation.is_finished());
-    let current_miniatures = monitor
+    let current_miniatures: Vec<(Window, Rectangle<i32, Logical>)> = monitor
         .into_iter()
         .flat_map(|monitor| {
             monitor
@@ -1076,6 +1106,7 @@ pub fn desktop_elements(
             Some((window.clone(), region))
         })
         .collect();
+    let miniatures_to_put_icons_on = current_miniatures.clone();
     let mut incoming = window_elements(
         desktop,
         current_windows,
@@ -1149,6 +1180,11 @@ pub fn desktop_elements(
         );
         desktop.redraw_requested = true;
     }
+    let icons_in_front =
+        miniature_icon_elements(desktop, &miniatures_to_put_icons_on, output, renderer)
+            .into_iter()
+            .filter_map(|icon| wrap(WorkspaceElement::Icon(icon), incoming_offset));
+    workspace_elements.splice(0..0, icons_in_front);
     if swap_animation_active || drag_animation_active || window_is_animating {
         desktop.redraw_requested = true;
     }

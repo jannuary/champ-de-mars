@@ -29,6 +29,7 @@ const LAST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_12;
 const LEGACY_SCROLL_STEP_PIXELS: f64 = 15.0;
 const V120_UNITS_PER_STEP: f64 = 120.0;
 const LAST_PIXEL_OFFSET: f64 = 1.0;
+const MICROSECONDS_PER_MILLISECOND: u64 = 1000;
 const TOUCHPAD_PIXELS_PER_WORKSPACE: f64 = 60.0;
 const SCROLL_AMOUNT_PER_WORKSPACE: f64 = 1.0;
 pub const EVDEV_LEFT_BUTTON: u32 = 0x110;
@@ -54,6 +55,19 @@ impl CompositorModifier {
             Self::Alt => modifiers.ctrl,
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct ScrollAmount {
+    pub pixels: Option<f64>,
+    pub v120: Option<f64>,
+}
+
+pub struct Scroll {
+    pub time_milliseconds: u32,
+    pub source: AxisSource,
+    pub horizontal: ScrollAmount,
+    pub vertical: ScrollAmount,
 }
 
 enum CompositorAction {
@@ -155,6 +169,7 @@ impl Desktop {
         if comes_from_the_user {
             self.note_user_activity();
         }
+
         match event {
             InputEvent::Keyboard { event } => self.process_key::<Backend>(event),
             InputEvent::PointerMotion { event } => self.process_relative_motion::<Backend>(event),
@@ -373,15 +388,25 @@ impl Desktop {
         &mut self,
         event: Backend::PointerMotionEvent,
     ) {
+        self.move_pointer_by(event.delta(), event.delta_unaccel(), event.time());
+    }
+
+    pub fn move_pointer_by(
+        &mut self,
+        delta: Point<f64, Logical>,
+        delta_unaccelerated: Point<f64, Logical>,
+        time_microseconds: u64,
+    ) {
+        let time_milliseconds = (time_microseconds / MICROSECONDS_PER_MILLISECOND) as u32;
         let pointer = self.seat.get_pointer().unwrap();
         let previous_location = pointer.current_location();
         let constraint = self.pointer_constraint_effect_at(previous_location);
         let location = match &constraint {
             Some(PointerConstraintEffect::Locked) => previous_location,
             Some(PointerConstraintEffect::ConfinedTo(bounds)) => {
-                clamp_into(previous_location + event.delta(), *bounds)
+                clamp_into(previous_location + delta, *bounds)
             }
-            None => self.keep_pointer_on_a_monitor(previous_location + event.delta()),
+            None => self.keep_pointer_on_a_monitor(previous_location + delta),
         };
         let pointer_is_locked = matches!(constraint, Some(PointerConstraintEffect::Locked));
         let under = if self.capture_picker_open && !self.session_is_locked() {
@@ -395,16 +420,16 @@ impl Desktop {
         let motion_event = MotionEvent {
             location,
             serial: SERIAL_COUNTER.next_serial(),
-            time: event.time_msec(),
+            time: time_milliseconds,
         };
         if !pointer_is_locked {
             pointer.motion(self, under.clone(), &motion_event);
         }
 
         let relative_motion_event = RelativeMotionEvent {
-            delta: event.delta(),
-            delta_unaccel: event.delta_unaccel(),
-            utime: event.time(),
+            delta,
+            delta_unaccel: delta_unaccelerated,
+            utime: time_microseconds,
         };
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
@@ -426,6 +451,11 @@ impl Desktop {
             return;
         };
         let host_location = event.position_transformed(all_monitors.size);
+        self.move_pointer_to(host_location, event.time());
+    }
+
+    pub fn move_pointer_to(&mut self, host_location: Point<f64, Logical>, time_microseconds: u64) {
+        let time_milliseconds = (time_microseconds / MICROSECONDS_PER_MILLISECOND) as u32;
         let previous_host_location = self.last_absolute_pointer_location.replace(host_location);
         let pointer = self.seat.get_pointer().unwrap();
         let constraint = self.pointer_constraint_effect_at(pointer.current_location());
@@ -443,7 +473,7 @@ impl Desktop {
                 &RelativeMotionEvent {
                     delta,
                     delta_unaccel: delta,
-                    utime: event.time(),
+                    utime: time_microseconds,
                 },
             );
             pointer.frame(self);
@@ -453,7 +483,7 @@ impl Desktop {
         let motion_event = MotionEvent {
             location,
             serial: SERIAL_COUNTER.next_serial(),
-            time: event.time_msec(),
+            time: time_milliseconds,
         };
         let under = if self.capture_picker_open && !self.session_is_locked() {
             self.capture_picker_surface_under(location)
@@ -478,9 +508,16 @@ impl Desktop {
         &mut self,
         event: Backend::PointerButtonEvent,
     ) {
+        self.press_or_release_pointer_button(event.button_code(), event.state(), event.time_msec());
+    }
+
+    pub fn press_or_release_pointer_button(
+        &mut self,
+        button: u32,
+        button_state: ButtonState,
+        time_milliseconds: u32,
+    ) {
         let pointer = self.seat.get_pointer().unwrap();
-        let button_state = event.state();
-        let button = event.button_code();
         let serial = SERIAL_COUNTER.next_serial();
 
         if self.capture_picker_open
@@ -539,7 +576,7 @@ impl Desktop {
 
         let button_event = ButtonEvent {
             serial,
-            time: event.time_msec(),
+            time: time_milliseconds,
             button,
             state: button_state,
         };
@@ -582,19 +619,18 @@ impl Desktop {
         }
     }
 
-    fn switch_workspace_by_scrolling<Backend: InputBackend>(
-        &mut self,
-        event: &Backend::PointerAxisEvent,
-    ) {
-        let scrolled_notches = event
-            .amount_v120(Axis::Vertical)
+    fn switch_workspace_by_scrolling(&mut self, scroll: &Scroll) {
+        let scrolled_notches = scroll
+            .vertical
+            .v120
             .filter(|amount| *amount != 0.0)
-            .or_else(|| event.amount_v120(Axis::Horizontal))
+            .or(scroll.horizontal.v120)
             .map(|steps| steps / V120_UNITS_PER_STEP);
-        let scrolled_touchpad = event
-            .amount(Axis::Vertical)
+        let scrolled_touchpad = scroll
+            .vertical
+            .pixels
             .filter(|amount| *amount != 0.0)
-            .or_else(|| event.amount(Axis::Horizontal))
+            .or(scroll.horizontal.pixels)
             .map(|pixels| pixels / TOUCHPAD_PIXELS_PER_WORKSPACE);
         self.workspace_scroll_amount += scrolled_notches.or(scrolled_touchpad).unwrap_or_default();
 
@@ -610,18 +646,34 @@ impl Desktop {
     }
 
     fn process_pointer_axis<Backend: InputBackend>(&mut self, event: Backend::PointerAxisEvent) {
+        let amount_along = |axis| ScrollAmount {
+            pixels: event.amount(axis),
+            v120: event.amount_v120(axis),
+        };
+        self.scroll(Scroll {
+            time_milliseconds: event.time_msec(),
+            source: event.source(),
+            horizontal: amount_along(Axis::Horizontal),
+            vertical: amount_along(Axis::Vertical),
+        });
+    }
+
+    pub fn scroll(&mut self, scroll: Scroll) {
         let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
         let scroll_switches_workspace = self.overview_is_open
             || self.compositor_modifier.is_held(&modifiers)
             || self.dragged_window.is_some();
         if scroll_switches_workspace && !self.session_is_locked() {
-            self.switch_workspace_by_scrolling::<Backend>(&event);
+            self.switch_workspace_by_scrolling(&scroll);
             return;
         }
 
-        let mut axis_frame = AxisFrame::new(event.time_msec()).source(event.source());
-        for axis in [Axis::Horizontal, Axis::Vertical] {
-            axis_frame = append_axis_values::<Backend>(axis_frame, &event, axis);
+        let mut axis_frame = AxisFrame::new(scroll.time_milliseconds).source(scroll.source);
+        for (axis, amount) in [
+            (Axis::Horizontal, scroll.horizontal),
+            (Axis::Vertical, scroll.vertical),
+        ] {
+            axis_frame = append_axis_values(axis_frame, scroll.source, axis, amount);
         }
 
         let pointer = self.seat.get_pointer().unwrap();
@@ -651,7 +703,7 @@ impl Desktop {
             .into()
     }
 
-    fn bounds_of_all_monitors(&self) -> Option<Rectangle<i32, Logical>> {
+    pub fn bounds_of_all_monitors(&self) -> Option<Rectangle<i32, Logical>> {
         self.monitors
             .iter()
             .filter_map(|monitor| self.space.output_geometry(&monitor.output))
@@ -659,13 +711,14 @@ impl Desktop {
     }
 }
 
-fn append_axis_values<Backend: InputBackend>(
+fn append_axis_values(
     axis_frame: AxisFrame,
-    event: &Backend::PointerAxisEvent,
+    source: AxisSource,
     axis: Axis,
+    amount: ScrollAmount,
 ) -> AxisFrame {
-    let discrete_steps = event.amount_v120(axis);
-    let continuous_amount = event.amount(axis).or_else(|| {
+    let discrete_steps = amount.v120;
+    let continuous_amount = amount.pixels.or_else(|| {
         discrete_steps.map(|steps| steps * LEGACY_SCROLL_STEP_PIXELS / V120_UNITS_PER_STEP)
     });
     let Some(continuous_amount) = continuous_amount else {
@@ -677,7 +730,7 @@ fn append_axis_values<Backend: InputBackend>(
         Some(discrete_steps) => axis_frame.v120(axis, discrete_steps as i32),
         None => axis_frame,
     };
-    let finger_lifted = continuous_amount == 0.0 && event.source() == AxisSource::Finger;
+    let finger_lifted = continuous_amount == 0.0 && source == AxisSource::Finger;
     if finger_lifted {
         axis_frame.stop(axis)
     } else {

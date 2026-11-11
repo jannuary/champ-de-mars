@@ -9,6 +9,7 @@ mod foreground;
 mod foreign_toplevel;
 mod foreign_toplevel_list;
 mod gamma_control;
+mod gnome_display_settings;
 mod graphical_session;
 mod idle;
 mod image_copy_capture;
@@ -171,6 +172,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let loop_handle = event_loop.handle();
     idle::watch_idle_settings(&loop_handle);
     dbus_idle_inhibit::listen_for_apps_inhibiting_idle_over_dbus(&loop_handle);
+    gnome_display_settings::serve_gnome_display_settings(&loop_handle, &mut desktop);
     input_settings::watch_input_settings(&loop_handle);
     idle::watch_for_idle_and_dead_lockers(&loop_handle);
     logind::watch_logind(&loop_handle, &mut desktop);

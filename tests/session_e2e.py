@@ -67,7 +67,35 @@ BOOT_TIMEOUT_SECONDS = 180
 OUTPUT_ARRANGEMENT_CLIENT = REPOSITORY_ROOT / "tests" / "output_arrangement_client.py"
 SMALLER_MODE_WIDTH = 1024
 SMALLER_MODE_HEIGHT = 768
+GNOME_DISPLAY_SETTINGS_CLIENT = REPOSITORY_ROOT / "tests" / "gnome_display_settings_client.js"
 LARGER_SCALE = 2
+UNSCALED = 1
+GNOME_SETTINGS_SAVED_LOG_LINE = f"GNOME display settings saved scale {UNSCALED} and kept 1 other arrangement"
+ARRANGEMENT_OF_OTHER_DISPLAYS = """<monitors version="2">
+  <configuration>
+    <layoutmode>logical</layoutmode>
+    <logicalmonitor>
+      <x>0</x>
+      <y>0</y>
+      <scale>1</scale>
+      <primary>yes</primary>
+      <monitor>
+        <monitorspec>
+          <connector>DP-9</connector>
+          <vendor>ABC</vendor>
+          <product>Elsewhere</product>
+          <serial>0x00000001</serial>
+        </monitorspec>
+        <mode>
+          <width>1920</width>
+          <height>1080</height>
+          <rate>60.000</rate>
+        </mode>
+      </monitor>
+    </logicalmonitor>
+  </configuration>
+</monitors>
+"""
 IDLE_SECONDS_BEFORE_DISPLAYS_POWER_OFF = 30
 IDLE_SECONDS_BEFORE_SUSPEND = 50
 POWER_OFF_LOG_LINE = "off while idle"
@@ -169,6 +197,7 @@ def write_guest_files(guest_files_root: Path) -> None:
     write_wallpaper_wider_than_display(guest_files_root / WALLPAPER_GUEST_PATH.lstrip("/"))
     settings_directory = guest_files_root / "guest-config/glib-2.0/settings"
     settings_directory.mkdir(parents=True)
+    (guest_files_root / "guest-config/monitors.xml").write_text(ARRANGEMENT_OF_OTHER_DISPLAYS)
     (settings_directory / "keyfile").write_text(f"""
 [org/gnome/desktop/background]
 picture-uri='file://{WALLPAPER_GUEST_PATH}'
@@ -184,7 +213,7 @@ sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
 sleep-inactive-ac-type='suspend'
 
 [org/gnome/settings-daemon/plugins/media-keys]
-custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/']
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/']
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode]
 name='smaller mode'
@@ -195,6 +224,11 @@ command='python3 {OUTPUT_ARRANGEMENT_CLIENT} mode {SMALLER_MODE_WIDTH}x{SMALLER_
 name='larger scale'
 binding='<Super>F8'
 command='python3 {OUTPUT_ARRANGEMENT_CLIENT} scale {LARGER_SCALE}'
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled]
+name='unscaled through GNOME Settings'
+binding='<Super>F7'
+command='gjs {GNOME_DISPLAY_SETTINGS_CLIENT} {UNSCALED}'
 """)
 
     (systemd_directory / "champ-de-mars-under-test.service").write_text(f"""
@@ -399,6 +433,15 @@ def wait_for_new_log_line(machine: VirtualMachine, log_line: str, description: s
     print(f"ok: {description}", flush=True)
 
 
+def wait_for_log_line(machine: VirtualMachine, log_line: str, description: str) -> None:
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while log_line not in machine.serial_output():
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"timed out waiting until {description}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+    print(f"ok: {description}", flush=True)
+
+
 def wait_for_compositor_to_start(machine: VirtualMachine) -> None:
     deadline = time.monotonic() + BOOT_TIMEOUT_SECONDS
     while COMPOSITOR_READY_LOG_LINE not in machine.serial_output():
@@ -515,6 +558,13 @@ def run_scenario(machine: VirtualMachine) -> None:
         lambda screen: desktop_is_empty(screen) and screen.difference_ratio(unscaled_screen) > TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO,
     )
     machine.save_screenshot("12-scale-doubled")
+    machine.press_keys("meta_l-f7")
+    wait_for_settled_screen(
+        machine,
+        "applying a scale the way GNOME's Settings does draws the desktop unscaled again",
+        lambda screen: desktop_is_empty(screen) and screen.difference_ratio(unscaled_screen) <= SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    wait_for_log_line(machine, GNOME_SETTINGS_SAVED_LOG_LINE, "keeping that change saves it to GNOME's monitors.xml next to the arrangement saved for other displays")
     machine.press_keys("meta_l-f9")
     wait_for_settled_screen(
         machine,

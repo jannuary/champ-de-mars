@@ -1,9 +1,30 @@
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+};
 
 use smithay::utils::{Logical, Point, Transform};
 
 const MONITORS_FILE: &str = "monitors.xml";
 const DEFAULT_SCALE: f64 = 1.0;
+const DETAIL_GNOME_NEVER_SAVED: &str = "unknown";
+
+#[derive(Clone)]
+struct MonitorIdentity {
+    vendor: String,
+    product: String,
+    serial: String,
+}
+
+impl MonitorIdentity {
+    fn never_saved() -> Self {
+        Self {
+            vendor: DETAIL_GNOME_NEVER_SAVED.to_string(),
+            product: DETAIL_GNOME_NEVER_SAVED.to_string(),
+            serial: DETAIL_GNOME_NEVER_SAVED.to_string(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModeSetting {
@@ -180,4 +201,153 @@ pub fn parse_monitor_configurations(xml: &str) -> Result<Vec<MonitorConfiguratio
         .filter(|child| child.has_tag_name("configuration"))
         .map(configuration_from)
         .collect())
+}
+
+fn connectors_in(configuration_node: roxmltree::Node) -> BTreeSet<String> {
+    configuration_node
+        .descendants()
+        .filter(|node| node.has_tag_name("monitorspec"))
+        .filter_map(|spec| child_text(spec, "connector").map(str::to_string))
+        .collect()
+}
+
+fn identities_saved_in(document: &roxmltree::Document) -> HashMap<String, MonitorIdentity> {
+    document
+        .descendants()
+        .filter(|node| node.has_tag_name("monitorspec"))
+        .filter_map(|spec| {
+            let identity = MonitorIdentity {
+                vendor: child_text(spec, "vendor")?.to_string(),
+                product: child_text(spec, "product")?.to_string(),
+                serial: child_text(spec, "serial")?.to_string(),
+            };
+            Some((child_text(spec, "connector")?.to_string(), identity))
+        })
+        .collect()
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn monitor_spec_xml(connector: &str, identities: &HashMap<String, MonitorIdentity>) -> String {
+    let identity = identities
+        .get(connector)
+        .cloned()
+        .unwrap_or_else(MonitorIdentity::never_saved);
+    format!(
+        "<monitorspec><connector>{}</connector><vendor>{}</vendor><product>{}</product><serial>{}</serial></monitorspec>",
+        escaped(connector),
+        escaped(&identity.vendor),
+        escaped(&identity.product),
+        escaped(&identity.serial),
+    )
+}
+
+fn transform_xml(transform: Transform) -> String {
+    let (rotation, flipped) = match transform {
+        Transform::Normal => ("normal", "no"),
+        Transform::_90 => ("left", "no"),
+        Transform::_180 => ("upside_down", "no"),
+        Transform::_270 => ("right", "no"),
+        Transform::Flipped => ("normal", "yes"),
+        Transform::Flipped90 => ("left", "yes"),
+        Transform::Flipped180 => ("upside_down", "yes"),
+        Transform::Flipped270 => ("right", "yes"),
+    };
+    format!("<transform><rotation>{rotation}</rotation><flipped>{flipped}</flipped></transform>")
+}
+
+fn logical_monitor_xml(
+    monitor: &MonitorSetting,
+    is_primary: bool,
+    identities: &HashMap<String, MonitorIdentity>,
+) -> String {
+    let primary = if is_primary {
+        "<primary>yes</primary>"
+    } else {
+        ""
+    };
+    let mode = monitor
+        .mode
+        .as_ref()
+        .map(|mode| {
+            format!(
+                "<mode><width>{}</width><height>{}</height><rate>{:.3}</rate></mode>",
+                mode.width, mode.height, mode.refresh_hertz
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "    <logicalmonitor><x>{}</x><y>{}</y><scale>{}</scale>{primary}{}<monitor>{}{mode}</monitor></logicalmonitor>\n",
+        monitor.location.x,
+        monitor.location.y,
+        monitor.scale,
+        transform_xml(monitor.transform),
+        monitor_spec_xml(&monitor.connector, identities),
+    )
+}
+
+fn configuration_xml(
+    configuration: &MonitorConfiguration,
+    identities: &HashMap<String, MonitorIdentity>,
+) -> String {
+    let logical_monitors: String = configuration
+        .monitors
+        .iter()
+        .enumerate()
+        .map(|(position, monitor)| logical_monitor_xml(monitor, position == 0, identities))
+        .collect();
+    let disabled_specs: String = configuration
+        .disabled
+        .iter()
+        .map(|connector| monitor_spec_xml(connector, identities))
+        .collect();
+    let disabled = match disabled_specs.is_empty() {
+        true => String::new(),
+        false => format!("    <disabled>{disabled_specs}</disabled>\n"),
+    };
+    format!(
+        "  <configuration>\n    <layoutmode>logical</layoutmode>\n{logical_monitors}{disabled}  </configuration>\n"
+    )
+}
+
+fn monitors_xml_with(saved_before: &str, configuration: &MonitorConfiguration) -> String {
+    let connectors: BTreeSet<String> = configuration
+        .connectors()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let document = roxmltree::Document::parse(saved_before).ok();
+    let identities = document
+        .as_ref()
+        .map(identities_saved_in)
+        .unwrap_or_default();
+    let kept_from_before: String = document
+        .iter()
+        .flat_map(|document| document.root_element().children())
+        .filter(roxmltree::Node::is_element)
+        .filter(|node| !node.has_tag_name("configuration") || connectors_in(*node) != connectors)
+        .map(|node| format!("  {}\n", &saved_before[node.range()]))
+        .collect();
+    format!(
+        "<monitors version=\"2\">\n{kept_from_before}{}</monitors>\n",
+        configuration_xml(configuration, &identities)
+    )
+}
+
+pub fn save_gnome_monitor_configuration(configuration: &MonitorConfiguration) {
+    let Some(path) = monitors_file() else {
+        return;
+    };
+    let saved_before = std::fs::read_to_string(&path).unwrap_or_default();
+    let saved_now = monitors_xml_with(&saved_before, configuration);
+    if let Err(write_error) = std::fs::write(&path, saved_now) {
+        tracing::warn!(
+            "failed to save the display arrangement to {}: {write_error}",
+            path.display()
+        );
+    }
 }

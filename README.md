@@ -156,7 +156,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 
 ## Limitations
 
-- A session only uses displays on the primary GPU. Displays can be plugged in and out while it runs; windows on an unplugged display move to another one. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1. Changing the arrangement in GNOME's Settings while this session runs isn't possible; it's read when displays change. An arrangement chosen with a `wlr-output-management` tool isn't saved: it lasts until the compositor exits or a display is plugged in or out.
+- A session only uses displays on the primary GPU. Displays can be plugged in and out while it runs; windows on an unplugged display move to another one. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1. GNOME's Settings can change the arrangement while this session runs, and keeping the change saves it to `monitors.xml`. Its primary display choice and Night Light switch do nothing. An arrangement chosen with a `wlr-output-management` tool isn't saved: it lasts until the compositor exits or a display is plugged in or out.
 - Touchpad gestures, touchscreens, drawing tablets, night light, direct scanout, the hardware cursor plane, variable refresh rate, explicit sync and headset leasing were written without hardware to try them on. The session test's virtual display has no gamma table, no variable refresh and no accelerated clients, so it only shows that the rest of the session still works with them in place.
 - Retiling is instant except when swapping mosaic windows, opening or closing one, or dropping one back, when the other windows glide.
 - From MosaicWM, there are no per-workspace toggles yet.
@@ -200,7 +200,8 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Arrangement, mode, scale and rotation from GNOME's `monitors.xml`
 - [x] Fractional scaling with sharp text and cursors
 - [x] Damage tracking, so only changed parts are redrawn
-- [x] Changing the arrangement while running, through `wlr-output-management`: mode, position, scale, rotation and turning displays off, with tools such as `wlr-randr`, `kanshi` and `wdisplays`. GNOME's Settings can't do it
+- [x] Changing the arrangement while running, through `wlr-output-management`: mode, position, scale, rotation and turning displays off, with tools such as `wlr-randr`, `kanshi` and `wdisplays`
+- [x] Changing the arrangement in GNOME's Settings, saved to `monitors.xml` when the change is kept
 - [x] Night light, through `wlr-gamma-control` in a session, for tools such as `wlsunset` and `gammastep`. GNOME's own night light setting isn't followed
 - [x] Powering displays off when idle, in a session, and back on with the first key press or pointer movement
 - [x] Direct scanout of fullscreen windows, and the cursor on its own hardware plane
@@ -283,7 +284,7 @@ Presentation feedback can be exercised with `python3 tests/nested_e2e.py --prese
 
 Screenshots and logs end up in `target/nested-e2e`. It unlocks by sending `swaylock` the signal it has for that. To go through your real password too, including one failed attempt, set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file holding it.
 
-`tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It also changes the display's scale and mode with `tests/output_arrangement_client.py`, and ends by leaving the session idle until the display powers off, waking it with a key, and waiting for the automatic suspend request. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
+`tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It also changes the display's scale and mode with `tests/output_arrangement_client.py`, sets the scale back the way GNOME's Settings does with `tests/gnome_display_settings_client.js`, and ends by leaving the session idle until the display powers off, waking it with a key, and waiting for the automatic suspend request. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
 
 ```sh
 cargo build --release

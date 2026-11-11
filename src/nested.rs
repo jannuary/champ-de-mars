@@ -11,6 +11,7 @@ use smithay::{
 };
 
 use crate::{
+    output_management::{DisplayMode, DisplayUse, KnownDisplay},
     panel::refresh_panel_styles,
     render::{advertise_dmabuf_support, render_monitors_side_by_side, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
@@ -135,6 +136,7 @@ fn split_window_between_monitors(
         .map(|monitor| monitor.output.clone())
         .collect();
 
+    let mut known_displays = Vec::new();
     for (monitor_position, output) in outputs.iter().enumerate() {
         let mode = Mode {
             size: (monitor_width, window_size.h).into(),
@@ -150,5 +152,22 @@ fn split_window_between_monitors(
         );
         output.set_preferred(mode);
         desktop.space.map_output(output, location);
+        known_displays.push(KnownDisplay {
+            name: output.name(),
+            physical_size_millimeters: (0, 0),
+            modes: vec![DisplayMode {
+                width: mode.size.w,
+                height: mode.size.h,
+                refresh_millihertz: mode.refresh,
+                is_preferred: true,
+            }],
+            in_use: Some(DisplayUse {
+                mode_index: 0,
+                location: location.into(),
+                scale,
+                transform: Transform::Normal,
+            }),
+        });
     }
+    desktop.publish_connected_displays(known_displays);
 }

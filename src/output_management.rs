@@ -99,6 +99,20 @@ pub struct PendingConfiguration {
     was_used: bool,
 }
 
+pub fn arrangement_can_be_shown(arrangement: &MonitorConfiguration) -> bool {
+    let every_scale_is_usable = arrangement
+        .monitors
+        .iter()
+        .all(|setting| (SMALLEST_SCALE..=LARGEST_SCALE).contains(&setting.scale));
+    !arrangement.monitors.is_empty() && every_scale_is_usable
+}
+
+impl OutputManagementState {
+    pub fn serial(&self) -> u32 {
+        self.serial
+    }
+}
+
 pub fn advertise_output_management(display_handle: &DisplayHandle) {
     display_handle.create_global::<Desktop, ZwlrOutputManagerV1, _>(MANAGER_VERSION, ());
 }
@@ -190,6 +204,7 @@ impl Desktop {
                 serial,
             );
         }
+        self.tell_gnome_settings_about_displays();
     }
 
     fn setting_kept_as_it_is(display: &KnownDisplay) -> Option<MonitorSetting> {
@@ -262,11 +277,7 @@ impl Desktop {
                 None => arrangement.disabled.push(display.name.clone()),
             }
         }
-        let every_scale_is_usable = arrangement
-            .monitors
-            .iter()
-            .all(|setting| (SMALLEST_SCALE..=LARGEST_SCALE).contains(&setting.scale));
-        (!arrangement.monitors.is_empty() && every_scale_is_usable).then_some(arrangement)
+        arrangement_can_be_shown(&arrangement).then_some(arrangement)
     }
 }
 

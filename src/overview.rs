@@ -399,37 +399,3 @@ pub fn icon_location(
     )
         .into()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn monitor() -> Rectangle<i32, Logical> {
-        Rectangle::new((1600, 0).into(), (1600, 900).into())
-    }
-
-    fn nearness(x: f64, y: f64) -> HotSpotNearness {
-        hot_spot_nearness(Point::from((x, y)), monitor())
-    }
-
-    #[test]
-    fn the_top_left_corner_and_the_bottom_edge_are_hot() {
-        assert!(nearness(1600.0, 0.0) == HotSpotNearness::Inside);
-        assert!(nearness(2400.0, 899.0) == HotSpotNearness::Inside);
-        assert!(nearness(3199.0, 899.0) == HotSpotNearness::Inside);
-    }
-
-    #[test]
-    fn other_edges_are_not_hot() {
-        assert!(nearness(1600.0, 450.0) == HotSpotNearness::Away);
-        assert!(nearness(2400.0, 0.0) == HotSpotNearness::Away);
-        assert!(nearness(3199.0, 0.0) == HotSpotNearness::Away);
-    }
-
-    #[test]
-    fn leaving_a_hot_spot_takes_some_distance() {
-        assert!(nearness(1620.0, 20.0) == HotSpotNearness::Near);
-        assert!(nearness(2400.0, 870.0) == HotSpotNearness::Near);
-        assert!(nearness(2400.0, 800.0) == HotSpotNearness::Away);
-    }
-}

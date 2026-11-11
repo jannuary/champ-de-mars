@@ -44,8 +44,10 @@ impl GammaRamps {
         let mut bytes = vec![0; ramp_size * COLOR_CHANNEL_COUNT * BYTES_PER_RAMP_VALUE];
         File::from(table).read_exact(&mut bytes).ok()?;
         let values: Vec<u16> = bytes
-            .chunks_exact(BYTES_PER_RAMP_VALUE)
-            .map(|value| u16::from_ne_bytes([value[0], value[1]]))
+            .as_chunks::<BYTES_PER_RAMP_VALUE>()
+            .0
+            .iter()
+            .map(|value| u16::from_ne_bytes(*value))
             .collect();
         let mut channels = values.chunks_exact(ramp_size).map(<[u16]>::to_vec);
         Some(Self {

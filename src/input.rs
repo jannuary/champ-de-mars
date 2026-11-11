@@ -68,6 +68,7 @@ enum CompositorAction {
     CloseOverview,
     IgnoreOverviewKey,
     IgnoreMediaKeyRelease,
+    IgnoreReleaseOfInterceptedKey,
     ReleaseShortcutInhibitor,
     CloseFocusedWindow,
     Quit,
@@ -274,6 +275,20 @@ impl Desktop {
             },
         );
 
+        let key_code = event.key_code().raw();
+        let releases_an_intercepted_key =
+            event.state() == KeyState::Released && self.intercepted_key_codes.remove(&key_code);
+        let filter_result = match filter_result {
+            FilterResult::Forward if releases_an_intercepted_key => {
+                FilterResult::Intercept(CompositorAction::IgnoreReleaseOfInterceptedKey)
+            }
+            FilterResult::Intercept(compositor_action) if event.state() == KeyState::Pressed => {
+                self.intercepted_key_codes.insert(key_code);
+                FilterResult::Intercept(compositor_action)
+            }
+            other => other,
+        };
+
         let compositor_action = match filter_result {
             FilterResult::Forward => {
                 let serial = SERIAL_COUNTER.next_serial();
@@ -321,7 +336,9 @@ impl Desktop {
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::ToggleOverview => self.set_overview_open(!self.overview_is_open),
             CompositorAction::CloseOverview => self.set_overview_open(false),
-            CompositorAction::IgnoreOverviewKey | CompositorAction::IgnoreMediaKeyRelease => {}
+            CompositorAction::IgnoreOverviewKey
+            | CompositorAction::IgnoreMediaKeyRelease
+            | CompositorAction::IgnoreReleaseOfInterceptedKey => {}
             CompositorAction::ReleaseShortcutInhibitor => self.release_shortcut_inhibitor(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
             CompositorAction::Quit => self.loop_signal.stop(),

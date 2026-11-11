@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     error::Error,
     ffi::OsString,
     process::{Child, Command},
@@ -107,6 +107,7 @@ pub struct Desktop {
     pub window_dropped_by_grab: Option<Window>,
     pub window_resize: Option<WindowResize>,
     pub swallowed_pointer_button: Option<u32>,
+    pub intercepted_key_codes: HashSet<u32>,
     pub workspace_scroll_amount: f64,
     pub windows_awaiting_first_buffer: Vec<WindowAwaitingFirstBuffer>,
     pub popups: PopupManager,
@@ -223,6 +224,7 @@ impl Desktop {
             window_dropped_by_grab: None,
             window_resize: None,
             swallowed_pointer_button: None,
+            intercepted_key_codes: HashSet::new(),
             workspace_scroll_amount: 0.0,
             windows_awaiting_first_buffer: Vec::new(),
             popups: PopupManager::default(),

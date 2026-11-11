@@ -32,6 +32,7 @@ use crate::{
     monitor_config::{
         ModeSetting, MonitorConfiguration, configuration_for, read_gnome_monitor_configurations,
     },
+    gamma_control::GammaRamps,
     output_management::{DisplayMode, DisplayUse, KnownDisplay},
     panel::refresh_panel_styles,
     render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
@@ -115,6 +116,7 @@ pub fn start(
     // SAFETY: the EGL context was created just above and is only used from this thread.
     let renderer = unsafe { GlesRenderer::new(egl_context)? };
     advertise_dmabuf_support(desktop, &renderer);
+    crate::gamma_control::advertise_gamma_control(&desktop.display_handle);
 
     let (planned_displays, known_displays) = find_connected_displays(&drm_device_fd, &[], None)?;
     desktop.publish_connected_displays(known_displays);
@@ -233,6 +235,13 @@ fn connect_display(
             .copied(),
     )?;
     let (output, output_global) = create_output(desktop, &connected_display);
+    let gamma_ramp_size = drm_device
+        .device_fd()
+        .get_crtc(connected_display.crtc)
+        .map_or(0, |crtc| crtc.gamma_length() as usize);
+    desktop
+        .gamma_ramp_sizes
+        .insert(connected_display.name.clone(), gamma_ramp_size);
     Ok(SessionDisplay {
         name: connected_display.name,
         crtc: connected_display.crtc,
@@ -640,6 +649,7 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
         desktop.note_every_output_is_blank();
         return;
     }
+    backend_ref.apply_gamma_changes(desktop);
     complete_pending_screencopies(
         desktop,
         &mut backend_ref.renderer,
@@ -751,6 +761,33 @@ impl SessionDisplay {
 }
 
 impl SessionBackend {
+    fn apply_gamma_changes(&mut self, desktop: &mut Desktop) {
+        for change in std::mem::take(&mut desktop.gamma_changes) {
+            let Some(controlled_display) = self
+                .displays
+                .iter()
+                .find(|candidate| candidate.name == change.display_name)
+            else {
+                continue;
+            };
+            let ramp_size = desktop
+                .gamma_ramp_sizes
+                .get(&controlled_display.name)
+                .copied()
+                .unwrap_or(0);
+            let ramps = change
+                .ramps
+                .unwrap_or_else(|| GammaRamps::unchanged_colors(ramp_size));
+            let applied =
+                self.drm_device_fd
+                    .set_gamma(controlled_display.crtc, &ramps.red, &ramps.green, &ramps.blue);
+            if let Err(gamma_error) = applied {
+                tracing::warn!("failed to set the colors of {}: {gamma_error}",
+                    controlled_display.name);
+            }
+        }
+    }
+
     fn pause(&mut self) {
         self.session_is_active = false;
         for display in &mut self.displays {

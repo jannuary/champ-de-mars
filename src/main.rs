@@ -6,6 +6,7 @@ mod focus;
 mod foreground;
 mod foreign_toplevel;
 mod foreign_toplevel_list;
+mod gamma_control;
 mod graphical_session;
 mod idle;
 mod image_copy_capture;

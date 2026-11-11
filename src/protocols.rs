@@ -86,6 +86,10 @@ impl CompositorHandler for Desktop {
         client_compositor_state(client)
     }
 
+    fn new_surface(&mut self, surface: &WlSurface) {
+        self.hold_commits_until_their_buffers_are_drawn(surface);
+    }
+
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         self.redraw_requested = true;

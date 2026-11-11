@@ -2,6 +2,7 @@ mod activation;
 mod closing;
 mod cursor;
 mod custom_shortcuts;
+mod explicit_sync;
 mod focus;
 mod foreground;
 mod foreign_toplevel;

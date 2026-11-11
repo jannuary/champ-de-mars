@@ -18,6 +18,7 @@ use smithay::{
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
+    delegate_drm_lease,
     output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
     reexports::{
         calloop::{
@@ -30,6 +31,9 @@ use smithay::{
         wayland_server::backend::GlobalId,
     },
     utils::{DeviceFd, Logical, Point, Transform},
+    wayland::drm_lease::{
+        DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
+    },
 };
 
 use crate::{
@@ -52,6 +56,8 @@ const UNSCALED: f64 = 1.0;
 const MILLIHERTZ_PER_HERTZ: f64 = 1000.0;
 const FALLBACK_REFRESH_MILLIHERTZ: f64 = 60_000.0;
 const NO_USER_DATA: () = ();
+const NON_DESKTOP_PROPERTY: &[u8] = b"non-desktop";
+const NON_DESKTOP_PROPERTY_SET: u64 = 1;
 const WAYS_TO_PUT_A_FRAME_ON_SCREEN: FrameFlags =
     FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT.union(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
 const ONLY_KEY_PRESSED_ON_SEAT: u32 = 1;
@@ -60,7 +66,7 @@ const NO_KEY_PRESSED_ON_SEAT: u32 = 0;
 type ScanoutSurface =
     DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
 
-struct SessionBackend {
+pub struct SessionBackend {
     drm_device: DrmDevice,
     drm_device_fd: DrmDeviceFd,
     gbm_device: GbmDevice<DrmDeviceFd>,
@@ -124,6 +130,7 @@ pub fn start(
     let renderer = unsafe { GlesRenderer::new(egl_context)? };
     advertise_dmabuf_support(desktop, &renderer);
     crate::gamma_control::advertise_gamma_control(&desktop.display_handle);
+    desktop.offer_explicit_sync_if_the_driver_needs_it(&drm_device_fd);
 
     let (planned_displays, known_displays) = find_connected_displays(&drm_device_fd, &[], None)?;
     desktop.publish_connected_displays(known_displays);
@@ -189,9 +196,17 @@ pub fn start(
     let backend_for_session_events = backend.clone();
     loop_handle.insert_source(session_notifier, move |session_event, _, desktop| {
         match session_event {
-            SessionEvent::PauseSession => backend_for_session_events.borrow_mut().pause(),
+            SessionEvent::PauseSession => {
+                backend_for_session_events.borrow_mut().pause();
+                if let Some(leasing) = desktop.headset_leasing.as_mut() {
+                    leasing.state.suspend();
+                }
+            }
             SessionEvent::ActivateSession => {
                 backend_for_session_events.borrow_mut().resume();
+                if let Some(leasing) = desktop.headset_leasing.as_mut() {
+                    leasing.state.resume::<Desktop>();
+                }
                 rescan_displays(&backend_for_session_events, desktop);
                 desktop.redraw_requested = true;
             }
@@ -210,6 +225,7 @@ pub fn start(
         },
     )?;
 
+    offer_headsets_for_lease(&backend, desktop);
     Ok(Box::new(move |desktop| {
         redraw_when_requested(&backend, desktop)
     }))
@@ -380,7 +396,192 @@ fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop)
     desktop.retile_every_monitor();
     desktop.resize_lock_surfaces();
     desktop.redraw_requested = true;
+    offer_headsets_for_lease(backend, desktop);
 }
+
+#[derive(Clone, PartialEq)]
+struct Headset {
+    connector: connector::Handle,
+    name: String,
+    crtc: crtc::Handle,
+}
+
+pub struct HeadsetLeasing {
+    state: DrmLeaseState,
+    backend: Rc<RefCell<SessionBackend>>,
+    headsets: Vec<Headset>,
+    active_leases: Vec<DrmLease>,
+}
+
+fn is_headset(drm_device_fd: &DrmDeviceFd, connector: connector::Handle) -> bool {
+    let Ok(properties) = drm_device_fd.get_properties(connector) else {
+        return false;
+    };
+    let (property_handles, values) = properties.as_props_and_values();
+    property_handles
+        .iter()
+        .zip(values)
+        .any(|(property_handle, value)| {
+            *value == NON_DESKTOP_PROPERTY_SET
+                && drm_device_fd
+                    .get_property(*property_handle)
+                    .is_ok_and(|property| property.name().to_bytes() == NON_DESKTOP_PROPERTY)
+        })
+}
+
+fn find_headsets(drm_device_fd: &DrmDeviceFd, crtcs_of_displays: &[crtc::Handle]) -> Vec<Headset> {
+    let Ok(resources) = drm_device_fd.resource_handles() else {
+        return Vec::new();
+    };
+    let mut headsets: Vec<Headset> = Vec::new();
+    let connected_headsets = resources
+        .connectors()
+        .iter()
+        .filter_map(|handle| drm_device_fd.get_connector(*handle, false).ok())
+        .filter(|connector| connector.state() == connector::State::Connected)
+        .filter(|connector| is_headset(drm_device_fd, connector.handle()));
+    for connector in connected_headsets {
+        let free_crtc = connector
+            .encoders()
+            .iter()
+            .filter_map(|encoder| drm_device_fd.get_encoder(*encoder).ok())
+            .flat_map(|encoder| resources.filter_crtcs(encoder.possible_crtcs()))
+            .find(|crtc| {
+                !crtcs_of_displays.contains(crtc)
+                    && headsets.iter().all(|headset| headset.crtc != *crtc)
+            });
+        let Some(crtc) = free_crtc else {
+            continue;
+        };
+        headsets.push(Headset {
+            connector: connector.handle(),
+            name: connector_name(&connector),
+            crtc,
+        });
+    }
+    headsets
+}
+
+fn offer_headsets_for_lease(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop) {
+    let (headsets, node) = {
+        let backend_ref = backend.borrow();
+        let crtcs_of_displays: Vec<crtc::Handle> = backend_ref
+            .displays
+            .iter()
+            .map(|display| display.crtc)
+            .collect();
+        (
+            find_headsets(&backend_ref.drm_device_fd, &crtcs_of_displays),
+            DrmNode::from_dev_id(backend_ref.drm_device.device_id()),
+        )
+    };
+    if headsets.is_empty() && desktop.headset_leasing.is_none() {
+        return;
+    }
+    let Ok(node) = node else {
+        return;
+    };
+    if desktop.headset_leasing.is_none() {
+        match DrmLeaseState::new::<Desktop>(&desktop.display_handle, &node) {
+            Ok(state) => {
+                desktop.headset_leasing = Some(HeadsetLeasing {
+                    state,
+                    backend: backend.clone(),
+                    headsets: Vec::new(),
+                    active_leases: Vec::new(),
+                })
+            }
+            Err(lease_error) => {
+                tracing::warn!("VR headsets can't be leased to apps: {lease_error}");
+                return;
+            }
+        }
+    }
+    let Some(leasing) = desktop.headset_leasing.as_mut() else {
+        return;
+    };
+    let unplugged = leasing
+        .headsets
+        .iter()
+        .filter(|known| !headsets.contains(known));
+    for headset in unplugged {
+        leasing.state.withdraw_connector(headset.connector);
+    }
+    let plugged_in = headsets
+        .iter()
+        .filter(|headset| !leasing.headsets.contains(headset));
+    for headset in plugged_in {
+        tracing::info!("offering the headset on {} to VR apps", headset.name);
+        leasing.state.add_connector::<Desktop>(
+            headset.connector,
+            headset.name.clone(),
+            headset.name.clone(),
+        );
+    }
+    leasing.headsets = headsets;
+}
+
+impl DrmLeaseHandler for Desktop {
+    fn drm_lease_state(&mut self, _node: DrmNode) -> &mut DrmLeaseState {
+        &mut self
+            .headset_leasing
+            .as_mut()
+            .expect("lease requests only arrive once a headset was offered")
+            .state
+    }
+
+    fn lease_request(
+        &mut self,
+        _node: DrmNode,
+        request: DrmLeaseRequest,
+    ) -> Result<DrmLeaseBuilder, LeaseRejected> {
+        let leasing = self
+            .headset_leasing
+            .as_ref()
+            .ok_or_else(LeaseRejected::default)?;
+        let backend = leasing.backend.borrow();
+        let mut lease = DrmLeaseBuilder::new(&backend.drm_device);
+        for connector in request.connectors {
+            let headset = leasing
+                .headsets
+                .iter()
+                .find(|headset| headset.connector == connector)
+                .ok_or_else(LeaseRejected::default)?;
+            lease.add_connector(headset.connector);
+            lease.add_crtc(headset.crtc);
+            let planes = backend
+                .drm_device
+                .planes(&headset.crtc)
+                .map_err(LeaseRejected::with_cause)?;
+            let (primary_plane, claim) = planes
+                .primary
+                .iter()
+                .find_map(|plane| {
+                    backend
+                        .drm_device
+                        .claim_plane(plane.handle, headset.crtc)
+                        .map(|claim| (plane.handle, claim))
+                })
+                .ok_or_else(LeaseRejected::default)?;
+            lease.add_plane(primary_plane, claim);
+        }
+        Ok(lease)
+    }
+
+    fn new_active_lease(&mut self, _node: DrmNode, lease: DrmLease) {
+        if let Some(leasing) = self.headset_leasing.as_mut() {
+            leasing.active_leases.push(lease);
+        }
+    }
+
+    fn lease_destroyed(&mut self, _node: DrmNode, lease_id: u32) {
+        if let Some(leasing) = self.headset_leasing.as_mut() {
+            leasing.active_leases.retain(|lease| lease.id() != lease_id);
+        }
+    }
+}
+
+delegate_drm_lease!(Desktop);
 
 fn find_gpu_path(seat_name: &str) -> Result<PathBuf, Box<dyn Error>> {
     let primary_gpu_path = primary_gpu(seat_name)?;
@@ -443,6 +644,7 @@ fn find_connected_displays(
         .iter()
         .filter_map(|handle| drm_device_fd.get_connector(*handle, true).ok())
         .filter(|connector| connector.state() == connector::State::Connected)
+        .filter(|connector| !is_headset(drm_device_fd, connector.handle()))
         .collect();
     connectors.sort_by_key(connector_name);
 

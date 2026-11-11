@@ -820,9 +820,19 @@ pub fn desktop_elements(
         };
         let mut icons = Vec::new();
         for (window, region) in &windows {
-            let Some(application_id) = crate::overview::application_id(window) else {
+            let Some(icon_source) = crate::overview::icon_source(window) else {
                 continue;
             };
+            let application_id = icon_source.cache_key();
+            if let crate::overview::IconSource::DrawnByTheApp(buffer) = &icon_source {
+                desktop
+                    .overview_icons
+                    .entry(application_id.clone())
+                    .or_insert_with(|| {
+                        crate::overview::icon_drawn_by_the_app(buffer)
+                            .map(crate::overview::icon_buffer)
+                    });
+            }
             if !desktop.overview_icons.contains_key(&application_id)
                 && !desktop.overview_icon_requests.contains_key(&application_id)
             {

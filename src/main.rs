@@ -5,6 +5,7 @@ mod custom_shortcuts;
 mod focus;
 mod foreground;
 mod foreign_toplevel;
+mod foreign_toplevel_list;
 mod graphical_session;
 mod idle;
 mod input;

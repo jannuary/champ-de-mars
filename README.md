@@ -144,7 +144,7 @@ An app that uses the Wayland `idle-inhibit` protocol, such as a video player, ke
 
 ## Sandboxed apps
 
-Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management, `input-method`, `virtual-keyboard`, `ext-data-control` or `security-context` itself, so a sandboxed app can't read the screen, draw over everything, take the lock, read or inject keystrokes or watch the clipboard.
+Flatpak connects apps through the `security-context` protocol. Apps connected that way can't see screen capture, layer shell, session lock, workspaces, foreign window management, window lists, `input-method`, `virtual-keyboard`, `ext-data-control` or `security-context` itself, so a sandboxed app can't read the screen, draw over everything, take the lock, read or inject keystrokes or watch the clipboard.
 
 ## X11 apps
 
@@ -189,7 +189,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [ ] `linux-drm-syncobj` explicit sync, which the NVIDIA driver needs
 - [x] `fifo` and `commit-timing`. Commits held by them are let through once per frame, also for windows that aren't shown
 - [ ] `tearing-control` and variable refresh rate
-- [ ] `xdg-toplevel-icon` and `xdg-system-bell`
+- [x] `xdg-toplevel-icon`, shown in the overview, and `xdg-system-bell`, which plays the theme's bell sound with `canberra-gtk-play`
 
 ### Displays
 
@@ -239,7 +239,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] X11 apps through Xwayland
 - Minimizing windows is left out on purpose.
 - [x] Window listing and activation for external docks and switchers through `wlr-foreign-toplevel-management`
-- [ ] `ext-foreign-toplevel-list`
+- [x] `ext-foreign-toplevel-list`, for apps outside a sandbox
 
 ### Session
 
@@ -271,6 +271,8 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 `python3 tests/nested_e2e.py --activation` checks real-client activation, forged and missing serials, token replay, expiry, focus changes, activation before mapping, and a real text-editor launch.
 
 `python3 tests/nested_e2e.py --surface-protocols` checks single-pixel buffers, alpha multipliers, fifo barriers and timed commits with a real shared-memory window.
+
+`python3 tests/nested_e2e.py --window-protocols` checks the window list, the system bell and an app-drawn window icon in the overview.
 
 Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.
 

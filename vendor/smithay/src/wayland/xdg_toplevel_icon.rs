@@ -360,6 +360,11 @@ impl<D: XdgToplevelIconHandler> Dispatch<XdgToplevelIconV1, XdgToplevelIconUserD
                 data.register_buffer_destruction_hook(buffer.clone(), shm, {
                     let icon = icon.clone();
                     move || {
+                        // A disconnecting client has its buffers destroyed before its icons,
+                        // and an error can't be posted to a client that is already gone.
+                        if icon.client().is_none() {
+                            return;
+                        }
                         icon.post_error(
                             xdg_toplevel_icon_v1::Error::NoBuffer,
                             "The provided buffer has been destroyed before the toplevel icon",

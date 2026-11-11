@@ -141,7 +141,7 @@ INPUT_METHOD_POPUP_ARGB = bytes([0, 0, 255, 255])
 INPUT_METHOD_POPUP_MINIMUM_PIXELS = 1000
 MEDIA_COMMAND_LOG_NAME = "media-commands.log"
 FAKE_MEDIA_COMMANDS_DIRECTORY_NAME = "fake-media-commands"
-FAKE_MEDIA_COMMANDS = ("wpctl", "playerctl")
+FAKE_MEDIA_COMMANDS = ("wpctl", "playerctl", "canberra-gtk-play")
 KEY_MUTE = 113
 KEY_VOLUME_DOWN = 114
 KEY_VOLUME_UP = 115
@@ -1992,6 +1992,8 @@ cycle-group-backward=@as []
                 from activation_e2e import run_scenario as scenario_runner
             if "--surface-protocols" in sys.argv:
                 from surface_protocols_e2e import run_scenario as scenario_runner
+            if "--window-protocols" in sys.argv:
+                from window_protocols_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)

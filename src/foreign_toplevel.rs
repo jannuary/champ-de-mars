@@ -108,6 +108,13 @@ fn snapshots(desktop: &Desktop) -> Vec<WindowSnapshot> {
         .collect()
 }
 
+pub fn listed_windows(desktop: &Desktop) -> Vec<(Window, String, String)> {
+    snapshots(desktop)
+        .into_iter()
+        .map(|snapshot| (snapshot.window, snapshot.title, snapshot.application_id))
+        .collect()
+}
+
 fn send_snapshot(instance: &WindowInstance, client: &Client, output_changed: bool) {
     instance.handle.title(instance.snapshot.title.clone());
     instance
@@ -136,6 +143,7 @@ fn send_snapshot(instance: &WindowInstance, client: &Client, output_changed: boo
 }
 
 pub fn sync_foreign_toplevel_protocol(desktop: &mut Desktop) {
+    crate::foreign_toplevel_list::sync_foreign_toplevel_list(desktop);
     if desktop.foreign_toplevel.managers.is_empty() {
         return;
     }

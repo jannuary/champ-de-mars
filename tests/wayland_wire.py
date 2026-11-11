@@ -99,6 +99,7 @@ PRIVILEGED_INTERFACES = {
     SECURITY_CONTEXT_MANAGER_INTERFACE,
     "ext_workspace_manager_v1",
     "zwlr_foreign_toplevel_manager_v1",
+    "ext_foreign_toplevel_list_v1",
 }
 
 

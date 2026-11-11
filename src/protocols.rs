@@ -551,6 +551,29 @@ impl Desktop {
     }
 }
 
+const BELL_COMMAND: [&str; 3] = ["canberra-gtk-play", "-i", "bell"];
+const LARGEST_ICON_SIZE_SHOWN: i32 = 48;
+
+pub fn advertise_bell_and_icon_protocols(display_handle: &DisplayHandle) {
+    smithay::wayland::xdg_system_bell::XdgSystemBellState::new::<Desktop>(display_handle);
+    smithay::wayland::xdg_toplevel_icon::XdgToplevelIconManager::new::<Desktop>(display_handle)
+        .add_icon_size(LARGEST_ICON_SIZE_SHOWN);
+}
+
+impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for Desktop {
+    fn ring(&mut self, _surface: Option<WlSurface>) {
+        if self.session_is_locked() {
+            return;
+        }
+        self.spawn_command(&BELL_COMMAND.map(str::to_string));
+    }
+}
+
+impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for Desktop {}
+
+smithay::delegate_xdg_system_bell!(Desktop);
+smithay::delegate_xdg_toplevel_icon!(Desktop);
+
 pub fn advertise_input_method_protocols(display_handle: &DisplayHandle) {
     TextInputManagerState::new::<Desktop>(display_handle);
     InputMethodManagerState::new::<Desktop, _>(display_handle, client_is_outside_any_sandbox);

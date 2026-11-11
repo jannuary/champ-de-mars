@@ -334,6 +334,83 @@ pub fn application_id(window: &Window) -> Option<String> {
 
 pub type IconPixels = (Vec<u8>, i32, i32);
 
+const BYTES_PER_PIXEL: usize = 4;
+const BLUE_BYTE: usize = 0;
+const RED_BYTE: usize = 2;
+
+pub enum IconSource {
+    Themed(String),
+    DrawnByTheApp(smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer),
+}
+
+impl IconSource {
+    pub fn cache_key(&self) -> String {
+        use smithay::reexports::wayland_server::Resource;
+        match self {
+            Self::Themed(name) => name.clone(),
+            Self::DrawnByTheApp(buffer) => format!("drawn by the app in {}", buffer.id()),
+        }
+    }
+}
+
+fn icon_buffer_width(
+    buffer: &smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+) -> i32 {
+    smithay::wayland::shm::with_buffer_contents(buffer, |_, _, data| data.width).unwrap_or(0)
+}
+
+fn icon_set_by_the_app(window: &Window) -> Option<IconSource> {
+    let toplevel = window.toplevel()?;
+    smithay::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
+        let mut cached_icon = states
+            .cached_state
+            .get::<smithay::wayland::xdg_toplevel_icon::ToplevelIconCachedState>(
+        );
+        let icon = cached_icon.current();
+        if let Some(name) = icon.icon_name() {
+            return Some(IconSource::Themed(name.to_owned()));
+        }
+        icon.buffers()
+            .iter()
+            .map(|(buffer, _)| buffer)
+            .max_by_key(|buffer| icon_buffer_width(buffer))
+            .cloned()
+            .map(IconSource::DrawnByTheApp)
+    })
+}
+
+pub fn icon_source(window: &Window) -> Option<IconSource> {
+    icon_set_by_the_app(window).or_else(|| application_id(window).map(IconSource::Themed))
+}
+
+pub fn icon_drawn_by_the_app(
+    buffer: &smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+) -> Option<IconPixels> {
+    let rgba_image =
+        smithay::wayland::shm::with_buffer_contents(buffer, |pool, pool_length, data| {
+            // SAFETY: the shm pool stays mapped for this call, as with_buffer_contents promises.
+            let pool = unsafe { std::slice::from_raw_parts(pool, pool_length) };
+            let row_length = data.width as usize * BYTES_PER_PIXEL;
+            let mut rgba = Vec::with_capacity(row_length * data.height as usize);
+            for row in 0..data.height as usize {
+                let row_start = data.offset as usize + row * data.stride as usize;
+                rgba.extend_from_slice(pool.get(row_start..row_start + row_length)?);
+            }
+            for pixel in rgba.as_chunks_mut::<BYTES_PER_PIXEL>().0 {
+                pixel.swap(BLUE_BYTE, RED_BYTE);
+            }
+            image::RgbaImage::from_raw(data.width as u32, data.height as u32, rgba)
+        })
+        .ok()??;
+    let shown = image::imageops::resize(
+        &rgba_image,
+        ICON_SIZE as u32,
+        ICON_SIZE as u32,
+        image::imageops::FilterType::Triangle,
+    );
+    Some((shown.into_raw(), ICON_SIZE, ICON_SIZE))
+}
+
 pub fn load_icon(application_id: &str, wayland_display: &std::ffi::OsStr) -> Option<IconPixels> {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

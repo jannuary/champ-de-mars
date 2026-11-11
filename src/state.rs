@@ -96,6 +96,9 @@ pub struct Desktop {
     pub focused_window: Option<Window>,
     pub overview_is_open: bool,
     pub foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState,
+    pub foreign_toplevel_list_state:
+        smithay::wayland::foreign_toplevel_list::ForeignToplevelListState,
+    pub listed_windows: Vec<crate::foreign_toplevel_list::ListedWindow>,
     pub hot_spots_are_armed: bool,
     pub overview_transition: Option<crate::overview::OverviewTransition>,
     pub overview_super_pressed_at: Option<u32>,
@@ -197,6 +200,7 @@ impl Desktop {
         advertise_output_scale_protocols(&display_handle);
         crate::protocols::advertise_input_method_protocols(&display_handle);
         crate::surface_protocols::advertise_surface_protocols(&display_handle);
+        crate::protocols::advertise_bell_and_icon_protocols(&display_handle);
         crate::pointer_constraints::advertise_pointer_constraint_protocols(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
@@ -212,6 +216,11 @@ impl Desktop {
             focused_window: None,
             overview_is_open: false,
             foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState::default(),
+            foreign_toplevel_list_state:
+                smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new_with_filter::<
+                    Desktop,
+                >(&display_handle, client_is_outside_any_sandbox),
+            listed_windows: Vec::new(),
             activation: crate::activation::ActivationState::new(&display_handle),
             presentation_state: smithay::wayland::presentation::PresentationState::new::<Desktop>(
                 &display_handle,

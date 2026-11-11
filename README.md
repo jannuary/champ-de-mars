@@ -139,6 +139,8 @@ Idle follows GNOME's settings and picks up changes straight away:
 | `org.gnome.desktop.screensaver lock-enabled` | Whether going idle or suspending locks. |
 | `org.gnome.desktop.screensaver lock-delay` | Seconds between the screen going black and locking. Input in between cancels the lock. |
 | `org.gnome.desktop.lockdown disable-lock-screen` | Stops all locking. |
+| `org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type`, `sleep-inactive-ac-timeout` | On mains power, `suspend` or `hibernate` after that many seconds without input. Other types do nothing. Session only. |
+| `org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type`, `sleep-inactive-battery-timeout` | The same while a battery is discharging. |
 
 An app that uses the Wayland `idle-inhibit` protocol, such as a video player, keeps the session awake while its window is on a shown workspace. Suspending waits for the screen to go black, using a logind delay inhibitor.
 
@@ -163,7 +165,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
 - Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback.
 - On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
-- Going idle only draws black: the monitors stay powered on. GNOME's automatic suspend settings aren't followed, and apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
+- Going idle only draws black: the monitors stay powered on. Apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
 - An input method's candidate popup can't be clicked, and it isn't moved to stay on screen, so near the bottom of a monitor it can run off the edge. Pick candidates with the keyboard.
 - In a window, the desktop around it only reports where the pointer is, not how far it moved, so a locked pointer reports that movement but can't keep the desktop's own cursor still.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
@@ -249,7 +251,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Idle blanking and locking from GNOME's settings, and `idle-inhibit`
 - [x] `security-context`, so Flatpak apps can't capture the screen or take the lock
 - [x] `ext-idle-notify`, for `swayidle` and similar tools. Apps that inhibit idle hold it back
-- [ ] Following GNOME's automatic suspend settings
+- [x] Following GNOME's automatic suspend settings, in a session
 
 ### Screen capture
 

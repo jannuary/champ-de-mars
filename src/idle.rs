@@ -27,12 +27,83 @@ use crate::{logind::end_with_the_compositor, state::Desktop, wallpaper::read_gno
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
 const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
 const LOCKDOWN_SCHEMA: &str = "org.gnome.desktop.lockdown";
-const WATCHED_SCHEMAS: [&str; 3] = [SESSION_SCHEMA, SCREENSAVER_SCHEMA, LOCKDOWN_SCHEMA];
+const POWER_SCHEMA: &str = "org.gnome.settings-daemon.plugins.power";
+const WATCHED_SCHEMAS: [&str; 4] = [
+    SESSION_SCHEMA,
+    SCREENSAVER_SCHEMA,
+    LOCKDOWN_SCHEMA,
+    POWER_SCHEMA,
+];
+const GNOME_MEANS_NEVER_SLEEP: u64 = 0;
+const POWER_SUPPLIES_DIRECTORY: &str = "/sys/class/power_supply";
+const BATTERY_SUPPLY_TYPE: &str = "Battery";
+const DISCHARGING_STATUS: &str = "Discharging";
+const SUPPLY_OF_A_PERIPHERAL_SCOPE: &str = "Device";
 const GNOME_MEANS_NEVER_IDLE: u64 = 0;
 const LOCK_WATCH_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
+pub enum SleepKind {
+    Suspend,
+    Hibernate,
+}
+
+impl SleepKind {
+    fn from_gnome_setting(action: &str) -> Option<Self> {
+        match action {
+            "suspend" => Some(Self::Suspend),
+            "hibernate" => Some(Self::Hibernate),
+            _ => None,
+        }
+    }
+
+    fn systemctl_verb(self) -> &'static str {
+        match self {
+            Self::Suspend => "suspend",
+            Self::Hibernate => "hibernate",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct SleepWhenIdle {
+    after: Duration,
+    kind: SleepKind,
+}
+
+impl SleepWhenIdle {
+    fn read(timeout_key: &str, action_key: &str) -> Option<Self> {
+        let kind =
+            SleepKind::from_gnome_setting(&read_gnome_setting(POWER_SCHEMA, action_key).ok()?)?;
+        let seconds = read_seconds(POWER_SCHEMA, timeout_key)
+            .filter(|seconds| *seconds != GNOME_MEANS_NEVER_SLEEP)?;
+        Some(Self {
+            after: Duration::from_secs(seconds),
+            kind,
+        })
+    }
+}
+
+fn read_trimmed(path: std::path::PathBuf) -> Option<String> {
+    Some(std::fs::read_to_string(path).ok()?.trim().to_string())
+}
+
+fn runs_on_battery() -> bool {
+    let Ok(supplies) = std::fs::read_dir(POWER_SUPPLIES_DIRECTORY) else {
+        return false;
+    };
+    supplies.flatten().any(|supply| {
+        let attribute = |name: &str| read_trimmed(supply.path().join(name));
+        attribute("type").as_deref() == Some(BATTERY_SUPPLY_TYPE)
+            && attribute("scope").as_deref() != Some(SUPPLY_OF_A_PERIPHERAL_SCOPE)
+            && attribute("status").as_deref() == Some(DISCHARGING_STATUS)
+    })
+}
+
+#[derive(Clone, Copy)]
 pub struct IdleSettings {
+    pub sleep_on_mains: Option<SleepWhenIdle>,
+    pub sleep_on_battery: Option<SleepWhenIdle>,
     pub blank_screen_after: Option<Duration>,
     pub lock_after_blanking: Duration,
     pub lock_is_enabled: bool,
@@ -42,6 +113,8 @@ pub struct IdleSettings {
 impl Default for IdleSettings {
     fn default() -> Self {
         Self {
+            sleep_on_mains: None,
+            sleep_on_battery: None,
             blank_screen_after: None,
             lock_after_blanking: Duration::ZERO,
             lock_is_enabled: true,
@@ -63,6 +136,14 @@ impl IdleSettings {
     fn read() -> Self {
         let defaults = Self::default();
         Self {
+            sleep_on_mains: SleepWhenIdle::read(
+                "sleep-inactive-ac-timeout",
+                "sleep-inactive-ac-type",
+            ),
+            sleep_on_battery: SleepWhenIdle::read(
+                "sleep-inactive-battery-timeout",
+                "sleep-inactive-battery-type",
+            ),
             blank_screen_after: read_seconds(SESSION_SCHEMA, "idle-delay")
                 .filter(|seconds| *seconds != GNOME_MEANS_NEVER_IDLE)
                 .map(Duration::from_secs),
@@ -145,6 +226,36 @@ impl Desktop {
     fn keep_screen_awake(&mut self) {
         self.last_user_activity = Instant::now();
         self.idle_lock_was_attempted = false;
+        self.idle_sleep_was_attempted = false;
+        self.show_screen_blanked_by_idle_again();
+    }
+
+    fn sleep_if_idle_long_enough(&mut self, idle_time: Duration) {
+        if self.session.is_none() || self.idle_sleep_was_attempted {
+            return;
+        }
+        let sleep_when_idle = match runs_on_battery() {
+            true => self.idle_settings.sleep_on_battery,
+            false => self.idle_settings.sleep_on_mains,
+        };
+        let Some(sleep_when_idle) = sleep_when_idle.filter(|sleep| idle_time >= sleep.after) else {
+            return;
+        };
+        self.idle_sleep_was_attempted = true;
+        let verb = sleep_when_idle.kind.systemctl_verb();
+        tracing::info!(
+            "idle for {} seconds, asking systemd to {verb}",
+            idle_time.as_secs()
+        );
+        match Command::new("systemctl").arg(verb).spawn() {
+            Ok(mut systemctl) => {
+                std::thread::spawn(move || systemctl.wait());
+            }
+            Err(spawn_error) => tracing::warn!("failed to {verb} when idle: {spawn_error}"),
+        }
+    }
+
+    fn show_screen_blanked_by_idle_again(&mut self) {
         if self.screen_is_blanked_by_idle {
             self.screen_is_blanked_by_idle = false;
             self.redraw_requested = true;
@@ -152,18 +263,19 @@ impl Desktop {
     }
 
     fn act_on_idle_time(&mut self) {
-        if self.session_is_locked() {
-            return;
-        }
-        let Some(blank_screen_after) = self.idle_settings.blank_screen_after else {
-            self.keep_screen_awake();
-            return;
-        };
         if self.idle_is_inhibited() {
             self.keep_screen_awake();
             return;
         }
         let idle_time = self.last_user_activity.elapsed();
+        self.sleep_if_idle_long_enough(idle_time);
+        if self.session_is_locked() {
+            return;
+        }
+        let Some(blank_screen_after) = self.idle_settings.blank_screen_after else {
+            self.show_screen_blanked_by_idle_again();
+            return;
+        };
         if idle_time < blank_screen_after {
             return;
         }

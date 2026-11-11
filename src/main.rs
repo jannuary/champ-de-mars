@@ -35,6 +35,7 @@ mod session_lock;
 mod state;
 mod surface_protocols;
 mod tiling;
+mod touch_and_tablet;
 mod virtual_pointer;
 mod wallpaper;
 mod window_grab;

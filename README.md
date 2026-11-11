@@ -157,7 +157,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 ## Limitations
 
 - A session only uses displays on the primary GPU. Displays can be plugged in and out while it runs; windows on an unplugged display move to another one. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1. Changing the arrangement in GNOME's Settings while this session runs isn't possible; it's read when displays change. An arrangement chosen with a `wlr-output-management` tool isn't saved: it lasts until the compositor exits or a display is plugged in or out.
-- Night light, direct scanout, the hardware cursor plane and variable refresh rate were written without hardware to try them on. The session test's virtual display has no gamma table, no variable refresh and no accelerated clients, so it only shows that the rest of the session still works with them in place.
+- Touchpad gestures, touchscreens, drawing tablets, night light, direct scanout, the hardware cursor plane and variable refresh rate were written without hardware to try them on. The session test's virtual display has no gamma table, no variable refresh and no accelerated clients, so it only shows that the rest of the session still works with them in place.
 - Retiling is instant except when swapping mosaic windows, opening or closing one, or dropping one back, when the other windows glide.
 - From MosaicWM, there are no per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
@@ -216,9 +216,9 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Key repeat from GNOME's settings
 - [x] Volume, media and brightness keys, and volume control by scrolling the panel
 - [x] Mouse and touchpad settings from GNOME's settings: tap to click, natural scrolling, pointer speed and more
-- [ ] Touchpad gestures and `pointer-gestures`
-- [ ] Touchscreens
-- [ ] Drawing tablets
+- [x] Touchpad gestures. A three-finger swipe left or right switches workspace, up opens the overview and down closes it. Other swipes, pinches and holds go to apps through `pointer-gestures`
+- [x] Touchscreens, mapped to the built-in panel, or the first display without one
+- [x] Drawing tablets, through `tablet`, with pressure, tilt, distance, rotation, slider and wheel. The tablet maps to the same display as a touchscreen
 - [x] `pointer-constraints` and `relative-pointer`, so games and 3D tools can lock or confine the pointer. A constraint only takes effect while the app has the keyboard and the pointer is over it, and ends when focus moves, the overview opens or the session locks
 - [x] `keyboard-shortcuts-inhibit`, for virtual machines and remote desktops. While a focused app has inhibited the shortcuts, only Ctrl+Alt+F1 to F12, the media keys and Mod+Escape still work. Mod+Escape gives the shortcuts back until focus moves
 - [x] `text-input` and `input-method`, for typing Chinese, Japanese, Korean and emoji pickers, with the candidate popup drawn under the text cursor

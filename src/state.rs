@@ -110,6 +110,7 @@ pub struct Desktop {
     pub window_dropped_by_grab: Option<Window>,
     pub window_resize: Option<WindowResize>,
     pub swallowed_pointer_button: Option<u32>,
+    pub desktop_swipe: Option<crate::touch_and_tablet::DesktopSwipe>,
     pub intercepted_key_codes: HashSet<u32>,
     pub workspace_scroll_amount: f64,
     pub windows_awaiting_first_buffer: Vec<WindowAwaitingFirstBuffer>,
@@ -213,6 +214,7 @@ impl Desktop {
         crate::protocols::advertise_bell_and_icon_protocols(&display_handle);
         crate::virtual_pointer::advertise_virtual_pointer(&display_handle);
         crate::output_management::advertise_output_management(&display_handle);
+        crate::touch_and_tablet::advertise_gesture_and_tablet_protocols(&display_handle);
         crate::pointer_constraints::advertise_pointer_constraint_protocols(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;
@@ -247,6 +249,7 @@ impl Desktop {
             window_dropped_by_grab: None,
             window_resize: None,
             swallowed_pointer_button: None,
+            desktop_swipe: None,
             intercepted_key_codes: HashSet::new(),
             workspace_scroll_amount: 0.0,
             windows_awaiting_first_buffer: Vec::new(),

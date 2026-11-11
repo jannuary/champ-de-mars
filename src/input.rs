@@ -178,7 +178,7 @@ impl Desktop {
             }
             InputEvent::PointerButton { event } => self.process_pointer_button::<Backend>(event),
             InputEvent::PointerAxis { event } => self.process_pointer_axis::<Backend>(event),
-            _ => {}
+            other => self.process_gesture_touch_or_tablet_event(other),
         }
     }
 

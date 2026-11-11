@@ -26,6 +26,17 @@ const GVARIANT_STRING_QUOTES: [char; 2] = ['\'', '"'];
 const BUFFER_SCALE: i32 = 1;
 const OUTPUT_ORIGIN: (f64, f64) = (0.0, 0.0);
 const FULLY_OPAQUE: f32 = 1.0;
+const RGBA_BYTES_PER_PIXEL: usize = 4;
+const GLYCIN_DECODER: &str = r#"
+const Gly = imports.gi.Gly;
+const Gio = imports.gi.Gio;
+const loader = Gly.Loader.new(Gio.File.new_for_path(ARGV[0]));
+loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8);
+const frame = loader.load().next_frame();
+Gio.File.new_for_path(ARGV[1]).replace_contents(
+    frame.get_buf_bytes().toArray(), null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+print(frame.get_width(), frame.get_height(), frame.get_stride());
+"#;
 
 pub struct Wallpaper {
     buffer: MemoryRenderBuffer,
@@ -58,9 +69,15 @@ impl Wallpaper {
 
 fn read_gnome_wallpaper() -> Result<Wallpaper, Box<dyn Error>> {
     let picture_path = current_picture_path()?;
-    let image = image::open(&picture_path)
-        .map_err(|decode_error| format!("{}: {decode_error}", picture_path.display()))?
-        .into_rgba8();
+    let image = match image::open(&picture_path) {
+        Ok(image) => image.into_rgba8(),
+        Err(decode_error) => decode_with_glycin(&picture_path).ok_or_else(|| {
+            format!(
+                "{}: {decode_error}, and glycin couldn't decode it either",
+                picture_path.display()
+            )
+        })?,
+    };
     let buffer_size = Size::<i32, Buffer>::from((image.width() as i32, image.height() as i32));
     let whole_image_is_opaque = vec![Rectangle::from_size(buffer_size)];
 
@@ -75,6 +92,39 @@ fn read_gnome_wallpaper() -> Result<Wallpaper, Box<dyn Error>> {
         ),
         size: buffer_size.to_logical(BUFFER_SCALE, Transform::Normal),
     })
+}
+
+fn decode_with_glycin(picture_path: &std::path::Path) -> Option<image::RgbaImage> {
+    let private_directory = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let pixels_path = private_directory.join(format!(
+        "champ-de-mars-wallpaper-{}.rgba",
+        std::process::id()
+    ));
+    let decoder = Command::new("gjs")
+        .args(["-c", GLYCIN_DECODER])
+        .arg(picture_path)
+        .arg(&pixels_path)
+        .output();
+    let pixels = std::fs::read(&pixels_path);
+    let _ = std::fs::remove_file(&pixels_path);
+    let decoder = decoder.ok().filter(|decoder| decoder.status.success())?;
+    let mut dimensions = std::str::from_utf8(&decoder.stdout)
+        .ok()?
+        .split_whitespace()
+        .map(str::parse::<usize>);
+    let width = dimensions.next()?.ok()?;
+    let height = dimensions.next()?.ok()?;
+    let stride = dimensions.next()?.ok()?;
+    let row_length = width * RGBA_BYTES_PER_PIXEL;
+    let pixels = pixels.ok()?;
+    let mut rgba = Vec::with_capacity(row_length * height);
+    for row in 0..height {
+        let row_start = row * stride;
+        rgba.extend_from_slice(pixels.get(row_start..row_start + row_length)?);
+    }
+    image::RgbaImage::from_raw(width as u32, height as u32, rgba)
 }
 
 fn current_picture_path() -> Result<PathBuf, Box<dyn Error>> {

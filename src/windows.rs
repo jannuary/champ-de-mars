@@ -131,7 +131,7 @@ impl Desktop {
         let window_to_focus = dialog_parent(&closed_window)
             .filter(|parent| self.space.element_location(parent).is_some())
             .or_else(|| self.topmost_placed_window());
-        self.focus_window(window_to_focus.as_ref());
+        self.focus_window_after_focused_surface_left(window_to_focus.as_ref());
     }
 
     pub fn topmost_placed_window(&self) -> Option<Window> {
@@ -280,6 +280,12 @@ impl Desktop {
             toplevel.send_pending_configure();
         }
         self.refresh_pointer_focus();
+    }
+
+    pub fn focus_window_after_focused_surface_left(&mut self, window: Option<&Window>) {
+        let focus_generation_of_the_surface_that_left = self.activation.focus_generation;
+        self.focus_window(window);
+        self.activation.focus_generation = focus_generation_of_the_surface_that_left;
     }
 
     fn keyboard_focus_target_for(&self, window: Option<&Window>) -> Option<KeyboardFocusTarget> {

@@ -84,7 +84,7 @@ impl WlrLayerShellHandler for Desktop {
         }
         self.layers_changed_on(&output);
         if self.keyboard_focus_is_on(surface.wl_surface()) {
-            self.focus_window(self.focused_window.clone().as_ref());
+            self.focus_window_after_focused_surface_left(self.focused_window.clone().as_ref());
         }
     }
 }

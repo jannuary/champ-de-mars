@@ -547,6 +547,7 @@ fn handle_page_flip(
             desktop.note_blank_frame_shown(&display.output);
         }
         send_frame_callbacks(desktop, &display.output);
+        desktop.release_commits_waiting_for_a_frame(display.frame_interval());
         complete_pending_screencopies(
             desktop,
             &mut backend.renderer,
@@ -628,6 +629,7 @@ fn schedule_idle_frame_callbacks(
             {
                 display.idle_frame_callback_is_scheduled = false;
                 send_frame_callbacks(desktop, &display.output);
+                desktop.release_commits_waiting_for_a_frame(display.frame_interval());
             }
             TimeoutAction::Drop
         },

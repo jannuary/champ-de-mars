@@ -185,9 +185,9 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `xdg-decoration`. There are no server-side title bars, so apps that ask for one are told to draw their own
 - [x] `xdg-activation`, with single-use user-input tokens and focus-stealing prevention
 - [x] `wp_presentation` (`presentation-time`), with monotonic feedback from DRM page flips and conservative submission feedback in a nested window
-- [ ] `single-pixel-buffer`, `alpha-modifier`, `content-type`
+- [x] `single-pixel-buffer`, `alpha-modifier`, `content-type`
 - [ ] `linux-drm-syncobj` explicit sync, which the NVIDIA driver needs
-- [ ] `fifo` and `commit-timing`
+- [x] `fifo` and `commit-timing`. Commits held by them are let through once per frame, also for windows that aren't shown
 - [ ] `tearing-control` and variable refresh rate
 - [ ] `xdg-toplevel-icon` and `xdg-system-bell`
 
@@ -269,6 +269,8 @@ python3 tests/nested_e2e.py
 Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing while the mouse button stays held, and that releasing it keeps the layout already shown.
 
 `python3 tests/nested_e2e.py --activation` checks real-client activation, forged and missing serials, token replay, expiry, focus changes, activation before mapping, and a real text-editor launch.
+
+`python3 tests/nested_e2e.py --surface-protocols` checks single-pixel buffers, alpha multipliers, fifo barriers and timed commits with a real shared-memory window.
 
 Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.
 

@@ -20,6 +20,7 @@ use crate::{
 };
 
 const NESTED_REFRESH_MILLIHERTZ: i32 = 60_000;
+const NESTED_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_micros(16_667);
 const OUTPUT_ORIGIN: (i32, i32) = (0, 0);
 const FULL_REDRAW_BUFFER_AGE: usize = 0;
 const WINDOW_TRANSFORM: Transform = Transform::Flipped180;
@@ -110,6 +111,7 @@ pub fn start(
                 for output in &outputs {
                     send_frame_callbacks(desktop, output);
                 }
+                desktop.release_commits_waiting_for_a_frame(NESTED_FRAME_INTERVAL);
                 winit_backend.window().request_redraw();
             }
         })?;

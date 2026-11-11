@@ -29,6 +29,7 @@ mod screenshot;
 mod session;
 mod session_lock;
 mod state;
+mod surface_protocols;
 mod tiling;
 mod wallpaper;
 mod window_grab;

@@ -1990,6 +1990,8 @@ cycle-group-backward=@as []
                 from presentation_e2e import run_scenario as scenario_runner
             if "--activation" in sys.argv:
                 from activation_e2e import run_scenario as scenario_runner
+            if "--surface-protocols" in sys.argv:
+                from surface_protocols_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)

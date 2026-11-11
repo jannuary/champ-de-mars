@@ -196,6 +196,7 @@ impl Desktop {
         IdleInhibitManagerState::new::<Desktop>(&display_handle);
         advertise_output_scale_protocols(&display_handle);
         crate::protocols::advertise_input_method_protocols(&display_handle);
+        crate::surface_protocols::advertise_surface_protocols(&display_handle);
         crate::pointer_constraints::advertise_pointer_constraint_protocols(&display_handle);
 
         let socket_name = listen_for_clients(display, event_loop)?;

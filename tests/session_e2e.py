@@ -42,6 +42,7 @@ SERVICES_DISABLED_IN_GUEST = [
     "cups.service",
     "libvirtd.service",
     "sshd.service",
+    "systemd-suspend.service",
 ]
 EXECUTABLE_WITHOUT_SETUID_MODE = 0o755
 COMPOSITOR_READY_LOG_LINE = "listening on WAYLAND_DISPLAY"
@@ -63,6 +64,11 @@ SETTLED_SCREEN_MAXIMUM_DIFFERENCE_RATIO = 0.002
 TYPED_TEXT_MINIMUM_DIFFERENCE_RATIO = 0.0001
 
 BOOT_TIMEOUT_SECONDS = 180
+IDLE_SECONDS_BEFORE_DISPLAYS_POWER_OFF = 30
+IDLE_SECONDS_BEFORE_SUSPEND = 50
+POWER_OFF_LOG_LINE = "off while idle"
+POWER_ON_LOG_LINE = "back on"
+SUSPEND_LOG_LINE = "asking systemd to suspend"
 STEP_TIMEOUT_SECONDS = 60
 POLL_INTERVAL_SECONDS = 1.0
 POPUP_ANIMATION_SECONDS = 2.0
@@ -162,6 +168,16 @@ def write_guest_files(guest_files_root: Path) -> None:
     (settings_directory / "keyfile").write_text(f"""
 [org/gnome/desktop/background]
 picture-uri='file://{WALLPAPER_GUEST_PATH}'
+
+[org/gnome/desktop/session]
+idle-delay=uint32 {IDLE_SECONDS_BEFORE_DISPLAYS_POWER_OFF}
+
+[org/gnome/desktop/screensaver]
+lock-enabled=false
+
+[org/gnome/settings-daemon/plugins/power]
+sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
+sleep-inactive-ac-type='suspend'
 """)
 
     (systemd_directory / "champ-de-mars-under-test.service").write_text(f"""
@@ -356,6 +372,16 @@ def wait_for_settled_screen(machine: VirtualMachine, description: str, condition
     return wait_for_screen(machine, description, matches_previous)
 
 
+def wait_for_new_log_line(machine: VirtualMachine, log_line: str, description: str) -> None:
+    lines_so_far = machine.serial_output().count(log_line)
+    deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
+    while machine.serial_output().count(log_line) == lines_so_far:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"timed out waiting until {description}")
+        time.sleep(POLL_INTERVAL_SECONDS)
+    print(f"ok: {description}", flush=True)
+
+
 def wait_for_compositor_to_start(machine: VirtualMachine) -> None:
     deadline = time.monotonic() + BOOT_TIMEOUT_SECONDS
     while COMPOSITOR_READY_LOG_LINE not in machine.serial_output():
@@ -463,6 +489,17 @@ def run_scenario(machine: VirtualMachine) -> None:
     machine.press_keys("meta_l-q")
     wait_for_screen(machine, "closing every window reveals the wallpaper, zoomed to fill the display", desktop_is_empty)
     machine.save_screenshot("11-empty-desktop")
+
+    wait_for_new_log_line(machine, POWER_OFF_LOG_LINE, "an idle session powers its display off after GNOME's blank screen delay")
+    machine.save_screenshot("12-display-powered-off")
+    power_ons_so_far = machine.serial_output().count(POWER_ON_LOG_LINE)
+    machine.press_keys("shift")
+    wait_for_screen(
+        machine,
+        "a key press powers the display back on with the desktop on it",
+        lambda screen: desktop_is_empty(screen) and machine.serial_output().count(POWER_ON_LOG_LINE) > power_ons_so_far,
+    )
+    wait_for_new_log_line(machine, SUSPEND_LOG_LINE, "an idle session asks systemd to suspend after GNOME's automatic suspend delay")
 
     machine.press_keys("meta_l-shift-e")
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS

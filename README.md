@@ -135,7 +135,7 @@ Idle follows GNOME's settings and picks up changes straight away:
 
 | Setting | Effect |
 | --- | --- |
-| `org.gnome.desktop.session idle-delay` | Seconds without input before the screen goes black. 0 means never. |
+| `org.gnome.desktop.session idle-delay` | Seconds without input before the screen goes black and, in a session, the displays power off, also while locked. 0 means never. |
 | `org.gnome.desktop.screensaver lock-enabled` | Whether going idle or suspending locks. |
 | `org.gnome.desktop.screensaver lock-delay` | Seconds between the screen going black and locking. Input in between cancels the lock. |
 | `org.gnome.desktop.lockdown disable-lock-screen` | Stops all locking. |
@@ -165,7 +165,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 - X11 windows get no title bar from the compositor, so an app that expects the window manager to draw one has none, and can only be moved and resized with Mod and the mouse, or the keyboard.
 - Screenshots and recordings use wlr-screencopy and shared memory. Recordings require `wf-recorder` and `ffmpeg`, and are saved in `Videos/Screencasts` without audio. Hardware H.264 encoding is used when VA-API supports it, with OpenH264 as a software fallback.
 - On a scaled display, X11 apps are drawn at scale 1 and stretched, so they look blurry.
-- Going idle only draws black: the monitors stay powered on. Apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
+- Apps that ask GNOME over D-Bus not to go idle aren't heard, only those using `idle-inhibit`.
 - An input method's candidate popup can't be clicked, and it isn't moved to stay on screen, so near the bottom of a monitor it can run off the edge. Pick candidates with the keyboard.
 - In a window, the desktop around it only reports where the pointer is, not how far it moved, so a locked pointer reports that movement but can't keep the desktop's own cursor still.
 - Wallpapers can be JPEG, PNG or WebP. Other formats, such as the JPEG XL default on Fedora, and GNOME's `.xml` slideshows leave a plain background.
@@ -201,7 +201,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Damage tracking, so only changed parts are redrawn
 - [ ] Changing the arrangement while running, through `wlr-output-management` or GNOME's Settings
 - [ ] Night light, through `wlr-gamma-control` or GNOME's color plugin
-- [ ] Powering displays off when idle
+- [x] Powering displays off when idle, in a session, and back on with the first key press or pointer movement
 - [ ] Direct scanout of fullscreen windows
 - [ ] Displays on a second GPU
 - [ ] HDR and `color-management`
@@ -282,7 +282,7 @@ Presentation feedback can be exercised with `python3 tests/nested_e2e.py --prese
 
 Screenshots and logs end up in `target/nested-e2e`. It unlocks by sending `swaylock` the signal it has for that. To go through your real password too, including one failed attempt, set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file holding it.
 
-`tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
+`tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It ends by leaving the session idle until the display powers off, waking it with a key, and waiting for the automatic suspend request. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
 
 ```sh
 cargo build --release

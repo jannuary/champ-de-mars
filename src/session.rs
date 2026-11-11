@@ -73,6 +73,7 @@ struct SessionDisplay {
     presentation_feedback: Option<smithay::desktop::utils::OutputPresentationFeedback>,
     idle_frame_callback_is_scheduled: bool,
     queued_frame_hides_desktop: bool,
+    is_powered_off: bool,
 }
 
 struct ConnectedDisplay {
@@ -241,6 +242,7 @@ fn connect_display(
         presentation_feedback: None,
         idle_frame_callback_is_scheduled: false,
         queued_frame_hides_desktop: false,
+        is_powered_off: false,
     })
 }
 
@@ -581,7 +583,22 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
 
     for display_index in 0..backend_ref.displays.len() {
         let display = &mut backend_ref.displays[display_index];
-        if !display.needs_redraw || display.page_flip_is_pending {
+        if display.is_powered_off && !desktop.displays_should_be_powered_off {
+            display.power_on();
+        }
+        if display.is_powered_off {
+            let output = display.output.clone();
+            desktop.note_blank_frame_shown(&output);
+            continue;
+        }
+        if display.page_flip_is_pending {
+            continue;
+        }
+        let shows_its_latest_frame = !display.needs_redraw;
+        if shows_its_latest_frame && desktop.displays_should_be_powered_off {
+            display.power_off();
+        }
+        if shows_its_latest_frame {
             continue;
         }
         display.needs_redraw = false;
@@ -640,6 +657,21 @@ fn schedule_idle_frame_callbacks(
 }
 
 impl SessionDisplay {
+    fn power_off(&mut self) {
+        match self.scanout_surface.surface().clear() {
+            Ok(()) => tracing::info!("powered {} off while idle", self.name),
+            Err(power_error) => tracing::warn!("failed to power {} off: {power_error}", self.name),
+        }
+        self.is_powered_off = true;
+    }
+
+    fn power_on(&mut self) {
+        tracing::info!("powering {} back on", self.name);
+        self.is_powered_off = false;
+        self.needs_redraw = true;
+        self.scanout_surface.reset_buffers();
+    }
+
     fn frame_interval(&self) -> Duration {
         let refresh_millihertz = self
             .output
@@ -669,6 +701,7 @@ impl SessionBackend {
         }
         for display in &mut self.displays {
             display.scanout_surface.reset_buffers();
+            display.is_powered_off = false;
         }
         self.session_is_active = true;
     }

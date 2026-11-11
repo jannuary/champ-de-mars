@@ -227,6 +227,7 @@ impl Desktop {
         self.last_user_activity = Instant::now();
         self.idle_lock_was_attempted = false;
         self.idle_sleep_was_attempted = false;
+        self.wake_displays();
         self.show_screen_blanked_by_idle_again();
     }
 
@@ -255,6 +256,13 @@ impl Desktop {
         }
     }
 
+    fn wake_displays(&mut self) {
+        if self.displays_should_be_powered_off {
+            self.displays_should_be_powered_off = false;
+            self.redraw_requested = true;
+        }
+    }
+
     fn show_screen_blanked_by_idle_again(&mut self) {
         if self.screen_is_blanked_by_idle {
             self.screen_is_blanked_by_idle = false;
@@ -269,14 +277,19 @@ impl Desktop {
         }
         let idle_time = self.last_user_activity.elapsed();
         self.sleep_if_idle_long_enough(idle_time);
-        if self.session_is_locked() {
-            return;
-        }
         let Some(blank_screen_after) = self.idle_settings.blank_screen_after else {
+            self.wake_displays();
             self.show_screen_blanked_by_idle_again();
             return;
         };
         if idle_time < blank_screen_after {
+            return;
+        }
+        if !self.displays_should_be_powered_off {
+            self.displays_should_be_powered_off = true;
+            self.redraw_requested = true;
+        }
+        if self.session_is_locked() {
             return;
         }
         let lock_is_due = self.idle_settings.lock_is_enabled

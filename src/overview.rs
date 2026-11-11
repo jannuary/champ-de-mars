@@ -347,7 +347,10 @@ pub fn load_icon(application_id: &str, wayland_display: &std::ffi::OsStr) -> Opt
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     application_id.hash(&mut hasher);
-    let path = std::env::temp_dir().join(format!(
+    let private_directory = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = private_directory.join(format!(
         "champ-overview-icon-{}-{}.png",
         std::process::id(),
         hasher.finish()

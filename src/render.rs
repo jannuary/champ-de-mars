@@ -704,7 +704,7 @@ fn without_panel_pieces_unless(
         .collect()
 }
 
-fn clear_color(desktop: &Desktop) -> [f32; 4] {
+pub fn clear_color(desktop: &Desktop) -> [f32; 4] {
     match desktop.desktop_is_hidden() {
         true => HIDDEN_DESKTOP_COLOR,
         false => BACKGROUND_COLOR,
@@ -1180,24 +1180,6 @@ pub fn desktop_elements(
         .chain(layers_below)
         .chain(wallpaper_element.map(DesktopElement::from))
         .collect())
-}
-
-pub fn render_desktop<'tracker>(
-    desktop: &mut Desktop,
-    output: &Output,
-    renderer: &mut GlesRenderer,
-    framebuffer: &mut GlesTarget<'_>,
-    buffer_age: usize,
-    damage_tracker: &'tracker mut OutputDamageTracker,
-) -> Result<RenderOutputResult<'tracker>, DamageError<GlesError>> {
-    let elements_front_to_back = desktop_elements(desktop, output, renderer, true)?;
-    damage_tracker.render_output(
-        renderer,
-        framebuffer,
-        buffer_age,
-        &elements_front_to_back,
-        clear_color(desktop),
-    )
 }
 
 pub fn render_monitors_side_by_side<'tracker>(

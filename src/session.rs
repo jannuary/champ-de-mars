@@ -6,11 +6,15 @@ use smithay::{
             Fourcc,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
-        drm::{DrmDevice, DrmDeviceFd, DrmEvent, GbmBufferedSurface},
+        drm::{
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, VrrSupport,
+            compositor::{DrmCompositor, FrameFlags, PrimaryPlaneElement},
+            exporter::gbm::GbmFramebufferExporter,
+        },
         egl::{EGLContext, EGLDisplay},
         input::{InputEvent, KeyState, KeyboardKeyEvent},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{Bind, damage::OutputDamageTracker, gles::GlesRenderer},
+        renderer::gles::GlesRenderer,
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
@@ -29,13 +33,13 @@ use smithay::{
 };
 
 use crate::{
+    gamma_control::GammaRamps,
     monitor_config::{
         ModeSetting, MonitorConfiguration, configuration_for, read_gnome_monitor_configurations,
     },
-    gamma_control::GammaRamps,
     output_management::{DisplayMode, DisplayUse, KnownDisplay},
     panel::refresh_panel_styles,
-    render::{advertise_dmabuf_support, render_desktop, send_frame_callbacks},
+    render::{advertise_dmabuf_support, clear_color, desktop_elements, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
     screenshot::{freeze_screen_if_requested, save_pending_screenshot},
     state::{AfterDispatch, Desktop},
@@ -48,10 +52,13 @@ const UNSCALED: f64 = 1.0;
 const MILLIHERTZ_PER_HERTZ: f64 = 1000.0;
 const FALLBACK_REFRESH_MILLIHERTZ: f64 = 60_000.0;
 const NO_USER_DATA: () = ();
+const WAYS_TO_PUT_A_FRAME_ON_SCREEN: FrameFlags =
+    FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT.union(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
 const ONLY_KEY_PRESSED_ON_SEAT: u32 = 1;
 const NO_KEY_PRESSED_ON_SEAT: u32 = 0;
 
-type ScanoutSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>;
+type ScanoutSurface =
+    DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
 
 struct SessionBackend {
     drm_device: DrmDevice,
@@ -70,7 +77,6 @@ struct SessionDisplay {
     drm_mode: smithay::reexports::drm::control::Mode,
     output_global: GlobalId,
     scanout_surface: ScanoutSurface,
-    damage_tracker: OutputDamageTracker,
     output: Output,
     needs_redraw: bool,
     page_flip_is_pending: bool,
@@ -78,6 +84,7 @@ struct SessionDisplay {
     idle_frame_callback_is_scheduled: bool,
     queued_frame_hides_desktop: bool,
     is_powered_off: bool,
+    can_vary_its_refresh_rate: bool,
 }
 
 struct ConnectedDisplay {
@@ -224,17 +231,30 @@ fn connect_display(
         gbm_device.clone(),
         GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
     );
-    let scanout_surface = GbmBufferedSurface::new(
+    let output = new_output(&connected_display);
+    let node_whose_buffers_can_be_scanned_out = DrmNode::from_dev_id(drm_device.device_id()).ok();
+    let scanout_surface = DrmCompositor::new(
+        &output,
         drm_surface,
+        None,
         allocator,
-        &SCANOUT_COLOR_FORMATS,
+        GbmFramebufferExporter::new(gbm_device.clone(), node_whose_buffers_can_be_scanned_out),
+        SCANOUT_COLOR_FORMATS,
         renderer
             .egl_context()
             .dmabuf_render_formats()
             .iter()
             .copied(),
-    )?;
-    let (output, output_global) = create_output(desktop, &connected_display);
+        drm_device.cursor_size(),
+        Some(gbm_device.clone()),
+    )
+    .map_err(|compositor_error| format!("{compositor_error:?}"))?;
+    let output_global = output.create_global::<Desktop>(&desktop.display_handle);
+    desktop.add_monitor(&output, connected_display.location);
+    let can_vary_its_refresh_rate = matches!(
+        scanout_surface.vrr_supported(connected_display.connector.handle()),
+        Ok(VrrSupport::Supported)
+    );
     let gamma_ramp_size = drm_device
         .device_fd()
         .get_crtc(connected_display.crtc)
@@ -248,7 +268,6 @@ fn connect_display(
         drm_mode: connected_display.drm_mode,
         output_global,
         scanout_surface,
-        damage_tracker: OutputDamageTracker::from_output(&output),
         output,
         needs_redraw: true,
         page_flip_is_pending: false,
@@ -256,6 +275,7 @@ fn connect_display(
         idle_frame_callback_is_scheduled: false,
         queued_frame_hides_desktop: false,
         is_powered_off: false,
+        can_vary_its_refresh_rate,
     })
 }
 
@@ -332,7 +352,6 @@ fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop)
                 Some(plan.location),
             );
             desktop.space.map_output(&display.output, plan.location);
-            display.damage_tracker = OutputDamageTracker::from_output(&display.output);
             display.needs_redraw = true;
             continue;
         }
@@ -558,10 +577,7 @@ fn is_key_change_of_one_device_only(input_event: &InputEvent<LibinputInputBacken
     }
 }
 
-fn create_output(
-    desktop: &mut Desktop,
-    connected_display: &ConnectedDisplay,
-) -> (Output, GlobalId) {
+fn new_output(connected_display: &ConnectedDisplay) -> Output {
     let connector = &connected_display.connector;
     let (width_millimeters, height_millimeters) = connector.size().unwrap_or((0, 0));
     let output = Output::new(
@@ -573,17 +589,14 @@ fn create_output(
             model: "session".to_string(),
         },
     );
-    let location = connected_display.location;
-    let output_global = output.create_global::<Desktop>(&desktop.display_handle);
     output.change_current_state(
         Some(connected_display.mode),
         Some(connected_display.transform),
         Some(OutputScale::Fractional(connected_display.scale)),
-        Some(location),
+        Some(connected_display.location),
     );
     output.set_preferred(connected_display.mode);
-    desktop.add_monitor(&output, location);
-    (output, output_global)
+    output
 }
 
 fn handle_page_flip(
@@ -736,8 +749,22 @@ fn schedule_idle_frame_callbacks(
 }
 
 impl SessionDisplay {
+    fn vary_refresh_rate_only_for_fullscreen(&mut self, shows_fullscreen_window: bool) {
+        let should_vary = shows_fullscreen_window && self.can_vary_its_refresh_rate;
+        if self.scanout_surface.vrr_enabled() == should_vary {
+            return;
+        }
+        if let Err(vrr_error) = self.scanout_surface.use_vrr(should_vary) {
+            tracing::warn!(
+                "failed to switch variable refresh rate on {}: {vrr_error:?}",
+                self.name
+            );
+            self.can_vary_its_refresh_rate = false;
+        }
+    }
+
     fn power_off(&mut self) {
-        match self.scanout_surface.surface().clear() {
+        match self.scanout_surface.clear() {
             Ok(()) => tracing::info!("powered {} off while idle", self.name),
             Err(power_error) => tracing::warn!("failed to power {} off: {power_error}", self.name),
         }
@@ -778,12 +805,17 @@ impl SessionBackend {
             let ramps = change
                 .ramps
                 .unwrap_or_else(|| GammaRamps::unchanged_colors(ramp_size));
-            let applied =
-                self.drm_device_fd
-                    .set_gamma(controlled_display.crtc, &ramps.red, &ramps.green, &ramps.blue);
+            let applied = self.drm_device_fd.set_gamma(
+                controlled_display.crtc,
+                &ramps.red,
+                &ramps.green,
+                &ramps.blue,
+            );
             if let Err(gamma_error) = applied {
-                tracing::warn!("failed to set the colors of {}: {gamma_error}",
-                    controlled_display.name);
+                tracing::warn!(
+                    "failed to set the colors of {}: {gamma_error}",
+                    controlled_display.name
+                );
             }
         }
     }
@@ -818,30 +850,38 @@ impl SessionBackend {
         desktop: &mut Desktop,
     ) -> Result<bool, Box<dyn Error>> {
         let display = &mut self.displays[display_index];
-        let (mut dmabuf, buffer_age) = display.scanout_surface.next_buffer()?;
-        let mut framebuffer = self.renderer.bind(&mut dmabuf)?;
-        let render_result = render_desktop(
-            desktop,
-            &display.output,
-            &mut self.renderer,
-            &mut framebuffer,
-            buffer_age as usize,
-            &mut display.damage_tracker,
-        )
-        .map_err(|render_error| format!("{render_error:?}"))?;
+        let shows_fullscreen_window = desktop.monitors.iter().any(|monitor| {
+            monitor.output == display.output && monitor.active_workspace().is_fullscreen()
+        });
+        display.vary_refresh_rate_only_for_fullscreen(shows_fullscreen_window);
+        let elements_front_to_back =
+            desktop_elements(desktop, &display.output, &mut self.renderer, true)
+                .map_err(|render_error| format!("{render_error:?}"))?;
+        let render_result = display
+            .scanout_surface
+            .render_frame(
+                &mut self.renderer,
+                &elements_front_to_back,
+                clear_color(desktop),
+                WAYS_TO_PUT_A_FRAME_ON_SCREEN,
+            )
+            .map_err(|render_error| format!("{render_error:?}"))?;
 
-        let Some(damage) = render_result.damage.cloned() else {
-            crate::presentation::take_feedback(desktop, &display.output, &render_result.states)
-                .discarded();
-            return Ok(false);
-        };
-        let feedback =
+        let mut feedback =
             crate::presentation::take_feedback(desktop, &display.output, &render_result.states);
-        let sync_point = render_result.sync.clone();
-        drop(framebuffer);
+        if render_result.is_empty {
+            feedback.discarded();
+            return Ok(false);
+        }
+        if render_result.needs_sync()
+            && let PrimaryPlaneElement::Swapchain(composited) = &render_result.primary_element
+        {
+            composited.sync.wait()?;
+        }
         display
             .scanout_surface
-            .queue_buffer(Some(sync_point), Some(damage), NO_USER_DATA)?;
+            .queue_frame(NO_USER_DATA)
+            .map_err(|queue_error| format!("{queue_error:?}"))?;
         display.presentation_feedback = Some(feedback);
         display.queued_frame_hides_desktop = desktop.session_is_locked();
         Ok(true)

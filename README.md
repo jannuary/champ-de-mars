@@ -157,6 +157,7 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 ## Limitations
 
 - A session only uses displays on the primary GPU. Displays can be plugged in and out while it runs; windows on an unplugged display move to another one. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1. Changing the arrangement in GNOME's Settings while this session runs isn't possible; it's read when displays change. An arrangement chosen with a `wlr-output-management` tool isn't saved: it lasts until the compositor exits or a display is plugged in or out.
+- Night light, direct scanout, the hardware cursor plane and variable refresh rate were written without hardware to try them on. The session test's virtual display has no gamma table, no variable refresh and no accelerated clients, so it only shows that the rest of the session still works with them in place.
 - Retiling is instant except when swapping mosaic windows, opening or closing one, or dropping one back, when the other windows glide.
 - From MosaicWM, there are no per-workspace toggles yet.
 - Miniatures have no app icon, and only a click brings one back, not resting the pointer on it. They don't shrink below 256 pixels to make more room.
@@ -190,7 +191,8 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `single-pixel-buffer`, `alpha-modifier`, `content-type`
 - [ ] `linux-drm-syncobj` explicit sync, which the NVIDIA driver needs
 - [x] `fifo` and `commit-timing`. Commits held by them are let through once per frame, also for windows that aren't shown
-- [ ] `tearing-control` and variable refresh rate
+- [x] Variable refresh rate, switched on while a display shows a fullscreen window and the display supports it
+- [ ] `tearing-control`. Smithay 0.7 can't flip a display without waiting for its refresh
 - [x] `xdg-toplevel-icon`, shown in the overview, and `xdg-system-bell`, which plays the theme's bell sound with `canberra-gtk-play`
 
 ### Displays
@@ -200,9 +202,9 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Fractional scaling with sharp text and cursors
 - [x] Damage tracking, so only changed parts are redrawn
 - [x] Changing the arrangement while running, through `wlr-output-management`: mode, position, scale, rotation and turning displays off, with tools such as `wlr-randr`, `kanshi` and `wdisplays`. GNOME's Settings can't do it
-- [ ] Night light, through `wlr-gamma-control` or GNOME's color plugin
+- [x] Night light, through `wlr-gamma-control` in a session, for tools such as `wlsunset` and `gammastep`. GNOME's own night light setting isn't followed
 - [x] Powering displays off when idle, in a session, and back on with the first key press or pointer movement
-- [ ] Direct scanout of fullscreen windows
+- [x] Direct scanout of fullscreen windows, and the cursor on its own hardware plane
 - [ ] Displays on a second GPU
 - [ ] HDR and `color-management`
 - [ ] `drm-lease`, for VR headsets

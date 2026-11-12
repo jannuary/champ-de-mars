@@ -416,11 +416,7 @@ impl Desktop {
             None => self.keep_pointer_on_a_monitor(previous_location + delta),
         };
         let pointer_is_locked = matches!(constraint, Some(PointerConstraintEffect::Locked));
-        let under = if self.capture_picker_open && !self.session_is_locked() {
-            self.capture_picker_surface_under(location)
-        } else {
-            self.surface_under(location)
-        };
+        let under = self.pointer_target_under(location);
 
         let motion_event = MotionEvent {
             location,
@@ -438,14 +434,32 @@ impl Desktop {
         };
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
+        self.follow_pointer_motion(location);
+    }
+
+    fn pointer_target_under(
+        &self,
+        location: Point<f64, Logical>,
+    ) -> Option<(
+        smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+        Point<f64, Logical>,
+    )> {
+        if self.capture_picker_open && !self.session_is_locked() {
+            return self.capture_picker_surface_under(location);
+        }
+        self.surface_under(location)
+    }
+
+    fn follow_pointer_motion(&mut self, location: Point<f64, Logical>) {
         self.refresh_pointer_constraint();
         self.apply_window_resize();
-        if !self.capture_picker_open && !self.is_selecting_region() {
-            self.check_hot_spots(location);
-            self.follow_pointer_in_overview(location);
-        }
         if self.is_selecting_region() {
             self.redraw_requested = true;
+            return;
+        }
+        if !self.capture_picker_open {
+            self.check_hot_spots(location);
+            self.follow_pointer_in_overview(location);
         }
     }
 
@@ -491,22 +505,10 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: time_milliseconds,
         };
-        let under = if self.capture_picker_open && !self.session_is_locked() {
-            self.capture_picker_surface_under(location)
-        } else {
-            self.surface_under(location)
-        };
+        let under = self.pointer_target_under(location);
         pointer.motion(self, under, &motion_event);
         pointer.frame(self);
-        self.refresh_pointer_constraint();
-        self.apply_window_resize();
-        if !self.capture_picker_open && !self.is_selecting_region() {
-            self.check_hot_spots(location);
-            self.follow_pointer_in_overview(location);
-        }
-        if self.is_selecting_region() {
-            self.redraw_requested = true;
-        }
+        self.follow_pointer_motion(location);
     }
 
     fn process_pointer_button<Backend: InputBackend>(

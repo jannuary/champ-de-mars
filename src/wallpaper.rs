@@ -95,9 +95,7 @@ fn read_gnome_wallpaper() -> Result<Wallpaper, Box<dyn Error>> {
 }
 
 fn decode_with_glycin(picture_path: &std::path::Path) -> Option<image::RgbaImage> {
-    let private_directory = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let private_directory = crate::logging::runtime_directory();
     let pixels_path = private_directory.join(format!(
         "champ-de-mars-wallpaper-{}.rgba",
         std::process::id()

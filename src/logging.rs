@@ -67,3 +67,9 @@ pub fn log_panics() {
         );
     }));
 }
+
+pub fn runtime_directory() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}

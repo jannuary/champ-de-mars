@@ -26,9 +26,7 @@ fn crashed(status: ExitStatus) -> bool {
 }
 
 fn open_apps_file() -> PathBuf {
-    let runtime_directory = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let runtime_directory = crate::logging::runtime_directory();
     runtime_directory.join(format!("champ-de-mars-open-apps-{}", std::process::id()))
 }
 

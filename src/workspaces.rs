@@ -282,6 +282,12 @@ impl Workspace {
             .any(|window| tiling_mode(window) == TilingMode::Fullscreen)
     }
 
+    pub fn accepts_another(&self, window: &Window) -> bool {
+        !self.mosaic_order.iter().any(|held_window| {
+            held_window != window && tiling_mode(held_window).needs_whole_workspace()
+        })
+    }
+
     fn is_taken_by_one_window(&self) -> bool {
         self.mosaic_order
             .iter()

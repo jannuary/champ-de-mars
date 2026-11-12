@@ -209,7 +209,8 @@ impl Desktop {
         let location = self.seat.get_pointer().unwrap().current_location();
         let workspace = workspace_at(self, location);
         if press.is_dragging {
-            if let Some((monitor_index, workspace_index)) = workspace {
+            let accepting_workspace = self.workspace_accepting_drop_at(location, &press.window);
+            if let Some((monitor_index, workspace_index)) = accepting_workspace {
                 self.move_window_to_workspace_on(&press.window, monitor_index, workspace_index);
             }
             self.fit_workspaces(WORKSPACES_AROUND_THE_ACTIVE_ONE);
@@ -222,15 +223,28 @@ impl Desktop {
         self.focus_window(Some(&press.window));
     }
 
+    fn workspace_accepting_drop_at(
+        &self,
+        location: Point<f64, Logical>,
+        window: &Window,
+    ) -> Option<(usize, usize)> {
+        let (monitor_index, workspace_index) = workspace_at(self, location)?;
+        self.monitors[monitor_index].workspaces[workspace_index]
+            .accepts_another(window)
+            .then_some((monitor_index, workspace_index))
+    }
+
     pub fn overview_drop_target_on(
         &self,
         output: &smithay::output::Output,
     ) -> Option<Rectangle<i32, Logical>> {
-        self.overview_window_press
+        let press = self
+            .overview_window_press
             .as_ref()
             .filter(|press| press.is_dragging)?;
         let pointer = self.seat.get_pointer()?.current_location();
-        let (monitor_index, workspace_index) = workspace_at(self, pointer)?;
+        let (monitor_index, workspace_index) =
+            self.workspace_accepting_drop_at(pointer, &press.window)?;
         if self.monitors[monitor_index].output != *output {
             return None;
         }

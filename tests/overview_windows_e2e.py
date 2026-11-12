@@ -24,6 +24,8 @@ EDITOR_ICON_PENCIL_MINIMUM_RED = 200
 EDITOR_ICON_PENCIL_GREEN_RANGE = range(60, 170)
 EDITOR_ICON_PENCIL_MAXIMUM_BLUE = 90
 SECOND_WINDOW_MINIMUM_COVERED_RATIO = 0.05
+MAXIMIZED_WINDOW_MAXIMUM_WALLPAPER_RATIO = 0.05
+FIRST_OF_THREE_WORKSPACES_WHEN_FITTED_CENTER = (144, 379)
 
 
 def dimmed_wallpaper() -> tuple[int, ...]:
@@ -181,4 +183,37 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
     scenario.wait_for_settled(
         "the dragged window is on the next workspace",
         lambda screen: desktop.shows_window(screen, desktop.LEFT_MONITOR),
+    )
+
+    desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_UP)
+    maximized = scenario.wait_for_settled(
+        "the editor is maximized on its workspace",
+        lambda screen: desktop.wallpaper_ratio(screen, desktop.LEFT_MONITOR) < MAXIMIZED_WINDOW_MAXIMUM_WALLPAPER_RATIO,
+    )
+    desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_RETURN)
+    scenario.wait_for_settled(
+        "a new window can't share a workspace with a maximized one, so it opens on the next",
+        lambda screen: not desktop.monitor_matches(maximized, screen, desktop.LEFT_MONITOR)
+        and desktop.shows_window(screen, desktop.LEFT_MONITOR),
+    )
+    desktop.move_pointer(POINTER_AWAY_FROM_THE_WINDOWS)
+    desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_O)
+    overview = scenario.wait_for_settled(
+        "the overview shows the new window, with the maximized editor's workspace to its left",
+        lambda screen: len(thumbnails(screen)) == 1,
+    )
+
+    new_window = thumbnails(overview)[0]
+    desktop.move_pointer(desktop.center_of(new_window))
+    desktop.send_pointer_button("PRESSED")
+    desktop.move_pointer_in_steps(desktop.center_of(new_window), FIRST_OF_THREE_WORKSPACES_WHEN_FITTED_CENTER)
+    scenario.wait_for_settled(
+        "the window is dragged over the maximized editor's workspace",
+        lambda screen: not is_wallpaper(screen.getpixel(FIRST_OF_THREE_WORKSPACES_WHEN_FITTED_CENTER)),
+    )
+    desktop.send_pointer_button("RELEASED")
+    desktop.move_pointer(POINTER_AWAY_FROM_THE_WINDOWS)
+    scenario.wait_for_settled(
+        "a workspace with a maximized window refuses the drop and the window goes back",
+        lambda screen: thumbnails(screen) == [new_window],
     )

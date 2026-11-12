@@ -177,6 +177,37 @@ pub struct WorkspaceSlide {
     pub started_at: Instant,
     pub direction: i32,
     pub outgoing_windows: Vec<OutgoingWindow>,
+    pub starting_progress: f64,
+    pub held_by_fingers_at: Option<f64>,
+}
+
+impl WorkspaceSlide {
+    fn elapsed_fraction(&self) -> f64 {
+        let remaining_duration =
+            WORKSPACE_SLIDE_DURATION.as_secs_f64() * (1.0 - self.starting_progress);
+        if remaining_duration <= 0.0 {
+            return 1.0;
+        }
+        (self.started_at.elapsed().as_secs_f64() / remaining_duration).min(1.0)
+    }
+
+    pub fn progress(&self) -> f64 {
+        if let Some(held_progress) = self.held_by_fingers_at {
+            return held_progress;
+        }
+        let eased = 1.0 - (1.0 - self.elapsed_fraction()).powi(3);
+        self.starting_progress + (1.0 - self.starting_progress) * eased
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.held_by_fingers_at.is_none() && self.elapsed_fraction() >= 1.0
+    }
+
+    pub fn let_go_from(&mut self, progress: f64) {
+        self.held_by_fingers_at = None;
+        self.starting_progress = progress;
+        self.started_at = Instant::now();
+    }
 }
 
 pub struct OutgoingWindow {
@@ -559,6 +590,8 @@ impl Desktop {
             started_at: Instant::now(),
             direction,
             outgoing_windows,
+            starting_progress: 0.0,
+            held_by_fingers_at: None,
         });
         for window in &monitor.workspaces[monitor.active_workspace_index].windows_bottom_to_top {
             window.set_activate(false);

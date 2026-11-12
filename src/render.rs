@@ -44,7 +44,7 @@ use crate::{
         SpawnAppearance, closing_appearance, miniature_region, rubber_band_frame,
         rubber_band_is_moving, spawn_animation_is_running, spawn_appearance, tiling_mode,
     },
-    workspaces::WORKSPACE_SLIDE_DURATION,
+    workspaces::WorkspaceSlide,
 };
 
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
@@ -944,7 +944,7 @@ pub fn desktop_elements(
             if monitor
                 .workspace_slide
                 .as_ref()
-                .is_some_and(|slide| slide.started_at.elapsed() < WORKSPACE_SLIDE_DURATION)
+                .is_some_and(|slide| !slide.is_finished())
             {
                 desktop.redraw_requested = true;
             } else {
@@ -1043,13 +1043,8 @@ pub fn desktop_elements(
         .iter()
         .find(|monitor| monitor.output == *output);
     let slide = monitor.and_then(|monitor| monitor.workspace_slide.as_ref());
-    let progress = slide
-        .map(|slide| {
-            (slide.started_at.elapsed().as_secs_f64() / WORKSPACE_SLIDE_DURATION.as_secs_f64())
-                .min(1.0)
-        })
-        .unwrap_or(1.0);
-    let eased = 1.0 - (1.0 - progress).powi(3);
+    let eased = slide.map_or(1.0, WorkspaceSlide::progress);
+    let slide_is_finished = slide.is_none_or(WorkspaceSlide::is_finished);
     let direction = slide.map_or(0, |slide| slide.direction);
     let physical_width = output_geometry.size.w as f64 * output_scale(output).x;
     let incoming_offset = (direction as f64 * physical_width * (1.0 - eased)).round() as i32;
@@ -1190,7 +1185,7 @@ pub fn desktop_elements(
         .into_iter()
         .filter_map(|element| wrap(element, incoming_offset))
         .collect();
-    if let Some(slide) = slide.filter(|_| progress < 1.0) {
+    if let Some(slide) = slide.filter(|_| !slide_is_finished) {
         let outgoing_windows = slide
             .outgoing_windows
             .iter()
@@ -1236,13 +1231,13 @@ pub fn desktop_elements(
     if swap_animation_active || drag_animation_active || window_is_animating {
         desktop.redraw_requested = true;
     }
-    if (progress >= 1.0 || !swap_animation_active)
+    if (slide_is_finished || !swap_animation_active)
         && let Some(monitor) = desktop
             .monitors
             .iter_mut()
             .find(|monitor| monitor.output == *output)
     {
-        if progress >= 1.0 {
+        if slide_is_finished {
             monitor.workspace_slide = None;
         }
         if !swap_animation_active {

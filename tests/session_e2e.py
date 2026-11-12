@@ -12,6 +12,8 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from virtual_touchpad import COMMAND_PIPE, PLAYLIST
+
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 COMPOSITOR_BINARY = REPOSITORY_ROOT / "target" / "release" / "champ-de-mars"
 ARTIFACTS_DIRECTORY = REPOSITORY_ROOT / "target" / "e2e"
@@ -68,6 +70,7 @@ OUTPUT_ARRANGEMENT_CLIENT = REPOSITORY_ROOT / "tests" / "output_arrangement_clie
 SMALLER_MODE_WIDTH = 1024
 SMALLER_MODE_HEIGHT = 768
 GNOME_DISPLAY_SETTINGS_CLIENT = REPOSITORY_ROOT / "tests" / "gnome_display_settings_client.js"
+VIRTUAL_TOUCHPAD = REPOSITORY_ROOT / "tests" / "virtual_touchpad.py"
 LARGER_SCALE = 2
 UNSCALED = 1
 GNOME_SETTINGS_SAVED_LOG_LINE = f"GNOME display settings saved scale {UNSCALED} and kept 1 other arrangement"
@@ -213,7 +216,7 @@ sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
 sleep-inactive-ac-type='suspend'
 
 [org/gnome/settings-daemon/plugins/media-keys]
-custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/']
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad/']
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode]
 name='smaller mode'
@@ -234,6 +237,11 @@ command='gjs {GNOME_DISPLAY_SETTINGS_CLIENT} {UNSCALED}'
 name='crash the compositor'
 binding='<Super>F6'
 command='pkill --signal ABRT --newest --exact {COMPOSITOR_BINARY.name}'
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad]
+name='play the next touchpad swipe'
+binding='<Super>F5'
+command='sh -c "echo next > {COMMAND_PIPE}"'
 """)
 
     (systemd_directory / "champ-de-mars-under-test.service").write_text(f"""
@@ -267,8 +275,20 @@ ExecStopPost=+/bin/sh -c 'echo COMPOSITOR_EXIT_STATUS=$$EXIT_STATUS > /dev/ttyS0
 [Install]
 WantedBy=multi-user.target
 """)
+    (systemd_directory / "champ-de-mars-e2e-touchpad.service").write_text(f"""
+[Unit]
+Before=champ-de-mars-under-test.service
+
+[Service]
+ExecStart=/usr/bin/python3 {VIRTUAL_TOUCHPAD}
+StandardOutput=file:/dev/ttyS0
+StandardError=inherit
+""")
     wants_directory = systemd_directory / "multi-user.target.wants"
     wants_directory.mkdir()
+    (wants_directory / "champ-de-mars-e2e-touchpad.service").symlink_to(
+        "/etc/systemd/system/champ-de-mars-e2e-touchpad.service"
+    )
     (wants_directory / "champ-de-mars-under-test.service").symlink_to(
         "/etc/systemd/system/champ-de-mars-under-test.service"
     )
@@ -432,8 +452,9 @@ def wait_for_settled_screen(machine: VirtualMachine, description: str, condition
 RESTART_AFTER_CRASH_LOG_LINE = "the compositor crashed (signal: 6 (SIGABRT)"
 
 
-def wait_for_new_log_line(machine: VirtualMachine, log_line: str, description: str) -> None:
-    lines_so_far = machine.serial_output().count(log_line)
+def wait_for_new_log_line(machine: VirtualMachine, log_line: str, description: str, lines_so_far: int | None = None) -> None:
+    if lines_so_far is None:
+        lines_so_far = machine.serial_output().count(log_line)
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
     while machine.serial_output().count(log_line) == lines_so_far:
         if time.monotonic() > deadline:
@@ -471,6 +492,55 @@ def click_until_calculator_reacts(machine: VirtualMachine, calculator_screen: Sc
             return wait_for_settled_screen(machine, "the calculator reacted to the click", window_is_maximized)
     machine.save_screenshot("failure")
     raise TimeoutError("clicking across the calculator never changed it")
+
+
+def play_next_touchpad_swipe(machine: VirtualMachine, swipe_name: str) -> None:
+    log_line = f"the e2e touchpad played {swipe_name}"
+    lines_so_far = machine.serial_output().count(log_line)
+    machine.press_keys("meta_l-f5")
+    wait_for_new_log_line(machine, log_line, f"the virtual touchpad plays {swipe_name}", lines_so_far)
+
+
+def differs_from(screen: Screen, *others: Screen) -> bool:
+    return all(screen.difference_ratio(other) > SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO for other in others)
+
+
+def check_touchpad_swipes(machine: VirtualMachine, mosaic_screen: Screen) -> None:
+    def shows_the_mosaic(screen: Screen) -> bool:
+        return screen.difference_ratio(mosaic_screen) <= SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO
+
+    play_next_touchpad_swipe(machine, "up")
+    overview_screen = wait_for_settled_screen(
+        machine, "a quick three-finger swipe up opens the overview", lambda screen: differs_from(screen, mosaic_screen)
+    )
+    machine.save_screenshot("6a-overview-swiped-open")
+    play_next_touchpad_swipe(machine, "down")
+    wait_for_settled_screen(machine, "a quick three-finger swipe down closes the overview", shows_the_mosaic)
+
+    play_next_touchpad_swipe(machine, "hold-partway-up")
+    wait_for_settled_screen(
+        machine,
+        "fingers resting partway up hold the overview half open",
+        lambda screen: differs_from(screen, mosaic_screen, overview_screen),
+    )
+    machine.save_screenshot("6b-overview-held-partway")
+    play_next_touchpad_swipe(machine, "lift")
+    wait_for_settled_screen(machine, "lifting resting fingers short of halfway lets the overview fall back closed", shows_the_mosaic)
+
+    play_next_touchpad_swipe(machine, "hold-partway-left")
+    wait_for_settled_screen(
+        machine,
+        "fingers resting partway left hold the next workspace partly slid in",
+        lambda screen: differs_from(screen, mosaic_screen) and not desktop_is_empty(screen),
+    )
+    machine.save_screenshot("6c-workspace-held-partway")
+    play_next_touchpad_swipe(machine, "lift")
+    wait_for_settled_screen(machine, "lifting resting fingers short of halfway slides the calculator back", shows_the_mosaic)
+
+    play_next_touchpad_swipe(machine, "left")
+    wait_for_settled_screen(machine, "a quick three-finger swipe left goes to the empty next workspace", desktop_is_empty)
+    play_next_touchpad_swipe(machine, "right")
+    wait_for_settled_screen(machine, "a quick three-finger swipe right comes back to the calculator", shows_the_mosaic)
 
 
 def run_scenario(machine: VirtualMachine) -> None:
@@ -513,6 +583,7 @@ def run_scenario(machine: VirtualMachine) -> None:
     machine.press_keys("meta_l-down")
     mosaic_screen = wait_for_settled_screen(machine, "Super+Down brings the calculator back to the mosaic", shows_windows_in_the_mosaic)
     machine.save_screenshot("6-calculator-restored")
+    check_touchpad_swipes(machine, mosaic_screen)
 
     machine.press_keys("meta_l-ret")
     two_windows_screen = wait_for_settled_screen(

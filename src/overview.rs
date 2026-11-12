@@ -23,18 +23,31 @@ pub struct OverviewTransition {
     pub started_at: std::time::Instant,
     pub initial_progress: f64,
     pub target_progress: f64,
+    pub held_by_fingers: bool,
 }
 
 impl OverviewTransition {
+    pub fn held_by_fingers_at(progress: f64) -> Self {
+        Self {
+            started_at: std::time::Instant::now(),
+            initial_progress: progress,
+            target_progress: progress,
+            held_by_fingers: true,
+        }
+    }
+
     fn duration(&self) -> f64 {
         OVERVIEW_TRANSITION.as_secs_f64() * (self.target_progress - self.initial_progress).abs()
     }
 
     pub fn is_finished(&self) -> bool {
-        self.started_at.elapsed().as_secs_f64() >= self.duration()
+        !self.held_by_fingers && self.started_at.elapsed().as_secs_f64() >= self.duration()
     }
 
     pub fn progress(&self) -> f64 {
+        if self.held_by_fingers {
+            return self.initial_progress;
+        }
         if self.is_finished() {
             return self.target_progress;
         }
@@ -122,6 +135,7 @@ impl Desktop {
             started_at: std::time::Instant::now(),
             initial_progress: progress,
             target_progress: if open { 1.0 } else { 0.0 },
+            held_by_fingers: false,
         });
         self.redraw_requested = true;
     }
@@ -145,11 +159,7 @@ pub fn workspace_regions(
     let height = (geometry.size.h - OVERVIEW_TOP_MARGIN - OVERVIEW_BOTTOM_MARGIN).max(1);
     let center = geometry.loc.x + (geometry.size.w - width) / 2;
     let slide_offset = monitor.workspace_slide.as_ref().map_or(0.0, |slide| {
-        let progress = (slide.started_at.elapsed().as_secs_f64()
-            / crate::workspaces::WORKSPACE_SLIDE_DURATION.as_secs_f64())
-        .min(1.0);
-        let eased = 1.0 - (1.0 - progress).powi(3);
-        slide.direction as f64 * (1.0 - eased)
+        slide.direction as f64 * (1.0 - slide.progress())
     });
     monitor
         .workspaces

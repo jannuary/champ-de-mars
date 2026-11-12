@@ -26,12 +26,56 @@ use smithay::{
 use crate::{state::Desktop, workspaces::WorkspaceTarget};
 
 const FINGERS_OF_A_DESKTOP_SWIPE: u32 = 3;
-const SWIPE_DISTANCE_PER_STEP: f64 = 120.0;
+const SWIPE_DISTANCE_TO_PICK_A_DIRECTION: f64 = 12.0;
+const SWIPE_DISTANCE_TO_OPEN_THE_OVERVIEW: f64 = 300.0;
+const SWIPE_DISTANCE_TO_CHANGE_WORKSPACE: f64 = 400.0;
+const HALFWAY: f64 = 0.5;
+const SWIPE_SPEED_THAT_DECIDES_ON_ITS_OWN: f64 = 4.0;
+const SWIPE_PAUSE_THAT_FORGETS_ITS_SPEED_MILLISECONDS: u32 = 100;
 const BUILT_IN_PANEL_CONNECTOR_PREFIX: &str = "eDP";
 
 #[derive(Default)]
 pub struct DesktopSwipe {
     travelled: Point<f64, Logical>,
+    last_delta: Point<f64, Logical>,
+    last_moved_at_milliseconds: u32,
+    follows: SwipeFollows,
+}
+
+impl DesktopSwipe {
+    fn delta_when_fingers_lifted(&self, lifted_at_milliseconds: u32) -> Point<f64, Logical> {
+        let resting = lifted_at_milliseconds.wrapping_sub(self.last_moved_at_milliseconds);
+        match resting > SWIPE_PAUSE_THAT_FORGETS_ITS_SPEED_MILLISECONDS {
+            true => Point::default(),
+            false => self.last_delta,
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+enum SwipeFollows {
+    #[default]
+    Undecided,
+    Nothing,
+    Overview {
+        starting_progress: f64,
+    },
+    Workspace {
+        monitor_index: usize,
+        original_index: usize,
+        direction: f64,
+    },
+}
+
+fn swiped_fraction(travelled_along_the_swipe: f64, distance_for_all_of_it: f64) -> f64 {
+    (travelled_along_the_swipe / distance_for_all_of_it).clamp(0.0, 1.0)
+}
+
+fn fingers_chose_to_finish(progress: f64, last_delta_along_the_swipe: f64) -> bool {
+    if last_delta_along_the_swipe.abs() >= SWIPE_SPEED_THAT_DECIDES_ON_ITS_OWN {
+        return last_delta_along_the_swipe > 0.0;
+    }
+    progress > HALFWAY
 }
 
 pub fn advertise_gesture_and_tablet_protocols(display_handle: &DisplayHandle) {
@@ -213,23 +257,126 @@ impl Desktop {
             return;
         };
         swipe.travelled += delta;
+        swipe.last_delta = delta;
+        swipe.last_moved_at_milliseconds = time_milliseconds;
+        if matches!(swipe.follows, SwipeFollows::Undecided) {
+            self.pick_what_the_swipe_follows();
+        }
+        self.follow_swipe();
+    }
+
+    fn pick_what_the_swipe_follows(&mut self) {
+        let Some(swipe) = self.desktop_swipe.as_ref() else {
+            return;
+        };
         let travelled = swipe.travelled;
-        let moved_mostly_sideways = travelled.x.abs() > travelled.y.abs();
-        let farthest = travelled.x.abs().max(travelled.y.abs());
-        if farthest < SWIPE_DISTANCE_PER_STEP {
+        if travelled.x.abs().max(travelled.y.abs()) < SWIPE_DISTANCE_TO_PICK_A_DIRECTION {
             return;
         }
-        swipe.travelled = Point::default();
-        match (moved_mostly_sideways, travelled.x < 0.0, travelled.y < 0.0) {
-            (true, true, _) => self.switch_workspace(WorkspaceTarget::Next),
-            (true, false, _) => self.switch_workspace(WorkspaceTarget::Previous),
-            (false, _, true) => self.set_overview_open(true),
-            (false, _, false) => self.set_overview_open(false),
+        let follows = match travelled.x.abs() > travelled.y.abs() {
+            true => self.start_following_workspace_swipe(travelled.x),
+            false => SwipeFollows::Overview {
+                starting_progress: self.overview_progress().clamp(0.0, 1.0),
+            },
+        };
+        if let Some(swipe) = self.desktop_swipe.as_mut() {
+            swipe.follows = follows;
+        }
+    }
+
+    fn start_following_workspace_swipe(&mut self, travelled_sideways: f64) -> SwipeFollows {
+        let target = match travelled_sideways < 0.0 {
+            true => WorkspaceTarget::Next,
+            false => WorkspaceTarget::Previous,
+        };
+        let monitor_index = self.monitor_index_under_pointer();
+        let original_index = self.monitors[monitor_index].active_workspace_index;
+        self.switch_workspace(target);
+        let monitor = &mut self.monitors[monitor_index];
+        let Some(slide) = monitor.workspace_slide.as_mut() else {
+            return SwipeFollows::Nothing;
+        };
+        if monitor.active_workspace_index == original_index {
+            return SwipeFollows::Nothing;
+        }
+        slide.held_by_fingers_at = Some(0.0);
+        SwipeFollows::Workspace {
+            monitor_index,
+            original_index,
+            direction: travelled_sideways.signum(),
+        }
+    }
+
+    fn follow_swipe(&mut self) {
+        let Some(swipe) = self.desktop_swipe.as_ref() else {
+            return;
+        };
+        let travelled = swipe.travelled;
+        match swipe.follows {
+            SwipeFollows::Undecided | SwipeFollows::Nothing => {}
+            SwipeFollows::Overview { starting_progress } => {
+                let opened_by_fingers = -travelled.y / SWIPE_DISTANCE_TO_OPEN_THE_OVERVIEW;
+                let progress = (starting_progress + opened_by_fingers).clamp(0.0, 1.0);
+                self.overview_transition = Some(
+                    crate::overview::OverviewTransition::held_by_fingers_at(progress),
+                );
+            }
+            SwipeFollows::Workspace {
+                monitor_index,
+                direction,
+                ..
+            } => {
+                let progress =
+                    swiped_fraction(travelled.x * direction, SWIPE_DISTANCE_TO_CHANGE_WORKSPACE);
+                if let Some(slide) = self.monitors[monitor_index].workspace_slide.as_mut() {
+                    slide.held_by_fingers_at = Some(progress);
+                }
+            }
+        }
+        self.redraw_requested = true;
+    }
+
+    fn let_go_of_desktop_swipe(
+        &mut self,
+        swipe: DesktopSwipe,
+        cancelled: bool,
+        lifted_at_milliseconds: u32,
+    ) {
+        let last_delta = swipe.delta_when_fingers_lifted(lifted_at_milliseconds);
+        match swipe.follows {
+            SwipeFollows::Undecided | SwipeFollows::Nothing => {}
+            SwipeFollows::Overview { .. } => {
+                let progress = self.overview_progress();
+                let opens = fingers_chose_to_finish(progress, -last_delta.y);
+                self.set_overview_open(opens && !cancelled);
+            }
+            SwipeFollows::Workspace {
+                monitor_index,
+                original_index,
+                direction,
+            } => {
+                let Some(slide) = self.monitors[monitor_index].workspace_slide.as_mut() else {
+                    return;
+                };
+                let progress = slide.progress();
+                let changes = fingers_chose_to_finish(progress, last_delta.x * direction);
+                if changes && !cancelled {
+                    slide.let_go_from(progress);
+                    self.redraw_requested = true;
+                    return;
+                }
+                self.show_workspace(monitor_index, original_index);
+                if let Some(slide) = self.monitors[monitor_index].workspace_slide.as_mut() {
+                    slide.let_go_from(1.0 - progress);
+                }
+                self.redraw_requested = true;
+            }
         }
     }
 
     fn end_swipe(&mut self, cancelled: bool, time_milliseconds: u32) {
-        if self.desktop_swipe.take().is_some() {
+        if let Some(swipe) = self.desktop_swipe.take() {
+            self.let_go_of_desktop_swipe(swipe, cancelled, time_milliseconds);
             return;
         }
         let pointer = self.seat.get_pointer().unwrap();

@@ -2060,6 +2060,8 @@ cycle-group-backward=@as []
                 from dash_e2e import run_scenario as scenario_runner
             if "--crash-recovery" in sys.argv:
                 from crash_recovery_e2e import run_scenario as scenario_runner
+            if "--overview-windows" in sys.argv:
+                from overview_windows_e2e import run_scenario as scenario_runner
             if "--hidpi" in sys.argv:
                 from hidpi_e2e import run_scenario as scenario_runner
             if "--popup-grab" in sys.argv:

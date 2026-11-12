@@ -344,6 +344,7 @@ impl Desktop {
             CompositorAction::LockSession => {
                 self.overview_is_open = false;
                 self.overview_transition = None;
+                self.forget_overview_window_press();
                 self.lock_session();
             }
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
@@ -435,6 +436,7 @@ impl Desktop {
         self.apply_window_resize();
         if !self.capture_picker_open && !self.is_selecting_region() {
             self.check_hot_spots(location);
+            self.follow_pointer_in_overview(location);
         }
         if self.is_selecting_region() {
             self.redraw_requested = true;
@@ -494,6 +496,7 @@ impl Desktop {
         self.apply_window_resize();
         if !self.capture_picker_open && !self.is_selecting_region() {
             self.check_hot_spots(location);
+            self.follow_pointer_in_overview(location);
         }
         if self.is_selecting_region() {
             self.redraw_requested = true;
@@ -528,6 +531,14 @@ impl Desktop {
             return;
         }
 
+        let releases_overview_press = button_state == ButtonState::Released
+            && button == EVDEV_LEFT_BUTTON
+            && self.is_pressing_in_overview();
+        if releases_overview_press {
+            self.swallowed_pointer_button = None;
+            self.release_in_overview();
+            return;
+        }
         if button_state == ButtonState::Released && self.swallowed_pointer_button == Some(button) {
             self.swallowed_pointer_button = None;
             return;
@@ -543,18 +554,7 @@ impl Desktop {
             if button_state == ButtonState::Pressed {
                 self.swallowed_pointer_button = Some(button);
                 if button == EVDEV_LEFT_BUTTON {
-                    let location = pointer.current_location();
-                    let window = crate::overview::window_at(self, location);
-                    let workspace = crate::overview::workspace_at(self, location);
-                    if let Some((monitor, index)) = workspace {
-                        self.show_workspace(monitor, index);
-                    }
-                    if let Some(window) = window {
-                        self.set_overview_open(false);
-                        self.focus_window(Some(&window));
-                    } else if workspace.is_none() {
-                        self.set_overview_open(false);
-                    }
+                    self.press_in_overview(pointer.current_location());
                 }
             }
             return;

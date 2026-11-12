@@ -246,6 +246,8 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Live mosaic rearrangement while moving and resizing windows
 - [x] Workspaces, published with `ext-workspace`
 - [x] Overview, with hot corners and quick Super taps; holding and releasing Super leaves it unchanged
+- [x] Closing windows from the overview with the button that shows on the top right corner of the window under the pointer
+- [x] Dragging windows between workspaces in the overview: picking one up zooms the workspaces out until they all fit in a row, the one under the pointer is highlighted, and dropping the window there moves it, including onto the empty workspace at the end
 - [x] A dash along the bottom of the overview, with GNOME's favourite apps (`org.gnome.shell favorite-apps`) followed by the other running apps. Clicking a running app goes to its window; clicking any other starts it. It's part of the panel, so it needs `gjs` and Astal. There's no app grid, and favourites can't be rearranged or pinned from it
 - [x] Open, close and swap animations
 - [x] `wlr-layer-shell` panels, launchers and notifications
@@ -294,6 +296,8 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 `python3 tests/nested_e2e.py --crash-recovery` aborts the compositor and checks that it comes back with the apps that were open and that the log tells why.
 
 `python3 tests/nested_e2e.py --popup-grab` kills an app while its menu is open, moves the pointer and checks that the compositor still works.
+
+`python3 tests/nested_e2e.py --overview-windows` checks that each window in the overview shows its own app's icon, closes a window with the close button that shows on hover, and drags the other one onto the empty workspace.
 
 `python3 tests/nested_e2e.py --hidpi` runs at scale 2 and checks that overview icons sit in the middle of their thumbnails, that the frozen screen behind the capture controls is drawn at its real size, and that a saved screenshot holds the whole selected region.
 

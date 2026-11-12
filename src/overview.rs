@@ -27,6 +27,15 @@ pub struct OverviewTransition {
 }
 
 impl OverviewTransition {
+    pub fn towards(current_progress: f64, target_progress: f64) -> Self {
+        Self {
+            started_at: std::time::Instant::now(),
+            initial_progress: current_progress,
+            target_progress,
+            held_by_fingers: false,
+        }
+    }
+
     pub fn held_by_fingers_at(progress: f64) -> Self {
         Self {
             started_at: std::time::Instant::now(),
@@ -131,12 +140,9 @@ impl Desktop {
             self.focus_window(self.focused_window.clone().as_ref());
         }
         self.refresh_pointer_focus();
-        self.overview_transition = Some(OverviewTransition {
-            started_at: std::time::Instant::now(),
-            initial_progress: progress,
-            target_progress: if open { 1.0 } else { 0.0 },
-            held_by_fingers: false,
-        });
+        self.forget_overview_window_press();
+        let target_progress = if open { 1.0 } else { 0.0 };
+        self.overview_transition = Some(OverviewTransition::towards(progress, target_progress));
         self.redraw_requested = true;
     }
 }
@@ -161,32 +167,75 @@ pub fn workspace_regions(
     let slide_offset = monitor.workspace_slide.as_ref().map_or(0.0, |slide| {
         slide.direction as f64 * (1.0 - slide.progress())
     });
+    let workspace_count = monitor.workspaces.len() as i32;
+    let fitted_width = ((geometry.size.w - WORKSPACE_GAP * (workspace_count + 1))
+        / workspace_count)
+        .clamp(1, width);
+    let fitted_height = (height as f64 * fitted_width as f64 / width as f64).round() as i32;
+    let fitted_row_width = workspace_count * fitted_width + (workspace_count - 1) * WORKSPACE_GAP;
+    let fitted_left = geometry.loc.x + (geometry.size.w - fitted_row_width) / 2;
+    let fitted_top = geometry.loc.y + OVERVIEW_TOP_MARGIN + (height - fitted_height) / 2;
+    let fit_amount = desktop.workspaces_fit_amount();
     monitor
         .workspaces
         .iter()
         .enumerate()
         .map(|(index, _)| {
             let offset = index as f64 - monitor.active_workspace_index as f64 + slide_offset;
+            let in_a_row_around_the_active_one = Rectangle::new(
+                (
+                    center + (offset * (width + WORKSPACE_GAP) as f64).round() as i32,
+                    geometry.loc.y + OVERVIEW_TOP_MARGIN,
+                )
+                    .into(),
+                (width, height).into(),
+            );
+            let all_fitted_in_a_row = Rectangle::new(
+                (
+                    fitted_left + index as i32 * (fitted_width + WORKSPACE_GAP),
+                    fitted_top,
+                )
+                    .into(),
+                (fitted_width, fitted_height).into(),
+            );
             (
                 index,
-                Rectangle::new(
-                    (
-                        center + (offset * (width + WORKSPACE_GAP) as f64).round() as i32,
-                        geometry.loc.y + OVERVIEW_TOP_MARGIN,
-                    )
-                        .into(),
-                    (width, height).into(),
+                blended(
+                    in_a_row_around_the_active_one,
+                    all_fitted_in_a_row,
+                    fit_amount,
                 ),
             )
         })
         .collect()
 }
 
+fn blended(
+    start: Rectangle<i32, Logical>,
+    end: Rectangle<i32, Logical>,
+    amount: f64,
+) -> Rectangle<i32, Logical> {
+    let interpolate =
+        |start: i32, end: i32| (start as f64 + (end - start) as f64 * amount).round() as i32;
+    Rectangle::new(
+        (
+            interpolate(start.loc.x, end.loc.x),
+            interpolate(start.loc.y, end.loc.y),
+        )
+            .into(),
+        (
+            interpolate(start.size.w, end.size.w).max(1),
+            interpolate(start.size.h, end.size.h).max(1),
+        )
+            .into(),
+    )
+}
+
 fn slot_scale(monitor: Rectangle<i32, Logical>, slot: Rectangle<i32, Logical>) -> f64 {
     (slot.size.w as f64 / monitor.size.w as f64).min(slot.size.h as f64 / monitor.size.h as f64)
 }
 
-fn shown_in_slot(
+pub fn shown_in_slot(
     region: Rectangle<i32, Logical>,
     monitor: Rectangle<i32, Logical>,
     slot: Rectangle<i32, Logical>,
@@ -269,7 +318,7 @@ pub fn animated_window_regions(
     output: &Output,
     progress: f64,
 ) -> Vec<(Window, Rectangle<i32, Logical>)> {
-    overview_placements(desktop, output)
+    let mut regions = overview_placements(desktop, output)
         .into_iter()
         .map(|placement| {
             let OverviewPlacement {
@@ -282,32 +331,17 @@ pub fn animated_window_regions(
                 .element_geometry(&window)
                 .or_else(|| crate::tiling::miniature_region(&window))
                 .unwrap_or(at_full_size);
-            let interpolate = |start: i32, end: i32| {
-                (start as f64 + (end - start) as f64 * progress).round() as i32
-            };
-            let result = Rectangle::new(
-                (
-                    interpolate(source.loc.x, target.loc.x),
-                    interpolate(source.loc.y, target.loc.y),
-                )
-                    .into(),
-                (
-                    interpolate(source.size.w, target.size.w).max(1),
-                    interpolate(source.size.h, target.size.h).max(1),
-                )
-                    .into(),
-            );
-            (window, result)
+            (window, blended(source, target, progress))
         })
-        .collect()
-}
-
-pub fn window_at(desktop: &Desktop, location: Point<f64, Logical>) -> Option<Window> {
-    let output = desktop.space.output_under(location).next()?;
-    window_regions(desktop, output)
-        .into_iter()
-        .find(|(_, region)| region.to_f64().contains(location))
-        .map(|(window, _)| window)
+        .map(|(window, region)| {
+            let region = desktop
+                .dragged_overview_window_region(&window)
+                .unwrap_or(region);
+            (window, region)
+        })
+        .collect::<Vec<_>>();
+    regions.sort_by_key(|(window, _)| desktop.dragged_overview_window_region(window).is_none());
+    regions
 }
 
 pub fn workspace_at(desktop: &Desktop, location: Point<f64, Logical>) -> Option<(usize, usize)> {

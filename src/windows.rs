@@ -321,14 +321,7 @@ impl Desktop {
         let Some(window) = self.focused_window.as_ref() else {
             return;
         };
-        if let Some(toplevel) = window.toplevel() {
-            toplevel.send_close();
-        }
-        if let Some(surface) = window.x11_surface()
-            && let Err(close_error) = surface.close()
-        {
-            tracing::warn!("failed to close an X11 window: {close_error}");
-        }
+        close_window(window);
     }
 
     pub fn surface_under(
@@ -367,5 +360,16 @@ impl Desktop {
         };
         pointer.motion(self, self.surface_under(location), &motion_event);
         pointer.frame(self);
+    }
+}
+
+pub fn close_window(window: &Window) {
+    if let Some(toplevel) = window.toplevel() {
+        toplevel.send_close();
+    }
+    if let Some(surface) = window.x11_surface()
+        && let Err(close_error) = surface.close()
+    {
+        tracing::warn!("failed to close an X11 window: {close_error}");
     }
 }

@@ -27,6 +27,7 @@ mod nested;
 mod output_management;
 mod output_scale;
 mod overview;
+mod overview_drag;
 mod panel;
 mod pointer_constraints;
 mod presentation;

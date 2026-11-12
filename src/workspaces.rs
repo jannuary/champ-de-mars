@@ -668,6 +668,42 @@ impl Desktop {
         self.place_window_on_monitor(window.clone(), target_index);
     }
 
+    pub fn move_window_to_workspace_on(
+        &mut self,
+        window: &Window,
+        target_monitor_index: usize,
+        target_workspace_index: usize,
+    ) {
+        let Some(source_monitor_index) = self.monitor_index_holding(window) else {
+            return;
+        };
+        let source_workspace_index = self.monitors[source_monitor_index]
+            .workspaces
+            .iter()
+            .position(|workspace| workspace.windows_bottom_to_top.contains(window));
+        let stays_put = source_monitor_index == target_monitor_index
+            && source_workspace_index == Some(target_workspace_index);
+        if stays_put {
+            return;
+        }
+        self.space.unmap_elem(window);
+        for workspace in &mut self.monitors[source_monitor_index].workspaces {
+            workspace.remove_window(window);
+        }
+        set_tiling_mode(window, TilingMode::Mosaic);
+        self.monitors[target_monitor_index].workspaces[target_workspace_index]
+            .add_window(window.clone());
+        crate::output_scale::tell_window_its_scale(
+            window,
+            &self.monitors[target_monitor_index].output,
+        );
+        for monitor_index in [source_monitor_index, target_monitor_index] {
+            self.retile_monitor(monitor_index);
+            self.monitors[monitor_index].keep_workspaces_dynamic();
+        }
+        self.redraw_requested = true;
+    }
+
     pub fn monitor_index_holding(&self, window: &Window) -> Option<usize> {
         self.monitors
             .iter()

@@ -33,6 +33,9 @@ use crate::{
     dash::is_dash,
     foreground::{ForegroundElement, compile_foreground},
     layer_shell::{layers_above_windows, layers_below_windows},
+    overview_drag::{
+        CLOSE_BUTTON_ICON_NAME, CLOSE_BUTTON_IMAGE_SIZE, close_button_pixels, close_button_region,
+    },
     panel::{is_panel_piece, maximized_bar_element, style_for_piece},
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
     screenshot::{
@@ -571,40 +574,168 @@ fn icon_buffer_of(desktop: &mut Desktop, window: &Window) -> Option<MemoryRender
                 crate::overview::icon_drawn_by_the_app(buffer).map(crate::overview::icon_buffer)
             });
     }
-    if !desktop.overview_icons.contains_key(&application_id)
-        && !desktop.overview_icon_requests.contains_key(&application_id)
+    let wayland_display = desktop.socket_name.clone();
+    let id = application_id.clone();
+    cached_icon(desktop, application_id, move || {
+        crate::overview::load_icon(&id, &wayland_display)
+    })
+}
+
+fn close_button_buffer(desktop: &mut Desktop) -> Option<MemoryRenderBuffer> {
+    let wayland_display = desktop.socket_name.clone();
+    cached_icon(desktop, CLOSE_BUTTON_ICON_NAME.to_string(), move || {
+        crate::overview::load_icon(CLOSE_BUTTON_ICON_NAME, &wayland_display)
+            .and_then(close_button_pixels)
+    })
+}
+
+fn cached_icon(
+    desktop: &mut Desktop,
+    cache_key: String,
+    load: impl FnOnce() -> Option<crate::overview::IconPixels> + Send + 'static,
+) -> Option<MemoryRenderBuffer> {
+    if !desktop.overview_icons.contains_key(&cache_key)
+        && !desktop.overview_icon_requests.contains_key(&cache_key)
     {
         let (sender, receiver) = std::sync::mpsc::channel();
-        let id = application_id.clone();
-        let wayland_display = desktop.socket_name.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(crate::overview::load_icon(&id, &wayland_display));
+            let _ = sender.send(load());
         });
         desktop
             .overview_icon_requests
-            .insert(application_id.clone(), receiver);
+            .insert(cache_key.clone(), receiver);
     }
-    if let Some(receiver) = desktop.overview_icon_requests.get(&application_id) {
+    if let Some(receiver) = desktop.overview_icon_requests.get(&cache_key) {
         match receiver.try_recv() {
             Ok(pixels) => {
-                desktop.overview_icons.insert(
-                    application_id.clone(),
-                    pixels.map(crate::overview::icon_buffer),
-                );
-                desktop.overview_icon_requests.remove(&application_id);
+                desktop
+                    .overview_icons
+                    .insert(cache_key.clone(), pixels.map(crate::overview::icon_buffer));
+                desktop.overview_icon_requests.remove(&cache_key);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => desktop.redraw_requested = true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                desktop.overview_icons.insert(application_id.clone(), None);
-                desktop.overview_icon_requests.remove(&application_id);
+                desktop.overview_icons.insert(cache_key.clone(), None);
+                desktop.overview_icon_requests.remove(&cache_key);
             }
         }
     }
+    desktop.overview_icons.get(&cache_key).cloned().flatten()
+}
+
+fn placeholder_elements(
+    region: Rectangle<i32, Logical>,
+    output_location: Point<i32, Logical>,
+    output: &Output,
+) -> Vec<DesktopElement> {
+    let location = region.loc - output_location;
+    let border = DRAG_PREVIEW_BORDER_WIDTH
+        .min(region.size.w / 2)
+        .min(region.size.h / 2);
+    let rectangles = [
+        (
+            Rectangle::new(location, (region.size.w, border).into()),
+            DRAG_PREVIEW_BORDER_COLOR,
+        ),
+        (
+            Rectangle::new(
+                (location.x, location.y + region.size.h - border).into(),
+                (region.size.w, border).into(),
+            ),
+            DRAG_PREVIEW_BORDER_COLOR,
+        ),
+        (
+            Rectangle::new(location, (border, region.size.h).into()),
+            DRAG_PREVIEW_BORDER_COLOR,
+        ),
+        (
+            Rectangle::new(
+                (location.x + region.size.w - border, location.y).into(),
+                (border, region.size.h).into(),
+            ),
+            DRAG_PREVIEW_BORDER_COLOR,
+        ),
+        (Rectangle::new(location, region.size), DRAG_PREVIEW_COLOR),
+    ];
+    rectangles
+        .into_iter()
+        .map(|(rectangle, color)| {
+            let buffer = SolidColorBuffer::new(rectangle.size, color);
+            DesktopElement::Solid(SolidColorRenderElement::from_buffer(
+                &buffer,
+                rectangle
+                    .loc
+                    .to_physical_precise_round(output_scale(output)),
+                output_scale(output),
+                FULLY_OPAQUE,
+                Kind::Unspecified,
+            ))
+        })
+        .collect()
+}
+
+fn drop_target_elements(desktop: &Desktop, output: &Output) -> Vec<DesktopElement> {
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
     desktop
-        .overview_icons
-        .get(&application_id)
-        .cloned()
-        .flatten()
+        .overview_drop_target_on(output)
+        .map(|region| placeholder_elements(region, output_geometry.loc, output))
+        .unwrap_or_default()
+}
+
+fn keep_workspaces_fit_moving(desktop: &mut Desktop) {
+    let Some(fit) = desktop.workspaces_fit.as_ref() else {
+        return;
+    };
+    if !fit.is_finished() {
+        desktop.redraw_requested = true;
+        return;
+    }
+    let fitted_back_around_the_active_one = fit.target_progress == 0.0;
+    if fitted_back_around_the_active_one {
+        desktop.workspaces_fit = None;
+    }
+}
+
+fn close_button_elements(
+    desktop: &mut Desktop,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+) -> Vec<DesktopElement> {
+    let Some((_, window_region)) = desktop.window_with_close_button_shown() else {
+        return Vec::new();
+    };
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let Some(buffer) = close_button_buffer(desktop) else {
+        return Vec::new();
+    };
+    let button = close_button_region(window_region);
+    let location = (button.loc - output_geometry.loc)
+        .to_f64()
+        .to_physical(output_scale(output));
+    let whole_image = Rectangle::<f64, Logical>::from_size(
+        (
+            CLOSE_BUTTON_IMAGE_SIZE as f64,
+            CLOSE_BUTTON_IMAGE_SIZE as f64,
+        )
+            .into(),
+    );
+    MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        location,
+        &buffer,
+        None,
+        Some(whole_image),
+        Some(button.size),
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(DesktopElement::Image)
+    .into_iter()
+    .collect()
 }
 
 fn miniature_icon_elements(
@@ -976,6 +1107,9 @@ pub fn desktop_elements(
             }
         }
         let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
+        let close_button = close_button_elements(desktop, output, renderer);
+        let drop_target = drop_target_elements(desktop, output);
+        keep_workspaces_fit_moving(desktop);
         let wallpaper =
             wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
         let dim_color = OVERVIEW_DIM_COLOR.map(|component| component * fade);
@@ -999,8 +1133,10 @@ pub fn desktop_elements(
             .map(DesktopElement::from)
             .chain(dash)
             .chain(top_layers)
+            .chain(close_button)
             .chain(icons)
             .chain(thumbnails.into_iter().map(DesktopElement::Miniature))
+            .chain(drop_target)
             .chain(std::iter::once(DesktopElement::Solid(dim)))
             .chain(wallpaper.map(DesktopElement::from))
             .collect());
@@ -1073,53 +1209,7 @@ pub fn desktop_elements(
     let drag_animation_active =
         drag_preview.is_some_and(|preview| !preview.animation.is_finished());
     let preview_elements = drag_preview
-        .map(|preview| {
-            let region = preview.placeholder;
-            let location = region.loc - output_geometry.loc;
-            let border = DRAG_PREVIEW_BORDER_WIDTH
-                .min(region.size.w / 2)
-                .min(region.size.h / 2);
-            let rectangles = [
-                (
-                    Rectangle::new(location, (region.size.w, border).into()),
-                    DRAG_PREVIEW_BORDER_COLOR,
-                ),
-                (
-                    Rectangle::new(
-                        (location.x, location.y + region.size.h - border).into(),
-                        (region.size.w, border).into(),
-                    ),
-                    DRAG_PREVIEW_BORDER_COLOR,
-                ),
-                (
-                    Rectangle::new(location, (border, region.size.h).into()),
-                    DRAG_PREVIEW_BORDER_COLOR,
-                ),
-                (
-                    Rectangle::new(
-                        (location.x + region.size.w - border, location.y).into(),
-                        (border, region.size.h).into(),
-                    ),
-                    DRAG_PREVIEW_BORDER_COLOR,
-                ),
-                (Rectangle::new(location, region.size), DRAG_PREVIEW_COLOR),
-            ];
-            rectangles
-                .into_iter()
-                .map(|(rectangle, color)| {
-                    let buffer = SolidColorBuffer::new(rectangle.size, color);
-                    DesktopElement::Solid(SolidColorRenderElement::from_buffer(
-                        &buffer,
-                        rectangle
-                            .loc
-                            .to_physical_precise_round(output_scale(output)),
-                        output_scale(output),
-                        FULLY_OPAQUE,
-                        Kind::Unspecified,
-                    ))
-                })
-                .collect::<Vec<_>>()
-        })
+        .map(|preview| placeholder_elements(preview.placeholder, output_geometry.loc, output))
         .unwrap_or_default();
     let window_is_animating = monitor
         .into_iter()

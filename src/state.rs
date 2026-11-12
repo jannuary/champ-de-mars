@@ -103,6 +103,8 @@ pub struct Desktop {
     pub listed_windows: Vec<crate::foreign_toplevel_list::ListedWindow>,
     pub hot_spots_are_armed: bool,
     pub overview_transition: Option<crate::overview::OverviewTransition>,
+    pub overview_window_press: Option<crate::overview_drag::OverviewWindowPress>,
+    pub workspaces_fit: Option<crate::overview::OverviewTransition>,
     pub overview_super_pressed_at: Option<u32>,
     pub overview_icon_requests:
         HashMap<String, std::sync::mpsc::Receiver<Option<crate::overview::IconPixels>>>,
@@ -250,6 +252,8 @@ impl Desktop {
             ),
             hot_spots_are_armed: true,
             overview_transition: None,
+            overview_window_press: None,
+            workspaces_fit: None,
             overview_super_pressed_at: None,
             overview_icons: HashMap::new(),
             overview_icon_requests: HashMap::new(),

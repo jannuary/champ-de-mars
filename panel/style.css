@@ -332,7 +332,17 @@ window {
   background: #f9e36b;
 }
 
+.dash {
+  transition: opacity 240ms ease-out, transform 240ms ease-out;
+}
+
+.dash-hidden {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
 .dash-app {
+  transition: background-color 150ms ease-out;
   padding: 6px 6px 2px 6px;
   border: none;
   border-radius: 16px;

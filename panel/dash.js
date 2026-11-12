@@ -10,6 +10,8 @@ const NAMESPACE = 'champ-de-mars-dash';
 const BOTTOM_MARGIN_PIXELS = 12;
 const ICON_SIZE_PIXELS = 48;
 const APP_SPACING_PIXELS = 4;
+const OVERVIEW_TRANSITION_MILLISECONDS = 240;
+const HIDDEN_DASH_CLASS = 'dash-hidden';
 const DESKTOP_FILE_SUFFIX = '.desktop';
 const SHELL_SCHEMA = 'org.gnome.shell';
 const FAVORITES_KEY = 'favorite-apps';
@@ -77,6 +79,26 @@ function refillDashes() {
     dashes.forEach(({ box }) => fillDash(box));
 }
 
+function showDash(dash) {
+    if (dash.hiding !== null) GLib.source_remove(dash.hiding);
+    dash.hiding = null;
+    dash.window.present();
+    dash.box.add_tick_callback(() => {
+        dash.box.remove_css_class(HIDDEN_DASH_CLASS);
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+function hideDash(dash) {
+    if (dash.hiding !== null) return;
+    dash.box.add_css_class(HIDDEN_DASH_CLASS);
+    dash.hiding = GLib.timeout_add(GLib.PRIORITY_DEFAULT, OVERVIEW_TRANSITION_MILLISECONDS, () => {
+        dash.hiding = null;
+        dash.window.set_visible(false);
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
 function followCompositor() {
     const reader = new Gio.DataInputStream({ base_stream: new GioUnix.InputStream({ fd: 0, close_fd: false }) });
     const readNextLine = () => {
@@ -86,8 +108,8 @@ function followCompositor() {
                 application.quit();
                 return;
             }
-            if (line === OVERVIEW_OPENED_LINE) dashes.forEach(({ window }) => window.present());
-            if (line === OVERVIEW_CLOSED_LINE) dashes.forEach(({ window }) => window.set_visible(false));
+            if (line === OVERVIEW_OPENED_LINE) dashes.forEach(showDash);
+            if (line === OVERVIEW_CLOSED_LINE) dashes.forEach(hideDash);
             const [lineStart, ...applicationIds] = line.split(FIELD_SEPARATOR);
             if (lineStart === RUNNING_APPS_LINE_START) {
                 runningApplicationIds = applicationIds;
@@ -109,7 +131,7 @@ application.connect('activate', () => {
     provider.load_from_path(STYLE_PATH);
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
     monitorsOfDisplay().forEach((gdkMonitor) => {
-        const box = new Gtk.Box({ spacing: APP_SPACING_PIXELS, css_classes: ['capture-chooser'] });
+        const box = new Gtk.Box({ spacing: APP_SPACING_PIXELS, margin_bottom: BOTTOM_MARGIN_PIXELS, css_classes: ['capture-chooser', 'dash', HIDDEN_DASH_CLASS] });
         const window = new Astal.Window({
             application,
             namespace: NAMESPACE,
@@ -117,10 +139,9 @@ application.connect('activate', () => {
             anchor: Astal.WindowAnchor.BOTTOM,
             exclusivity: Astal.Exclusivity.IGNORE,
             layer: Astal.Layer.OVERLAY,
-            margin_bottom: BOTTOM_MARGIN_PIXELS,
             child: box,
         });
-        dashes.push({ window, box });
+        dashes.push({ window, box, hiding: null });
     });
     refillDashes();
     shellSettings?.connect(`changed::${FAVORITES_KEY}`, refillDashes);

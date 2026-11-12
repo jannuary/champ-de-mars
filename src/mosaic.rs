@@ -171,13 +171,17 @@ fn row_splits(window_count: usize) -> Vec<Vec<usize>> {
     let gap_count = window_count - 1;
     (0..1_usize << gap_count)
         .map(|gaps_starting_a_new_row| {
-            let mut row_lengths = vec![1];
+            let mut row_lengths = Vec::new();
+            let mut current_row_length = 1;
             for gap in 0..gap_count {
-                match gaps_starting_a_new_row & (1 << gap) != 0 {
-                    true => row_lengths.push(1),
-                    false => *row_lengths.last_mut().unwrap() += 1,
+                if gaps_starting_a_new_row & (1 << gap) == 0 {
+                    current_row_length += 1;
+                    continue;
                 }
+                row_lengths.push(current_row_length);
+                current_row_length = 1;
             }
+            row_lengths.push(current_row_length);
             row_lengths
         })
         .collect()

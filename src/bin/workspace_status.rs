@@ -204,8 +204,10 @@ impl Dispatch<ExtWorkspaceHandleV1, ()> for State {
     }
 }
 
-fn run_watch(connection: &Connection) -> Result<(), Box<dyn Error>> {
-    let (globals, mut queue) = registry_queue_init::<State>(connection)?;
+fn bind_outputs_and_workspace_manager(
+    connection: &Connection,
+) -> Result<(wayland_client::EventQueue<State>, ExtWorkspaceManagerV1), Box<dyn Error>> {
+    let (globals, queue) = registry_queue_init::<State>(connection)?;
     let queue_handle = queue.handle();
     let registry = globals.registry();
     for global in globals.contents().clone_list() {
@@ -218,7 +220,13 @@ fn run_watch(connection: &Connection) -> Result<(), Box<dyn Error>> {
             );
         }
     }
-    globals.bind::<ExtWorkspaceManagerV1, _, _>(&queue_handle, 1..=MANAGER_VERSION, ())?;
+    let manager =
+        globals.bind::<ExtWorkspaceManagerV1, _, _>(&queue_handle, 1..=MANAGER_VERSION, ())?;
+    Ok((queue, manager))
+}
+
+fn run_watch(connection: &Connection) -> Result<(), Box<dyn Error>> {
+    let (mut queue, _manager) = bind_outputs_and_workspace_manager(connection)?;
     let mut state = State::default();
     loop {
         queue.blocking_dispatch(&mut state)?;
@@ -234,21 +242,7 @@ fn run_activate(
     output_name: &str,
     index: usize,
 ) -> Result<(), Box<dyn Error>> {
-    let (globals, mut queue) = registry_queue_init::<State>(connection)?;
-    let queue_handle = queue.handle();
-    let registry = globals.registry();
-    for global in globals.contents().clone_list() {
-        if global.interface == WlOutput::interface().name {
-            registry.bind::<WlOutput, _, _>(
-                global.name,
-                OUTPUT_VERSION.min(global.version),
-                &queue_handle,
-                (),
-            );
-        }
-    }
-    let manager =
-        globals.bind::<ExtWorkspaceManagerV1, _, _>(&queue_handle, 1..=MANAGER_VERSION, ())?;
+    let (mut queue, manager) = bind_outputs_and_workspace_manager(connection)?;
     let mut state = State::default();
     while !state.report_pending {
         queue.blocking_dispatch(&mut state)?;

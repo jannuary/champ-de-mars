@@ -51,8 +51,9 @@ pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
 const DASH_SLIDE_DISTANCE: f64 = 12.0;
 const OVERVIEW_DIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.28];
 const HIDDEN_DESKTOP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-const DRAG_PREVIEW_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.2];
-const DRAG_PREVIEW_BORDER_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.8];
+// Premultiplied, because the renderer blends solid colours with ONE, ONE_MINUS_SRC_ALPHA.
+const DRAG_PREVIEW_COLOR: [f32; 4] = [0.04, 0.11, 0.2, 0.2];
+const DRAG_PREVIEW_BORDER_COLOR: [f32; 4] = [0.16, 0.44, 0.8, 0.8];
 const DRAG_PREVIEW_BORDER_WIDTH: i32 = 2;
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const FALLBACK_CURSOR_SIZE: (i32, i32) = (8, 8);

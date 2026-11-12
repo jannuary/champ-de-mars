@@ -4,10 +4,10 @@ import nested_e2e as desktop
 from PIL import Image
 
 OVERVIEW_DIM_OPACITY = 0.28
-SHOWN_MONITOR_TOP = 139
-SHOWN_MONITOR_BOTTOM = 619
-SHOWN_MONITOR_LEFT = 160
-SHOWN_MONITOR_RIGHT = 640
+ACTIVE_WORKSPACE = (160, 139, 640, 619)
+ACTIVE_WORKSPACE_WHEN_FITTED = (32, 202, 384, 554)
+DRAGGED_WINDOW_PARKED_AWAY_FROM_THE_WORKSPACES = (450, 620)
+POINTER_AWAY_FROM_THE_WINDOWS = (740, 40)
 WALLPAPER_TOLERANCE = 12
 NARROWEST_THUMBNAIL = 30
 CLOSE_BUTTON_INSET_FROM_THE_CORNER = 4
@@ -19,6 +19,10 @@ NEXT_WORKSPACE_WHEN_FITTED_ABOVE_THE_DRAGGED_WINDOW = (592, 212)
 WALLPAPER_BESIDE_THE_WORKSPACES = (20, 120)
 ICON_CROP_RADIUS = 20
 DIFFERENT_ICONS_MINIMUM_DIFFERENCE_RATIO = 0.2
+GRAB_OFFSET_AWAY_FROM_THE_DRAGGED_ICON = (30, 60)
+EDITOR_ICON_PENCIL_MINIMUM_RED = 200
+EDITOR_ICON_PENCIL_GREEN_RANGE = range(60, 170)
+EDITOR_ICON_PENCIL_MAXIMUM_BLUE = 90
 SECOND_WINDOW_MINIMUM_COVERED_RATIO = 0.05
 
 
@@ -30,14 +34,15 @@ def is_wallpaper(pixel: tuple[int, int, int]) -> bool:
     return all(abs(pixel[channel] - dimmed_wallpaper()[channel]) <= WALLPAPER_TOLERANCE for channel in range(3))
 
 
-def thumbnails(screen: Image.Image) -> list[tuple[int, int, int, int]]:
+def thumbnails(screen: Image.Image, workspace: tuple[int, int, int, int] = ACTIVE_WORKSPACE) -> list[tuple[int, int, int, int]]:
     if not is_wallpaper(screen.getpixel(WALLPAPER_BESIDE_THE_WORKSPACES)):
         return []
-    row = (SHOWN_MONITOR_TOP + SHOWN_MONITOR_BOTTOM) // 2
+    workspace_left, workspace_top, workspace_right, workspace_bottom = workspace
+    row = (workspace_top + workspace_bottom) // 2
     segments = []
     start = None
-    for x in range(SHOWN_MONITOR_LEFT, SHOWN_MONITOR_RIGHT + 1):
-        inside = x < SHOWN_MONITOR_RIGHT and not is_wallpaper(screen.getpixel((x, row)))
+    for x in range(workspace_left, workspace_right + 1):
+        inside = x < workspace_right and not is_wallpaper(screen.getpixel((x, row)))
         if inside and start is None:
             start = x
         if not inside and start is not None:
@@ -48,8 +53,8 @@ def thumbnails(screen: Image.Image) -> list[tuple[int, int, int, int]]:
         if right - left < NARROWEST_THUMBNAIL:
             continue
         middle = (left + right) // 2
-        top = next(y for y in range(SHOWN_MONITOR_TOP, row) if not is_wallpaper(screen.getpixel((middle, y))))
-        bottom = next(y for y in range(SHOWN_MONITOR_BOTTOM, row, -1) if not is_wallpaper(screen.getpixel((middle, y))))
+        top = next(y for y in range(workspace_top, row) if not is_wallpaper(screen.getpixel((middle, y))))
+        bottom = next(y for y in range(workspace_bottom, row, -1) if not is_wallpaper(screen.getpixel((middle, y))))
         found.append((left, top, right, bottom + 1))
     return found
 
@@ -67,6 +72,13 @@ def shows_close_button(screen: Image.Image, thumbnail: tuple[int, int, int, int]
 def icon_crop(screen: Image.Image, thumbnail: tuple[int, int, int, int]) -> Image.Image:
     x, y = desktop.center_of(thumbnail)
     return screen.crop((x - ICON_CROP_RADIUS, y - ICON_CROP_RADIUS, x + ICON_CROP_RADIUS, y + ICON_CROP_RADIUS))
+
+
+def shows_editor_icon_pencil(crop: Image.Image) -> bool:
+    return any(
+        red >= EDITOR_ICON_PENCIL_MINIMUM_RED and green in EDITOR_ICON_PENCIL_GREEN_RANGE and blue <= EDITOR_ICON_PENCIL_MAXIMUM_BLUE
+        for red, green, blue in crop.get_flattened_data()
+    )
 
 
 def is_highlighted(pixel: tuple[int, int, int]) -> bool:
@@ -104,6 +116,30 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
     if desktop.difference_ratio(icon_crop(screen, first), icon_crop(screen, second)) < DIFFERENT_ICONS_MINIMUM_DIFFERENCE_RATIO:
         raise RuntimeError("the calculator and the editor show the same app icon")
     print("ok: each window shows its own app's icon", flush=True)
+
+    grab_x, grab_y = GRAB_OFFSET_AWAY_FROM_THE_DRAGGED_ICON
+    grab_point = (first[0] + grab_x, first[1] + grab_y)
+    desktop.move_pointer(grab_point)
+    desktop.send_pointer_button("PRESSED")
+    desktop.move_pointer_in_steps(grab_point, DRAGGED_WINDOW_PARKED_AWAY_FROM_THE_WORKSPACES)
+    fitted = scenario.wait_for_settled(
+        "picking the calculator up leaves the editor alone in the zoomed out workspace",
+        lambda screen: len(thumbnails(screen, ACTIVE_WORKSPACE_WHEN_FITTED)) == 1,
+    )
+    editor_when_fitted = thumbnails(fitted, ACTIVE_WORKSPACE_WHEN_FITTED)[0]
+    if not shows_editor_icon_pencil(icon_crop(fitted, editor_when_fitted)):
+        raise RuntimeError("the editor's icon isn't where the test looks for it")
+    desktop.move_pointer_in_steps(DRAGGED_WINDOW_PARKED_AWAY_FROM_THE_WORKSPACES, desktop.center_of(editor_when_fitted))
+    scenario.wait_for_settled(
+        "the dragged calculator covers the editor's icon as it passes over it",
+        lambda screen: not shows_editor_icon_pencil(icon_crop(screen, editor_when_fitted)),
+    )
+    desktop.send_pointer_button("RELEASED")
+    desktop.move_pointer(POINTER_AWAY_FROM_THE_WINDOWS)
+    screen = scenario.wait_for_settled(
+        "dropping it on its own workspace leaves both windows where they were",
+        lambda screen: thumbnails(screen) == [first, second],
+    )
     if shows_close_button(screen, first):
         raise RuntimeError("a close button shows before the pointer is over the window")
 

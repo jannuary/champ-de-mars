@@ -684,6 +684,40 @@ fn drop_target_elements(desktop: &Desktop, output: &Output) -> Vec<DesktopElemen
         .unwrap_or_default()
 }
 
+fn overview_window_elements(
+    desktop: &mut Desktop,
+    windows: Vec<(Window, Rectangle<i32, Logical>)>,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+    rounded: &Option<GlesTexProgram>,
+    fade: f32,
+) -> Vec<DesktopElement> {
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let mut icons = Vec::new();
+    for (window, region) in &windows {
+        let Some(buffer) = icon_buffer_of(desktop, window) else {
+            continue;
+        };
+        if let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            crate::overview::icon_location(*region, output_geometry.loc, output_scale(output)),
+            &buffer,
+            Some(fade),
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            icons.push(DesktopElement::Image(icon));
+        }
+    }
+    let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref())
+        .into_iter()
+        .map(DesktopElement::Miniature);
+    icons.into_iter().chain(thumbnails).collect()
+}
+
 fn keep_workspaces_fit_moving(desktop: &mut Desktop) {
     let Some(fit) = desktop.workspaces_fit.as_ref() else {
         return;
@@ -1089,24 +1123,13 @@ pub fn desktop_elements(
         let Some(output_geometry) = desktop.space.output_geometry(output) else {
             return Ok(Vec::new());
         };
-        let mut icons = Vec::new();
-        for (window, region) in &windows {
-            let Some(buffer) = icon_buffer_of(desktop, window) else {
-                continue;
-            };
-            if let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
-                renderer,
-                crate::overview::icon_location(*region, output_geometry.loc, output_scale(output)),
-                &buffer,
-                Some(fade),
-                None,
-                None,
-                Kind::Unspecified,
-            ) {
-                icons.push(DesktopElement::Image(icon));
-            }
-        }
-        let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
+        let (dragged_window, other_windows): (Vec<_>, Vec<_>) = windows
+            .into_iter()
+            .partition(|(window, _)| desktop.dragged_overview_window_region(window).is_some());
+        let dragged_window_and_icon =
+            overview_window_elements(desktop, dragged_window, output, renderer, &rounded, fade);
+        let other_windows_and_icons =
+            overview_window_elements(desktop, other_windows, output, renderer, &rounded, fade);
         let close_button = close_button_elements(desktop, output, renderer);
         let drop_target = drop_target_elements(desktop, output);
         keep_workspaces_fit_moving(desktop);
@@ -1134,8 +1157,8 @@ pub fn desktop_elements(
             .chain(dash)
             .chain(top_layers)
             .chain(close_button)
-            .chain(icons)
-            .chain(thumbnails.into_iter().map(DesktopElement::Miniature))
+            .chain(dragged_window_and_icon)
+            .chain(other_windows_and_icons)
             .chain(drop_target)
             .chain(std::iter::once(DesktopElement::Solid(dim)))
             .chain(wallpaper.map(DesktopElement::from))

@@ -552,11 +552,28 @@ fn quarters(
     top_minimum_height: i32,
     bottom_minimum_height: i32,
 ) -> Option<(Rectangle<i32, Logical>, Rectangle<i32, Logical>)> {
-    let column = side_column(area, splits, side);
-    let available_height = column.size.h - WINDOW_SPACING;
+    let available_height = side_column(area, splits, side).size.h - WINDOW_SPACING;
     if top_minimum_height + bottom_minimum_height > available_height {
         return None;
     }
+    Some(split_side_into_quarters(
+        area,
+        splits,
+        side,
+        top_minimum_height,
+        bottom_minimum_height,
+    ))
+}
+
+fn split_side_into_quarters(
+    area: Rectangle<i32, Logical>,
+    splits: EdgeSplits,
+    side: Side,
+    top_minimum_height: i32,
+    bottom_minimum_height: i32,
+) -> (Rectangle<i32, Logical>, Rectangle<i32, Logical>) {
+    let column = side_column(area, splits, side);
+    let available_height = (column.size.h - WINDOW_SPACING).max(0);
     let top_height = (available_height as f64 * splits.top_fraction(side)).round() as i32;
     let top_height = top_height
         .max(top_minimum_height)
@@ -567,7 +584,7 @@ fn quarters(
         (column.loc.x, column.loc.y + column.size.h - bottom_height).into(),
         (column.size.w, bottom_height).into(),
     );
-    Some((top, bottom))
+    (top, bottom)
 }
 
 fn quarter_minimum_height(windows: &[Window], zone: TilingMode) -> i32 {
@@ -588,8 +605,7 @@ fn quarter_region(
     let bottom_minimum =
         quarter_minimum_height(windows, TilingMode::EdgeQuarter(side, Half::Bottom));
     let (top, bottom) = quarters(area, splits, side, top_minimum, bottom_minimum)
-        .or_else(|| quarters(area, splits, side, 0, 0))
-        .unwrap();
+        .unwrap_or_else(|| split_side_into_quarters(area, splits, side, 0, 0));
     match half {
         Half::Top => top,
         Half::Bottom => bottom,

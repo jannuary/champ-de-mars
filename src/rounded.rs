@@ -150,12 +150,13 @@ impl<E: RenderElement<GlesRenderer>> RenderElement<GlesRenderer> for RoundedElem
         damage: &[Rectangle<i32, Physical>],
         opaque_regions: &[Rectangle<i32, Physical>],
     ) -> Result<(), GlesError> {
-        let Some(rounding) = &self.rounding else {
+        let Some(rounding) = self
+            .rounding
+            .as_ref()
+            .filter(|_| src.size.w > 0.0 && src.size.h > 0.0)
+        else {
             return self.inner.draw(frame, src, dst, damage, opaque_regions);
         };
-        if src.size.w <= 0.0 || src.size.h <= 0.0 {
-            return self.inner.draw(frame, src, dst, damage, opaque_regions);
-        }
 
         let pixels_per_texel_x = dst.size.w as f64 / src.size.w;
         let pixels_per_texel_y = dst.size.h as f64 / src.size.h;

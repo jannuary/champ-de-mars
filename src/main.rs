@@ -14,6 +14,7 @@ mod foreign_toplevel_list;
 mod gamma_control;
 mod gnome_display_settings;
 mod graphical_session;
+mod gsettings;
 mod idle;
 mod image_copy_capture;
 mod input;

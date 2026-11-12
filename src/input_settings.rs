@@ -1,18 +1,17 @@
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader},
     process::{Command, Stdio},
 };
 
 use smithay::reexports::{
     calloop::{
         LoopHandle,
-        channel::{self, Event as ChannelEvent, Sender},
+        channel::{self, Event as ChannelEvent},
     },
     input::{AccelProfile, ClickMethod, Device, DeviceCapability, ScrollMethod, SendEventsMode},
 };
 
-use crate::{logind::end_with_the_compositor, state::Desktop};
+use crate::state::Desktop;
 
 const KEYBOARD_SCHEMA: &str = "org.gnome.desktop.peripherals.keyboard";
 const MOUSE_SCHEMA: &str = "org.gnome.desktop.peripherals.mouse";
@@ -386,30 +385,6 @@ fn configure_device(device: &mut Device, settings: &InputSettings) {
     }
 }
 
-fn send_settings_whenever_schema_changes(schema: &str, settings_sender: Sender<InputSettings>) {
-    let mut monitor_command = Command::new("gsettings");
-    monitor_command
-        .args(["monitor", schema])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    end_with_the_compositor(&mut monitor_command);
-    let mut monitor = match monitor_command.spawn() {
-        Ok(monitor) => monitor,
-        Err(spawn_error) => {
-            tracing::warn!("failed to watch {schema}: {spawn_error}");
-            return;
-        }
-    };
-    let Some(monitor_output) = monitor.stdout.take() else {
-        return;
-    };
-    let _ = settings_sender.send(InputSettings::read());
-    for _changed_key in BufReader::new(monitor_output).lines() {
-        let _ = settings_sender.send(InputSettings::read());
-    }
-    let _ = monitor.wait();
-}
-
 pub fn watch_input_settings(loop_handle: &LoopHandle<'static, Desktop>) {
     let (settings_sender, settings_receiver) = channel::channel();
     let inserted = loop_handle.insert_source(settings_receiver, |event, _, desktop| {
@@ -423,7 +398,13 @@ pub fn watch_input_settings(loop_handle: &LoopHandle<'static, Desktop>) {
     }
     for schema in WATCHED_SCHEMAS {
         let settings_sender = settings_sender.clone();
-        std::thread::spawn(move || send_settings_whenever_schema_changes(schema, settings_sender));
+        std::thread::spawn(move || {
+            crate::gsettings::send_whenever_schema_changes(
+                schema,
+                InputSettings::read,
+                settings_sender,
+            )
+        });
     }
 }
 

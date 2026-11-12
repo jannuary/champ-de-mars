@@ -1,6 +1,5 @@
 use std::{
-    io::{BufRead, BufReader},
-    process::{Command, Stdio},
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -9,7 +8,7 @@ use smithay::{
     reexports::{
         calloop::{
             LoopHandle,
-            channel::{self, Event as ChannelEvent, Sender},
+            channel::{self, Event as ChannelEvent},
             timer::{TimeoutAction, Timer},
         },
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -22,7 +21,7 @@ use smithay::{
     },
 };
 
-use crate::{logind::end_with_the_compositor, state::Desktop, wallpaper::read_gnome_setting};
+use crate::{state::Desktop, wallpaper::read_gnome_setting};
 
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
 const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
@@ -157,30 +156,6 @@ impl IdleSettings {
     }
 }
 
-fn send_settings_whenever_schema_changes(schema: &str, settings_sender: Sender<IdleSettings>) {
-    let mut monitor_command = Command::new("gsettings");
-    monitor_command
-        .args(["monitor", schema])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    end_with_the_compositor(&mut monitor_command);
-    let mut monitor = match monitor_command.spawn() {
-        Ok(monitor) => monitor,
-        Err(spawn_error) => {
-            tracing::warn!("failed to watch {schema}: {spawn_error}");
-            return;
-        }
-    };
-    let Some(monitor_output) = monitor.stdout.take() else {
-        return;
-    };
-    let _ = settings_sender.send(IdleSettings::read());
-    for _changed_key in BufReader::new(monitor_output).lines() {
-        let _ = settings_sender.send(IdleSettings::read());
-    }
-    let _ = monitor.wait();
-}
-
 pub fn watch_idle_settings(loop_handle: &LoopHandle<'static, Desktop>) {
     let (settings_sender, settings_receiver) = channel::channel();
     let inserted = loop_handle.insert_source(settings_receiver, |event, _, desktop| {
@@ -195,7 +170,13 @@ pub fn watch_idle_settings(loop_handle: &LoopHandle<'static, Desktop>) {
     }
     for schema in WATCHED_SCHEMAS {
         let settings_sender = settings_sender.clone();
-        std::thread::spawn(move || send_settings_whenever_schema_changes(schema, settings_sender));
+        std::thread::spawn(move || {
+            crate::gsettings::send_whenever_schema_changes(
+                schema,
+                IdleSettings::read,
+                settings_sender,
+            )
+        });
     }
 }
 

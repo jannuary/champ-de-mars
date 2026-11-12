@@ -344,7 +344,6 @@ impl Desktop {
             CompositorAction::LockSession => {
                 self.overview_is_open = false;
                 self.overview_transition = None;
-                self.tell_dash_whether_overview_is_open();
                 self.lock_session();
             }
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),

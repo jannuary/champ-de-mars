@@ -30,6 +30,7 @@ use smithay::{
 
 use crate::{
     closing::{ClosingWindow, remember_window_contents},
+    dash::is_dash,
     foreground::{ForegroundElement, compile_foreground},
     layer_shell::{layers_above_windows, layers_below_windows},
     panel::{is_panel_piece, maximized_bar_element, style_for_piece},
@@ -47,6 +48,7 @@ use crate::{
 };
 
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
+const DASH_SLIDE_DISTANCE: f64 = 12.0;
 const OVERVIEW_DIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.28];
 const HIDDEN_DESKTOP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const DRAG_PREVIEW_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 0.2];
@@ -769,6 +771,38 @@ fn foreground_program(
         .clone()
 }
 
+fn without_the_dash(
+    layers: Vec<(LayerSurface, Rectangle<i32, Logical>)>,
+) -> Vec<(LayerSurface, Rectangle<i32, Logical>)> {
+    layers
+        .into_iter()
+        .filter(|(layer, _)| !is_dash(layer))
+        .collect()
+}
+
+fn dash_elements(
+    output: &Output,
+    renderer: &mut GlesRenderer,
+    overview_progress: f64,
+    fade: f32,
+) -> Vec<DesktopElement> {
+    let scale = output_scale(output);
+    let slide = Point::<f64, Logical>::from((0.0, DASH_SLIDE_DISTANCE * (1.0 - overview_progress)));
+    layers_above_windows(output, true)
+        .into_iter()
+        .filter(|(layer, _)| is_dash(layer))
+        .flat_map(|(layer, geometry)| {
+            let location = (geometry.loc.to_f64() + slide)
+                .to_physical(scale)
+                .to_i32_round();
+            layer.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+                renderer, location, scale, fade,
+            )
+        })
+        .map(DesktopElement::Surface)
+        .collect()
+}
+
 fn without_panel_pieces_unless(
     layers: Vec<(LayerSurface, Rectangle<i32, Logical>)>,
     include_panel_pieces: bool,
@@ -953,12 +987,16 @@ pub fn desktop_elements(
             Kind::Unspecified,
         );
         let foreground = foreground_program(desktop, renderer);
-        let layers =
-            without_panel_pieces_unless(layers_above_windows(output, true), include_panel_pieces);
+        let layers = without_the_dash(without_panel_pieces_unless(
+            layers_above_windows(output, true),
+            include_panel_pieces,
+        ));
+        let dash = dash_elements(output, renderer, progress, fade);
         let top_layers = layer_elements(desktop, output, renderer, layers, foreground.as_ref());
         return Ok(cursor
             .into_iter()
             .map(DesktopElement::from)
+            .chain(dash)
             .chain(top_layers)
             .chain(icons)
             .chain(thumbnails.into_iter().map(DesktopElement::Miniature))
@@ -969,10 +1007,10 @@ pub fn desktop_elements(
     remember_contents_of_windows_on(desktop, output, renderer);
     let cursor_elements = cursor_elements(desktop, output, renderer);
     let foreground = foreground_program(desktop, renderer);
-    let layers_above_list = without_panel_pieces_unless(
+    let layers_above_list = without_the_dash(without_panel_pieces_unless(
         layers_above_windows(output, top_layer_is_shown(desktop, output)),
         include_panel_pieces,
-    );
+    ));
     let layers_above = layer_elements(
         desktop,
         output,

@@ -5,7 +5,7 @@ use std::{
 };
 
 use smithay::{
-    desktop::Window,
+    desktop::{LayerSurface, Window},
     reexports::{
         calloop::channel::{self, Event as ChannelEvent},
         wayland_server::protocol::wl_surface::WlSurface,
@@ -19,11 +19,13 @@ use crate::{logind::end_with_the_compositor, overview::application_id, state::De
 const DASH_NAMESPACE: &str = "champ-de-mars-dash";
 const DASH_PROGRAM: &str = "panel/run-dash.sh";
 const FIELD_SEPARATOR: char = '\t';
-const OVERVIEW_OPENED_LINE: &str = "overview open";
-const OVERVIEW_CLOSED_LINE: &str = "overview closed";
 const RUNNING_APPS_LINE_START: &str = "running";
 const ACTIVATE_LINE_START: &str = "activate";
 const LAUNCHED_LINE: &str = "launched";
+
+pub fn is_dash(layer: &LayerSurface) -> bool {
+    layer.namespace() == DASH_NAMESPACE
+}
 
 pub struct Dash {
     input: ChildStdin,
@@ -36,7 +38,7 @@ impl Desktop {
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
         let (layer, _) = self.layer_under(location, &[Layer::Overlay])?;
-        if layer.namespace() != DASH_NAMESPACE {
+        if !is_dash(&layer) {
             return None;
         }
         self.surface_under_layers(location, &[Layer::Overlay])
@@ -49,14 +51,6 @@ impl Desktop {
         if writeln!(dash.input, "{line}").is_err() {
             self.dash = None;
         }
-    }
-
-    pub fn tell_dash_whether_overview_is_open(&mut self) {
-        let line = match self.overview_is_open {
-            true => OVERVIEW_OPENED_LINE,
-            false => OVERVIEW_CLOSED_LINE,
-        };
-        self.tell_dash(line);
     }
 
     fn windows_of_every_workspace(&self) -> impl Iterator<Item = &Window> {

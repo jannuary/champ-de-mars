@@ -114,7 +114,6 @@ impl Desktop {
     pub fn set_overview_open(&mut self, open: bool) {
         let progress = self.overview_progress();
         self.overview_is_open = open;
-        self.tell_dash_whether_overview_is_open();
         if !open {
             self.focus_window(self.focused_window.clone().as_ref());
         }

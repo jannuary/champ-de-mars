@@ -223,7 +223,11 @@ impl Desktop {
             .iter()
             .filter(|layer| **layer != Layer::Top || !self.top_layer_is_hidden(monitor_index))
             .find_map(|layer| {
-                layer_map.layers_on(*layer).rev().find_map(|candidate| {
+                let mut shown_layers = layer_map
+                    .layers_on(*layer)
+                    .rev()
+                    .filter(|candidate| self.overview_is_open || !crate::dash::is_dash(candidate));
+                shown_layers.find_map(|candidate| {
                     let candidate_origin =
                         layer_map.layer_geometry(candidate)?.loc.to_f64() + output_origin;
                     candidate.surface_under(location - candidate_origin, WindowSurfaceType::ALL)?;

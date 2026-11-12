@@ -97,7 +97,12 @@ fn send_whether_apps_inhibit_idle(inhibited_sender: Sender<bool>) {
         let _ = inhibited_sender.send(line == INHIBITED_LINE);
     }
     let _ = inhibited_sender.send(false);
-    let _ = service.wait();
+    match service.wait() {
+        Ok(status) => tracing::warn!("apps can no longer hold off idling over D-Bus: {status}"),
+        Err(wait_error) => {
+            tracing::warn!("apps can no longer hold off idling over D-Bus: {wait_error}")
+        }
+    }
 }
 
 pub fn listen_for_apps_inhibiting_idle_over_dbus(loop_handle: &LoopHandle<'static, Desktop>) {

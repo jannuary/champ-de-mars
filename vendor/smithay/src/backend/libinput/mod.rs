@@ -370,6 +370,14 @@ impl backend::GestureSwipeUpdateEvent<LibinputInputBackend> for event::gesture::
     fn delta_y(&self) -> f64 {
         event::gesture::GestureEventCoordinates::dy(self)
     }
+
+    fn delta_unaccelerated(&self) -> crate::utils::Point<f64, crate::utils::Logical> {
+        (
+            event::gesture::GestureEventCoordinates::dx_unaccelerated(self),
+            event::gesture::GestureEventCoordinates::dy_unaccelerated(self),
+        )
+            .into()
+    }
 }
 
 impl backend::Event<LibinputInputBackend> for event::gesture::GestureSwipeEndEvent {

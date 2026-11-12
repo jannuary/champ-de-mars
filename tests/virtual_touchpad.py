@@ -32,8 +32,8 @@ class Swipe:
 
 
 SWIPES = {
-    "up": Swipe(0, -40, 15, True),
-    "down": Swipe(0, 40, 15, True),
+    "up": Swipe(0, -25, 10, True),
+    "down": Swipe(0, 25, 10, True),
     "left": Swipe(-50, 0, 15, True),
     "right": Swipe(50, 0, 15, True),
     "hold-partway-up": Swipe(0, -12, 80, False),
@@ -43,6 +43,8 @@ SWIPES = {
 
 PLAYLIST = [
     "up",
+    "up",
+    "down",
     "down",
     "hold-partway-up",
     "lift",

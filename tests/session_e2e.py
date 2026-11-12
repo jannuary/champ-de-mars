@@ -514,6 +514,19 @@ def check_touchpad_swipes(machine: VirtualMachine, mosaic_screen: Screen) -> Non
         machine, "a quick three-finger swipe up opens the overview", lambda screen: differs_from(screen, mosaic_screen)
     )
     machine.save_screenshot("6a-overview-swiped-open")
+    play_next_touchpad_swipe(machine, "up")
+    wait_for_settled_screen(
+        machine,
+        "another swipe up goes on from the overview to the app grid",
+        lambda screen: differs_from(screen, mosaic_screen, overview_screen),
+    )
+    machine.save_screenshot("6a-app-grid-swiped-open")
+    play_next_touchpad_swipe(machine, "down")
+    wait_for_settled_screen(
+        machine,
+        "a swipe down goes back from the app grid to the overview",
+        lambda screen: screen.difference_ratio(overview_screen) <= SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
     play_next_touchpad_swipe(machine, "down")
     wait_for_settled_screen(machine, "a quick three-finger swipe down closes the overview", shows_the_mosaic)
 

@@ -30,6 +30,9 @@ const SWIPE_DISTANCE_TO_PICK_A_DIRECTION: f64 = 12.0;
 const SWIPE_DISTANCE_TO_OPEN_THE_OVERVIEW: f64 = 300.0;
 const SWIPE_DISTANCE_TO_CHANGE_WORKSPACE: f64 = 400.0;
 const HALFWAY: f64 = 0.5;
+const CLOSED: f64 = 0.0;
+const OVERVIEW_OPEN: f64 = 1.0;
+const APP_GRID_OPEN: f64 = 2.0;
 const SWIPE_SPEED_THAT_DECIDES_ON_ITS_OWN: f64 = 4.0;
 const SWIPE_PAUSE_THAT_FORGETS_ITS_SPEED_MILLISECONDS: u32 = 100;
 const BUILT_IN_PANEL_CONNECTOR_PREFIX: &str = "eDP";
@@ -71,6 +74,21 @@ fn swiped_fraction(travelled_along_the_swipe: f64, distance_for_all_of_it: f64) 
     (travelled_along_the_swipe / distance_for_all_of_it).clamp(0.0, 1.0)
 }
 
+fn stop_the_fingers_chose(starting_progress: f64, progress: f64, last_delta: f64) -> f64 {
+    let starting_stop = starting_progress.round();
+    let nearest_stop = progress.round();
+    let stop = match last_delta {
+        flick if flick >= SWIPE_SPEED_THAT_DECIDES_ON_ITS_OWN => {
+            progress.ceil().min(starting_stop + 1.0).max(nearest_stop)
+        }
+        flick if flick <= -SWIPE_SPEED_THAT_DECIDES_ON_ITS_OWN => {
+            progress.floor().max(starting_stop - 1.0).min(nearest_stop)
+        }
+        _ => nearest_stop,
+    };
+    stop.clamp(CLOSED, APP_GRID_OPEN)
+}
+
 fn fingers_chose_to_finish(progress: f64, last_delta_along_the_swipe: f64) -> bool {
     if last_delta_along_the_swipe.abs() >= SWIPE_SPEED_THAT_DECIDES_ON_ITS_OWN {
         return last_delta_along_the_swipe > 0.0;
@@ -97,9 +115,11 @@ impl Desktop {
             InputEvent::GestureSwipeBegin { event } => {
                 self.begin_swipe(event.fingers(), event.time_msec())
             }
-            InputEvent::GestureSwipeUpdate { event } => {
-                self.continue_swipe(BackendSwipeUpdate::delta(&event), event.time_msec())
-            }
+            InputEvent::GestureSwipeUpdate { event } => self.continue_swipe(
+                BackendSwipeUpdate::delta(&event),
+                BackendSwipeUpdate::delta_unaccelerated(&event),
+                event.time_msec(),
+            ),
             InputEvent::GestureSwipeEnd { event } => {
                 self.end_swipe(event.cancelled(), event.time_msec())
             }
@@ -244,7 +264,12 @@ impl Desktop {
         );
     }
 
-    fn continue_swipe(&mut self, delta: Point<f64, Logical>, time_milliseconds: u32) {
+    fn continue_swipe(
+        &mut self,
+        delta: Point<f64, Logical>,
+        finger_travel: Point<f64, Logical>,
+        time_milliseconds: u32,
+    ) {
         let Some(swipe) = self.desktop_swipe.as_mut() else {
             let pointer = self.seat.get_pointer().unwrap();
             pointer.gesture_swipe_update(
@@ -256,8 +281,8 @@ impl Desktop {
             );
             return;
         };
-        swipe.travelled += delta;
-        swipe.last_delta = delta;
+        swipe.travelled += finger_travel;
+        swipe.last_delta = finger_travel;
         swipe.last_moved_at_milliseconds = time_milliseconds;
         if matches!(swipe.follows, SwipeFollows::Undecided) {
             self.pick_what_the_swipe_follows();
@@ -276,7 +301,7 @@ impl Desktop {
         let follows = match travelled.x.abs() > travelled.y.abs() {
             true => self.start_following_workspace_swipe(travelled.x),
             false => SwipeFollows::Overview {
-                starting_progress: self.overview_progress().clamp(0.0, 1.0),
+                starting_progress: self.overview_and_app_grid_progress(),
             },
         };
         if let Some(swipe) = self.desktop_swipe.as_mut() {
@@ -316,10 +341,8 @@ impl Desktop {
             SwipeFollows::Undecided | SwipeFollows::Nothing => {}
             SwipeFollows::Overview { starting_progress } => {
                 let opened_by_fingers = -travelled.y / SWIPE_DISTANCE_TO_OPEN_THE_OVERVIEW;
-                let progress = (starting_progress + opened_by_fingers).clamp(0.0, 1.0);
-                self.overview_transition = Some(
-                    crate::overview::OverviewTransition::held_by_fingers_at(progress),
-                );
+                let progress = (starting_progress + opened_by_fingers).clamp(CLOSED, APP_GRID_OPEN);
+                self.hold_overview_and_app_grid_at(progress);
             }
             SwipeFollows::Workspace {
                 monitor_index,
@@ -345,10 +368,13 @@ impl Desktop {
         let last_delta = swipe.delta_when_fingers_lifted(lifted_at_milliseconds);
         match swipe.follows {
             SwipeFollows::Undecided | SwipeFollows::Nothing => {}
-            SwipeFollows::Overview { .. } => {
-                let progress = self.overview_progress();
-                let opens = fingers_chose_to_finish(progress, -last_delta.y);
-                self.set_overview_open(opens && !cancelled);
+            SwipeFollows::Overview { starting_progress } => {
+                let progress = self.overview_and_app_grid_progress();
+                let stop = match cancelled {
+                    true => starting_progress.round(),
+                    false => stop_the_fingers_chose(starting_progress, progress, -last_delta.y),
+                };
+                self.settle_overview_and_app_grid_at(stop);
             }
             SwipeFollows::Workspace {
                 monitor_index,
@@ -569,5 +595,33 @@ impl Desktop {
             }
             TabletToolTipState::Up => tool.tip_up(event.time_msec()),
         }
+    }
+}
+
+impl Desktop {
+    fn overview_and_app_grid_progress(&self) -> f64 {
+        self.overview_progress().clamp(CLOSED, OVERVIEW_OPEN)
+            + self.app_grid_progress().clamp(CLOSED, OVERVIEW_OPEN)
+    }
+
+    fn hold_overview_and_app_grid_at(&mut self, progress: f64) {
+        let overview = progress.min(OVERVIEW_OPEN);
+        let app_grid = (progress - OVERVIEW_OPEN).max(CLOSED);
+        self.overview_transition = Some(crate::overview::OverviewTransition::held_by_fingers_at(
+            overview,
+        ));
+        self.app_grid_transition = Some(crate::overview::OverviewTransition::held_by_fingers_at(
+            app_grid,
+        ));
+    }
+
+    fn settle_overview_and_app_grid_at(&mut self, stop: f64) {
+        if stop == CLOSED {
+            self.set_app_grid_open(false);
+            self.set_overview_open(false);
+            return;
+        }
+        self.set_overview_open(true);
+        self.set_app_grid_open(stop == APP_GRID_OPEN);
     }
 }

@@ -225,7 +225,7 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Key repeat from GNOME's settings
 - [x] Volume, media and brightness keys, and volume control by scrolling the panel
 - [x] Mouse and touchpad settings from GNOME's settings: tap to click, natural scrolling, pointer speed and more
-- [x] Touchpad gestures. A three-finger swipe left or right slides to the next or previous workspace, up opens the overview and down closes it. The workspaces or the overview move with the fingers; on lifting them, a quick flick finishes in its direction, otherwise whichever side is past halfway wins. Other swipes, pinches and holds go to apps through `pointer-gestures`
+- [x] Touchpad gestures. A three-finger swipe left or right slides to the next or previous workspace, up opens the overview and then the app grid, and down goes back the same way. The workspaces, the overview and the grid move with the fingers by how far they travel, however fast; on lifting them, a quick flick goes one step on in its direction, otherwise the nearest step wins. Other swipes, pinches and holds go to apps through `pointer-gestures`
 - [x] Touchscreens, mapped to the built-in panel, or the first display without one
 - [x] Drawing tablets, through `tablet`, with pressure, tilt, distance, rotation, slider and wheel. The tablet maps to the same display as a touchscreen
 - [x] `pointer-constraints` and `relative-pointer`, so games and 3D tools can lock or confine the pointer. A constraint only takes effect while the app has the keyboard and the pointer is over it, and ends when focus moves, the overview opens or the session locks

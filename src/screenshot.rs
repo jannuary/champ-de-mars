@@ -452,11 +452,15 @@ pub fn save_pending_screenshot(desktop: &mut Desktop, renderer: &mut GlesRendere
     let Some(output_geometry) = desktop.space.output_geometry(&output) else {
         return;
     };
-    let location_on_output = region.loc - output_geometry.loc;
-    let region_on_output = Rectangle::new(
-        (location_on_output.x, location_on_output.y).into(),
-        (region.size.w, region.size.h).into(),
-    );
+    let Some(output_size) = desktop.output_size(&output) else {
+        return;
+    };
+    let pixels_on_output = Rectangle::new(region.loc - output_geometry.loc, region.size)
+        .to_physical_precise_round(output_scale(&output))
+        .intersection(Rectangle::from_size(output_size));
+    let Some(region_on_output) = pixels_on_output else {
+        return;
+    };
     match capture_region_to_png(
         desktop,
         renderer,

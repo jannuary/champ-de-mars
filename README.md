@@ -295,6 +295,8 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 
 `python3 tests/nested_e2e.py --popup-grab` kills an app while its menu is open, moves the pointer and checks that the compositor still works.
 
+`python3 tests/nested_e2e.py --hidpi` runs at scale 2 and checks that overview icons sit in the middle of their thumbnails, that the frozen screen behind the capture controls is drawn at its real size, and that a saved screenshot holds the whole selected region.
+
 `python3 tests/nested_e2e.py --dash` opens the overview, goes to a running app's workspace from the dash and starts a favourite from it.
 
 Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.

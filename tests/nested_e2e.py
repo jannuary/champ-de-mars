@@ -986,6 +986,13 @@ def check_theme_cursor(scenario: Scenario) -> None:
     save_cursor_artifact(cursor_crop(screen, WALLPAPER_SPOT_ON_LEFT_MONITOR), "arrow")
 
 
+def scale_arguments() -> list[str]:
+    if "--hidpi" not in sys.argv:
+        return []
+    from hidpi_e2e import DISPLAY_SCALE
+    return ["--scale", str(DISPLAY_SCALE)]
+
+
 def compositor_socket_name() -> str:
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
     while True:
@@ -2025,7 +2032,7 @@ cycle-group-backward=@as []
         try:
             wait_for_host_shell()
             compositor = subprocess.Popen(
-                [str(COMPOSITOR_BINARY), "--window", "--monitors", str(MONITOR_COUNT), "--", "gnome-calculator"],
+                [str(COMPOSITOR_BINARY), "--window", "--monitors", str(MONITOR_COUNT), *scale_arguments(), "--", "gnome-calculator"],
                 env=isolated_environment
                 | {
                     "WAYLAND_DISPLAY": HOST_WAYLAND_DISPLAY,
@@ -2053,6 +2060,8 @@ cycle-group-backward=@as []
                 from dash_e2e import run_scenario as scenario_runner
             if "--crash-recovery" in sys.argv:
                 from crash_recovery_e2e import run_scenario as scenario_runner
+            if "--hidpi" in sys.argv:
+                from hidpi_e2e import run_scenario as scenario_runner
             if "--popup-grab" in sys.argv:
                 from popup_grab_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)

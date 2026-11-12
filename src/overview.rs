@@ -476,10 +476,13 @@ pub fn icon_buffer(
 pub fn icon_location(
     region: Rectangle<i32, Logical>,
     output_location: Point<i32, Logical>,
+    output_scale: smithay::utils::Scale<f64>,
 ) -> Point<f64, smithay::utils::Physical> {
-    (
-        (region.loc.x - output_location.x + (region.size.w - ICON_SIZE) / 2) as f64,
-        (region.loc.y - output_location.y + (region.size.h - ICON_SIZE) / 2) as f64,
-    )
-        .into()
+    let icon_size: smithay::utils::Size<i32, Logical> = (ICON_SIZE, ICON_SIZE).into();
+    let centered_in_region = region.loc - output_location
+        + Point::from((
+            (region.size.w - icon_size.w) / 2,
+            (region.size.h - icon_size.h) / 2,
+        ));
+    centered_in_region.to_f64().to_physical(output_scale)
 }

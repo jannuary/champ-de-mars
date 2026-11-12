@@ -619,7 +619,7 @@ fn miniature_icon_elements(
             let buffer = icon_buffer_of(desktop, window)?;
             MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
-                crate::overview::icon_location(*region, output_geometry.loc),
+                crate::overview::icon_location(*region, output_geometry.loc, output_scale(output)),
                 &buffer,
                 Some(FULLY_OPAQUE),
                 None,
@@ -850,13 +850,18 @@ fn frozen_screen_elements(
                 Kind::Unspecified,
             ))
         });
+    let Some(output_size) = desktop.output_size(output) else {
+        return Ok(Vec::new());
+    };
+    let whole_frozen_image =
+        Rectangle::<f64, Logical>::from_size((output_size.w as f64, output_size.h as f64).into());
     let image = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         Point::<f64, Physical>::default(),
         &frozen_image,
         None,
-        None,
-        None,
+        Some(whole_frozen_image),
+        Some(output_geometry.size),
         Kind::Unspecified,
     )?;
     Ok(cursors
@@ -925,7 +930,7 @@ pub fn desktop_elements(
             };
             if let Ok(icon) = MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
-                crate::overview::icon_location(*region, output_geometry.loc),
+                crate::overview::icon_location(*region, output_geometry.loc, output_scale(output)),
                 &buffer,
                 Some(fade),
                 None,

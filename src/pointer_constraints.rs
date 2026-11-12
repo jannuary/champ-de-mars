@@ -52,15 +52,6 @@ impl Desktop {
         let keyboard_focus = keyboard
             .current_focus()
             .and_then(|focus| focus.wl_surface().map(|surface| surface.into_owned()));
-        self.refresh_pointer_constraint_for_keyboard_focus(keyboard_focus);
-    }
-
-    // Smithay keeps the keyboard locked while it announces a focus change, so
-    // that announcement has to pass the new focus along instead of asking for it.
-    pub fn refresh_pointer_constraint_for_keyboard_focus(
-        &mut self,
-        keyboard_focus: Option<WlSurface>,
-    ) {
         let pointer = self.seat.get_pointer().unwrap();
         let Some(surface) = pointer.current_focus() else {
             return;

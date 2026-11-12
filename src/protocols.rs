@@ -365,9 +365,12 @@ impl SeatHandler for Desktop {
         let focused_surface = focused
             .and_then(WaylandFocus::wl_surface)
             .map(|surface| surface.into_owned());
-        text_input.set_focus(focused_surface.clone());
+        text_input.set_focus(focused_surface);
         text_input.enter();
-        self.refresh_pointer_constraint_for_keyboard_focus(focused_surface);
+        // Smithay announces a focus change while it holds the keyboard's lock, and the pointer's
+        // too when a popup grab ends, so asking either for its focus here would wait forever.
+        self.loop_handle
+            .insert_idle(Desktop::refresh_pointer_constraint);
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {

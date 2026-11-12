@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     error::Error,
     ffi::OsString,
+    path::PathBuf,
     process::{Child, Command},
     sync::Arc,
     time::Instant,
@@ -78,6 +79,7 @@ pub const CLIENT_SESSION_TYPE: &str = "wayland";
 pub type AfterDispatch = Box<dyn FnMut(&mut Desktop)>;
 
 pub struct PendingStartup {
+    pub open_apps_file: Option<PathBuf>,
     pub command: Vec<String>,
     pub starts_graphical_session: bool,
 }
@@ -175,6 +177,7 @@ pub struct Desktop {
     pub display_arrangement: Option<crate::monitor_config::MonitorConfiguration>,
     pub display_arrangement_changed: bool,
     pub dash: Option<crate::dash::Dash>,
+    pub open_apps_record: Option<crate::crash_recovery::OpenAppsRecord>,
     pub gnome_display_settings: Option<crate::gnome_display_settings::GnomeDisplaySettings>,
     pub headset_leasing: Option<crate::session::HeadsetLeasing>,
     pub explicit_sync_state: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
@@ -335,6 +338,7 @@ impl Desktop {
             display_arrangement: None,
             display_arrangement_changed: false,
             dash: None,
+            open_apps_record: None,
             gnome_display_settings: None,
             headset_leasing: None,
             explicit_sync_state: None,
@@ -360,6 +364,9 @@ impl Desktop {
             graphical_session::start(&self.socket_name, self.x_display, &self.cursor_theme);
         }
         self.spawn_command(&startup.command);
+        if let Some(open_apps_file) = startup.open_apps_file {
+            self.reopen_apps_open_before_crash(open_apps_file);
+        }
     }
 
     pub fn spawn_command(&mut self, command: &[String]) -> bool {

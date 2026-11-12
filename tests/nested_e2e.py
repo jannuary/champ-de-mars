@@ -1472,8 +1472,15 @@ def screen_capture_succeeds() -> bool:
     return subprocess.run(["grim", "-"], env=compositor_environment(), capture_output=True, timeout=STEP_TIMEOUT_SECONDS).returncode == 0
 
 
+def compositor_process_id(supervisor: subprocess.Popen) -> int | None:
+    found = subprocess.run(["pgrep", "-x", "-P", str(supervisor.pid), COMPOSITOR_BINARY.name], capture_output=True, text=True)
+    return int(found.stdout.split()[0]) if found.stdout.split() else None
+
+
 def running_lockers(compositor: subprocess.Popen) -> list[int]:
-    found = subprocess.run(["pgrep", "-x", "-P", str(compositor.pid), LOCKER_PROGRAM], capture_output=True, text=True)
+    found = subprocess.run(
+        ["pgrep", "-x", "-P", str(compositor_process_id(compositor)), LOCKER_PROGRAM], capture_output=True, text=True
+    )
     return [int(process_id) for process_id in found.stdout.split()]
 
 
@@ -2044,6 +2051,8 @@ cycle-group-backward=@as []
                 from virtual_pointer_e2e import run_scenario as scenario_runner
             if "--dash" in sys.argv:
                 from dash_e2e import run_scenario as scenario_runner
+            if "--crash-recovery" in sys.argv:
+                from crash_recovery_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)

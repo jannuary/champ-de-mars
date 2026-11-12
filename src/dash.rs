@@ -65,14 +65,20 @@ impl Desktop {
             .flat_map(|monitor| monitor.all_windows())
     }
 
-    pub fn tell_dash_which_apps_run(&mut self) {
+    pub fn running_application_ids(&self) -> Vec<String> {
         let mut running_apps: Vec<String> = Vec::new();
         for running_app in self.windows_of_every_workspace().filter_map(application_id) {
             if !running_apps.contains(&running_app) {
                 running_apps.push(running_app);
             }
         }
-        let running_apps = running_apps.join(&FIELD_SEPARATOR.to_string());
+        running_apps
+    }
+
+    pub fn tell_dash_which_apps_run(&mut self) {
+        let running_apps = self
+            .running_application_ids()
+            .join(&FIELD_SEPARATOR.to_string());
         let dash_already_knows = self
             .dash
             .as_ref()

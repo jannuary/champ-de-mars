@@ -213,7 +213,7 @@ sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
 sleep-inactive-ac-type='suspend'
 
 [org/gnome/settings-daemon/plugins/media-keys]
-custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/']
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/']
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode]
 name='smaller mode'
@@ -229,6 +229,11 @@ command='python3 {OUTPUT_ARRANGEMENT_CLIENT} scale {LARGER_SCALE}'
 name='unscaled through GNOME Settings'
 binding='<Super>F7'
 command='gjs {GNOME_DISPLAY_SETTINGS_CLIENT} {UNSCALED}'
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash]
+name='crash the compositor'
+binding='<Super>F6'
+command='pkill --signal ABRT --newest --exact {COMPOSITOR_BINARY.name}'
 """)
 
     (systemd_directory / "champ-de-mars-under-test.service").write_text(f"""
@@ -252,6 +257,7 @@ Environment=GTK_A11Y=none
 Environment=XDG_CONFIG_HOME=/tmp/guest-config
 Environment=XDG_DATA_HOME=/tmp/guest-data
 Environment=XDG_CACHE_HOME=/tmp/guest-cache
+Environment=XDG_STATE_HOME=/tmp/guest-state
 Environment=GSETTINGS_BACKEND=keyfile
 Environment="TERMINAL=gnome-text-editor --standalone"
 ExecStartPre=/bin/cp -r /guest-config /tmp/guest-config
@@ -423,6 +429,9 @@ def wait_for_settled_screen(machine: VirtualMachine, description: str, condition
     return wait_for_screen(machine, description, matches_previous)
 
 
+RESTART_AFTER_CRASH_LOG_LINE = "the compositor crashed (signal: 6 (SIGABRT)"
+
+
 def wait_for_new_log_line(machine: VirtualMachine, log_line: str, description: str) -> None:
     lines_so_far = machine.serial_output().count(log_line)
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
@@ -538,6 +547,16 @@ def run_scenario(machine: VirtualMachine) -> None:
         lambda screen: screen.difference_ratio(two_windows_screen) < SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
     )
     machine.save_screenshot("10-session-restored")
+
+    machine.press_keys("meta_l-f6")
+    wait_for_new_log_line(machine, RESTART_AFTER_CRASH_LOG_LINE, "a crashed compositor is started again in the same session")
+    two_windows_screen = wait_for_settled_screen(
+        machine,
+        "the calculator and the editor are open again after the crash",
+        lambda screen: shows_windows_in_the_mosaic(screen)
+        and mosaic_screen.background_ratio() - screen.background_ratio() > SECOND_WINDOW_MINIMUM_COVERED_RATIO,
+    )
+    machine.save_screenshot("10-recovered-from-crash")
 
     machine.press_keys("meta_l-q")
     wait_for_settled_screen(

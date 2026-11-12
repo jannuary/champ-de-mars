@@ -1,5 +1,6 @@
 mod activation;
 mod closing;
+mod crash_recovery;
 mod cursor;
 mod custom_shortcuts;
 mod dash;
@@ -18,6 +19,7 @@ mod input;
 mod input_settings;
 mod keymap;
 mod layer_shell;
+mod logging;
 mod logind;
 mod monitor_config;
 mod mosaic;
@@ -37,6 +39,7 @@ mod screenshot;
 mod session;
 mod session_lock;
 mod state;
+mod supervisor;
 mod surface_protocols;
 mod tiling;
 mod touch_and_tablet;
@@ -48,14 +51,14 @@ mod workspace_protocol;
 mod workspaces;
 mod xwayland;
 
-use std::error::Error;
+use std::{error::Error, path::PathBuf, process::ExitCode};
 
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
-use tracing_subscriber::EnvFilter;
 
 use crate::{
     input::CompositorModifier,
     state::{Desktop, PendingStartup},
+    supervisor::{OPEN_APPS_FILE_FLAG, STARTUP_COMMAND_SEPARATOR},
 };
 
 const USAGE: &str = "usage: champ-de-mars [--window [--monitors count] [--scale factor] | --session] [-- command [arguments...]]";
@@ -63,6 +66,8 @@ const SINGLE_MONITOR: usize = 1;
 const UNSCALED: f64 = 1.0;
 const SMALLEST_SCALE: f64 = 0.5;
 const LARGEST_SCALE: f64 = 4.0;
+const WINDOW_LOG_NAME: &str = "window";
+const SESSION_LOG_NAME: &str = "session";
 
 enum BackendKind {
     Window { monitor_count: usize, scale: f64 },
@@ -72,6 +77,7 @@ enum BackendKind {
 struct LaunchOptions {
     backend_kind: BackendKind,
     startup_command: Vec<String>,
+    open_apps_file: Option<PathBuf>,
 }
 
 fn runs_inside_another_desktop() -> bool {
@@ -79,7 +85,9 @@ fn runs_inside_another_desktop() -> bool {
 }
 
 fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String> {
-    let separator_index = arguments.iter().position(|argument| argument == "--");
+    let separator_index = arguments
+        .iter()
+        .position(|argument| argument == STARTUP_COMMAND_SEPARATOR);
     let (flags, startup_command) = match separator_index {
         Some(index) => (&arguments[..index], arguments[index + 1..].to_vec()),
         None => (&arguments[..], Vec::new()),
@@ -88,6 +96,7 @@ fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String>
     let mut wants_window = None;
     let mut monitor_count = SINGLE_MONITOR;
     let mut scale = UNSCALED;
+    let mut open_apps_file = None;
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
         match flag.as_str() {
@@ -100,6 +109,9 @@ fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String>
             "--scale" => {
                 scale = parse_scale(flags.next().ok_or(USAGE)?)?;
                 wants_window.get_or_insert(true);
+            }
+            OPEN_APPS_FILE_FLAG => {
+                open_apps_file = Some(PathBuf::from(flags.next().ok_or(USAGE)?));
             }
             _ => return Err(USAGE.to_string()),
         }
@@ -118,6 +130,7 @@ fn parse_launch_options(arguments: Vec<String>) -> Result<LaunchOptions, String>
     Ok(LaunchOptions {
         backend_kind,
         startup_command,
+        open_apps_file,
     })
 }
 
@@ -137,15 +150,7 @@ fn parse_monitor_count(count: &str) -> Result<usize, String> {
         .ok_or_else(|| USAGE.to_string())
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
-    let launch_options = parse_launch_options(std::env::args().skip(1).collect())?;
-
+fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     let compositor_modifier = match launch_options.backend_kind {
         BackendKind::Window { .. } => CompositorModifier::Alt,
         BackendKind::Session => CompositorModifier::Super,
@@ -164,10 +169,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     tracing::info!("listening on WAYLAND_DISPLAY={:?}", desktop.socket_name);
-    let is_login_session = matches!(launch_options.backend_kind, BackendKind::Session);
     desktop.pending_startup = Some(PendingStartup {
         command: launch_options.startup_command,
-        starts_graphical_session: is_login_session,
+        open_apps_file: launch_options.open_apps_file,
+        starts_graphical_session: matches!(launch_options.backend_kind, BackendKind::Session),
     });
     desktop.start_xwayland();
     desktop.start_dash();
@@ -188,9 +193,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     })?;
 
-    if is_login_session {
-        graphical_session::stop();
+    Ok(())
+}
+
+fn main() -> Result<ExitCode, Box<dyn Error>> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let launch_options = parse_launch_options(arguments.clone())?;
+    let is_login_session = matches!(launch_options.backend_kind, BackendKind::Session);
+    let log_name = match is_login_session {
+        true => SESSION_LOG_NAME,
+        false => WINDOW_LOG_NAME,
+    };
+
+    if launch_options.open_apps_file.is_none() {
+        logging::keep_last_log_as_previous(log_name);
+        logging::start_logging(log_name);
+        return Ok(supervisor::keep_compositor_running(
+            &arguments,
+            is_login_session,
+        ));
     }
 
-    Ok(())
+    logging::start_logging(log_name);
+    logging::log_panics();
+    if let Err(fatal_error) = run_compositor(launch_options) {
+        tracing::error!("the compositor stopped: {fatal_error}");
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
 }

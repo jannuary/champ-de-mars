@@ -154,6 +154,14 @@ X11 apps run through Xwayland, which starts with the compositor, so `Xwayland` n
 
 X11 windows join the mosaic, tiling and workspaces like any other. Menus, tooltips and other popups stay where the app puts them. Copy and paste work both ways between X11 and Wayland apps. That relies on a patched copy of Smithay in `vendor/`; [vendor/README.md](vendor/README.md) says why.
 
+## Crashes and logs
+
+The compositor writes its log to `~/.local/state/champ-de-mars/session.log`, or `window.log` when it runs in a window, as well as to standard error. The log of the run before is kept next to it as `session.previous.log`. Set `RUST_LOG=debug` for more detail.
+
+If the compositor crashes, the log gets the reason, with a backtrace when it was a panic, and the compositor starts again in the same login session. Apps lose their windows when the compositor goes, so it then reopens the apps that were open; unsaved work in them is lost unless the app restores it itself. The apps come back on the current workspace rather than where they were, once each, and only if their app ID names a `.desktop` file. A compositor that crashes within 10 seconds of starting isn't started again, so a crash at startup returns to the login screen.
+
+To run the compositor without the process that restarts it, for a debugger, pass `--open-apps-file` with a path for its list of open apps.
+
 ## Limitations
 
 - A session only uses displays on the primary GPU. Displays can be plugged in and out while it runs; windows on an unplugged display move to another one. They're arranged as GNOME saved them in `~/.config/monitors.xml`, with the mode, position, scale and rotation from there, matched by connector name. Without a saved arrangement for those displays, they go left to right in connector-name order at their preferred modes and scale 1. GNOME's Settings can change the arrangement while this session runs, and keeping the change saves it to `monitors.xml`. Its primary display choice and Night Light switch do nothing. An arrangement chosen with a `wlr-output-management` tool isn't saved: it lasts until the compositor exits or a display is plugged in or out.
@@ -255,6 +263,8 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] `security-context`, so Flatpak apps can't capture the screen or take the lock
 - [x] `ext-idle-notify`, for `swayidle` and similar tools. Apps that inhibit idle hold it back
 - [x] Following GNOME's automatic suspend settings, in a session
+- [x] A log file, and starting again after a crash with the apps that were open
+- [ ] Putting reopened apps back on the workspaces they were on
 
 ### Screen capture
 
@@ -281,13 +291,15 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 
 `python3 tests/nested_e2e.py --virtual-pointer` clicks a window with a virtual pointer.
 
+`python3 tests/nested_e2e.py --crash-recovery` aborts the compositor and checks that it comes back with the apps that were open and that the log tells why.
+
 `python3 tests/nested_e2e.py --dash` opens the overview, goes to a running app's workspace from the dash and starts a favourite from it.
 
 Presentation feedback can be exercised with `python3 tests/nested_e2e.py --presentation`. It displays a real shared-memory Wayland window, checks the feedback timestamp and flags, and checks that an undisplayed surface receives a discard event.
 
 Screenshots and logs end up in `target/nested-e2e`. It unlocks by sending `swaylock` the signal it has for that. To go through your real password too, including one failed attempt, set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file holding it.
 
-`tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It also changes the display's scale and mode with `tests/output_arrangement_client.py`, sets the scale back the way GNOME's Settings does with `tests/gnome_display_settings_client.js`, and ends by leaving the session idle until the display powers off, waking it with a key, and waiting for the automatic suspend request. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
+`tests/session_e2e.py` is slower and covers the DRM session backend. It boots the installed OS read-only in an offline QEMU VM, starts the compositor in a real logind session, and uses real apps with injected keyboard and mouse input. It aborts the compositor and checks that the session comes back with its apps. It also changes the display's scale and mode with `tests/output_arrangement_client.py`, sets the scale back the way GNOME's Settings does with `tests/gnome_display_settings_client.js`, and ends by leaving the session idle until the display powers off, waking it with a key, and waiting for the automatic suspend request. It needs QEMU with KVM, a kernel readable in `/boot`, `gnome-calculator` and `gnome-text-editor`.
 
 ```sh
 cargo build --release

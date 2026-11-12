@@ -226,7 +226,10 @@ impl Desktop {
                 let mut shown_layers = layer_map
                     .layers_on(*layer)
                     .rev()
-                    .filter(|candidate| self.overview_is_open || !crate::dash::is_dash(candidate));
+                    .filter(|candidate| self.overview_is_open || !crate::dash::is_dash(candidate))
+                    .filter(|candidate| {
+                        self.app_grid_is_open || !crate::app_grid::is_app_grid(candidate)
+                    });
                 shown_layers.find_map(|candidate| {
                     let candidate_origin =
                         layer_map.layer_geometry(candidate)?.loc.to_f64() + output_origin;

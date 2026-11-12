@@ -11,6 +11,8 @@ const OVERVIEW_TOP_MARGIN: i32 = 70;
 const OVERVIEW_BOTTOM_MARGIN: i32 = 112;
 const WORKSPACE_GAP: i32 = 32;
 const WORKSPACE_WIDTH_FRACTION: f64 = 0.60;
+pub const WORKSPACE_STRIP_HEIGHT_FRACTION: f64 = 0.16;
+const WORKSPACE_STRIP_GAP: i32 = 12;
 const OVERVIEW_TRANSITION: std::time::Duration = std::time::Duration::from_millis(300);
 const OVERVIEW_BOUNCE: f64 = 0.7;
 
@@ -141,6 +143,9 @@ impl Desktop {
         }
         self.refresh_pointer_focus();
         self.forget_overview_window_press();
+        if !open && self.app_grid_is_open {
+            self.set_app_grid_open(false);
+        }
         let target_progress = if open { 1.0 } else { 0.0 };
         self.overview_transition = Some(OverviewTransition::towards(progress, target_progress));
         self.redraw_requested = true;
@@ -176,6 +181,10 @@ pub fn workspace_regions(
     let fitted_left = geometry.loc.x + (geometry.size.w - fitted_row_width) / 2;
     let fitted_top = geometry.loc.y + OVERVIEW_TOP_MARGIN + (height - fitted_height) / 2;
     let fit_amount = desktop.workspaces_fit_amount();
+    let strip_amount = desktop.app_grid_progress();
+    let strip_height = (geometry.size.h as f64 * WORKSPACE_STRIP_HEIGHT_FRACTION).round() as i32;
+    let strip_width = (width as f64 * strip_height as f64 / height as f64).round() as i32;
+    let strip_left = geometry.loc.x + (geometry.size.w - strip_width) / 2;
     monitor
         .workspaces
         .iter()
@@ -198,13 +207,23 @@ pub fn workspace_regions(
                     .into(),
                 (fitted_width, fitted_height).into(),
             );
+            let in_a_strip_above_the_app_grid = Rectangle::new(
+                (
+                    strip_left
+                        + (offset * (strip_width + WORKSPACE_STRIP_GAP) as f64).round() as i32,
+                    geometry.loc.y + OVERVIEW_TOP_MARGIN,
+                )
+                    .into(),
+                (strip_width, strip_height).into(),
+            );
+            let picked = blended(
+                in_a_row_around_the_active_one,
+                all_fitted_in_a_row,
+                fit_amount,
+            );
             (
                 index,
-                blended(
-                    in_a_row_around_the_active_one,
-                    all_fitted_in_a_row,
-                    fit_amount,
-                ),
+                blended(picked, in_a_strip_above_the_app_grid, strip_amount),
             )
         })
         .collect()

@@ -54,6 +54,7 @@ Custom shortcuts come from GNOME's Settings, under Keyboard, View and Customize 
 | Mod+Shift+Space | Switch to the next keyboard layout |
 | Mod+L | Lock the screen (see below) |
 | Mod+O, or a quick Super tap | Open or close the overview, where every workspace shows as a scaled copy of its layout. Pushing the pointer into a monitor's top-left corner or against its bottom edge does the same |
+| Mod+A | Open or close the app grid. Escape goes back from it to the overview |
 | Mod+Shift+E | Quit |
 | Mod+Escape | Take the shortcuts back from a focused app that has inhibited them, such as a virtual machine. Focusing it again inhibits them again |
 | Ctrl+Alt+F1 to F12 | Switch virtual terminal (session only) |
@@ -246,9 +247,10 @@ What a desktop Wayland compositor is usually expected to do, and how far this on
 - [x] Live mosaic rearrangement while moving and resizing windows
 - [x] Workspaces, published with `ext-workspace`
 - [x] Overview, with hot corners and quick Super taps; holding and releasing Super leaves it unchanged
+- [x] An app grid, opened from the library tile at the end of the dash or with Mod+A. The workspaces shrink into a strip at the top and the apps fill paged rows below, swiped or scrolled through, in the order and folders GNOME keeps in `org.gnome.shell app-picker-layout` and `org.gnome.desktop.app-folders`, with apps missing from that layout added at the end by name. Clicking an app starts it or goes to its window; clicking a folder opens its apps over the grid. There's no search yet, and the grid can't be rearranged
 - [x] Closing windows from the overview with the button that shows on the top right corner of the window under the pointer
 - [x] Dragging windows between workspaces in the overview: picking one up zooms the workspaces out until they all fit in a row, the one under the pointer is highlighted, and dropping the window there moves it, including onto the empty workspace at the end
-- [x] A dash along the bottom of the overview, with GNOME's favourite apps (`org.gnome.shell favorite-apps`) followed by the other running apps. Clicking a running app goes to its window; clicking any other starts it. It's part of the panel, so it needs `gjs` and Astal. There's no app grid, and favourites can't be rearranged or pinned from it
+- [x] A dash along the bottom of the overview, with GNOME's favourite apps (`org.gnome.shell favorite-apps`) followed by the other running apps. Clicking a running app goes to its window; clicking any other starts it. It's part of the panel, so it needs `gjs` and Astal. Favourites can't be rearranged or pinned from it
 - [x] Open, close and swap animations
 - [x] `wlr-layer-shell` panels, launchers and notifications
 - [x] X11 apps through Xwayland
@@ -296,6 +298,8 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 `python3 tests/nested_e2e.py --crash-recovery` aborts the compositor and checks that it comes back with the apps that were open and that the log tells why.
 
 `python3 tests/nested_e2e.py --popup-grab` kills an app while its menu is open, moves the pointer and checks that the compositor still works.
+
+`python3 tests/nested_e2e.py --app-grid` opens the app grid from the dash's library tile, opens a folder, goes back with Escape, opens the grid again with Mod+A and starts an app from it.
 
 `python3 tests/nested_e2e.py --overview-windows` checks that each window in the overview shows its own app's icon, closes a window with the close button that shows on hover, and drags the other one onto the empty workspace.
 

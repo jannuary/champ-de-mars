@@ -4,6 +4,7 @@ import GioUnix from 'gi://GioUnix?version=2.0';
 import GLib from 'gi://GLib?version=2.0';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gtk from 'gi://Gtk?version=4.0';
+import { SHOW_APP_GRID_LINE, createAppGrid, firstAppsOfTheGrid, miniatureTile, watchAppGridSources } from './app-grid.js';
 
 const APPLICATION_ID = 'app.champdemars.dash';
 const NAMESPACE = 'champ-de-mars-dash';
@@ -15,6 +16,9 @@ const SHELL_SCHEMA = 'org.gnome.shell';
 const FAVORITES_KEY = 'favorite-apps';
 const FIELD_SEPARATOR = '\t';
 const RUNNING_APPS_LINE_START = 'running';
+const APP_GRID_OPENED_LINE = 'app grid opened';
+const APP_GRID_CLOSED_LINE = 'app grid closed';
+const APP_LIBRARY_NAME = 'Show Apps';
 const STYLE_PATH = GLib.build_filenamev([GLib.path_get_dirname(import.meta.url.replace('file://', '')), 'style.css']);
 
 const application = new Gtk.Application({ application_id: APPLICATION_ID, flags: Gio.ApplicationFlags.NON_UNIQUE });
@@ -22,6 +26,7 @@ const shellSettings = Gio.SettingsSchemaSource.get_default().lookup(SHELL_SCHEMA
     ? new Gio.Settings({ schema_id: SHELL_SCHEMA })
     : null;
 const dashes = [];
+const appGrids = [];
 let runningApplicationIds = [];
 
 function desktopFileOf(applicationId) {
@@ -34,13 +39,22 @@ function favoriteDesktopFiles() {
     return favorites.filter((desktopFile) => GioUnix.DesktopAppInfo.new(desktopFile) !== null);
 }
 
-function appButton(desktopFile, applicationIdIfRunning) {
+function unlabelled(child) {
+    return child;
+}
+
+function runningApplicationIdOf(desktopFile) {
+    return runningApplicationIds.find((applicationId) => desktopFileOf(applicationId) === desktopFile) ?? null;
+}
+
+function appButton(desktopFile, applicationIdIfRunning, { iconSize = ICON_SIZE_PIXELS, labelled = unlabelled } = {}) {
     const appInfo = GioUnix.DesktopAppInfo.new(desktopFile);
-    const content = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-    content.append(new Gtk.Image({ gicon: appInfo.get_icon(), pixel_size: ICON_SIZE_PIXELS }));
+    const iconAndDot = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+    iconAndDot.append(new Gtk.Image({ gicon: appInfo.get_icon(), pixel_size: iconSize }));
     const runningDot = new Gtk.Box({ halign: Gtk.Align.CENTER, css_classes: ['dash-running-dot'] });
     runningDot.set_opacity(applicationIdIfRunning === null ? 0 : 1);
-    content.append(runningDot);
+    iconAndDot.append(runningDot);
+    const content = labelled(iconAndDot, appInfo.get_display_name());
     const button = new Gtk.Button({ child: content, css_classes: ['dash-app'], tooltip_text: appInfo.get_display_name() });
     button.connect('clicked', () => {
         if (applicationIdIfRunning !== null) {
@@ -69,6 +83,23 @@ function fillDash(box) {
     const runningOnly = [...runningByDesktopFile].filter(([desktopFile]) => !favorites.includes(desktopFile));
     if (favorites.length > 0 && runningOnly.length > 0) box.append(new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['dash-separator'] }));
     runningOnly.forEach(([desktopFile, applicationId]) => box.append(appButton(desktopFile, applicationId)));
+    box.append(new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['dash-separator'] }));
+    box.append(appLibraryButton());
+}
+
+function appLibraryButton() {
+    const tile = miniatureTile(firstAppsOfTheGrid(), ICON_SIZE_PIXELS);
+    const button = new Gtk.Button({ child: tile, css_classes: ['dash-app'], tooltip_text: APP_LIBRARY_NAME });
+    button.connect('clicked', () => print(SHOW_APP_GRID_LINE));
+    return button;
+}
+
+function gridAppButton(desktopFile, options) {
+    return appButton(desktopFile, runningApplicationIdOf(desktopFile), options);
+}
+
+function refillAppGrids() {
+    appGrids.forEach((appGrid) => appGrid.refill());
 }
 
 function refillDashes() {
@@ -88,7 +119,10 @@ function followCompositor() {
             if (lineStart === RUNNING_APPS_LINE_START) {
                 runningApplicationIds = applicationIds;
                 refillDashes();
+                refillAppGrids();
             }
+            if (line === APP_GRID_OPENED_LINE) appGrids.forEach((appGrid) => appGrid.opened());
+            if (line === APP_GRID_CLOSED_LINE) appGrids.forEach((appGrid) => appGrid.closed());
             readNextLine();
         });
     };
@@ -117,8 +151,13 @@ application.connect('activate', () => {
         });
         window.present();
         dashes.push({ box });
+        appGrids.push(createAppGrid(application, gdkMonitor, gridAppButton));
     });
     refillDashes();
+    watchAppGridSources(() => {
+        refillDashes();
+        refillAppGrids();
+    });
     shellSettings?.connect(`changed::${FAVORITES_KEY}`, refillDashes);
     application.hold();
     followCompositor();

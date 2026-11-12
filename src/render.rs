@@ -29,6 +29,7 @@ use smithay::{
 };
 
 use crate::{
+    app_grid::is_app_grid,
     closing::{ClosingWindow, remember_window_contents},
     dash::is_dash,
     foreground::{ForegroundElement, compile_foreground},
@@ -937,26 +938,34 @@ fn foreground_program(
         .clone()
 }
 
+fn is_overview_layer(layer: &LayerSurface) -> bool {
+    is_dash(layer) || is_app_grid(layer)
+}
+
 fn without_the_dash(
     layers: Vec<(LayerSurface, Rectangle<i32, Logical>)>,
 ) -> Vec<(LayerSurface, Rectangle<i32, Logical>)> {
     layers
         .into_iter()
-        .filter(|(layer, _)| !is_dash(layer))
+        .filter(|(layer, _)| !is_overview_layer(layer))
         .collect()
 }
 
-fn dash_elements(
+fn sliding_layer_elements(
     output: &Output,
     renderer: &mut GlesRenderer,
-    overview_progress: f64,
-    fade: f32,
+    is_wanted: fn(&LayerSurface) -> bool,
+    progress: f64,
 ) -> Vec<DesktopElement> {
     let scale = output_scale(output);
-    let slide = Point::<f64, Logical>::from((0.0, DASH_SLIDE_DISTANCE * (1.0 - overview_progress)));
+    let fade = progress.clamp(0.0, 1.0) as f32;
+    if fade <= 0.0 {
+        return Vec::new();
+    }
+    let slide = Point::<f64, Logical>::from((0.0, DASH_SLIDE_DISTANCE * (1.0 - progress)));
     layers_above_windows(output, true)
         .into_iter()
-        .filter(|(layer, _)| is_dash(layer))
+        .filter(|(layer, _)| is_wanted(layer))
         .flat_map(|(layer, geometry)| {
             let location = (geometry.loc.to_f64() + slide)
                 .to_physical(scale)
@@ -1149,12 +1158,16 @@ pub fn desktop_elements(
             layers_above_windows(output, true),
             include_panel_pieces,
         ));
-        let dash = dash_elements(output, renderer, progress, fade);
+        let dash = sliding_layer_elements(output, renderer, is_dash, progress);
+        let app_grid_progress = desktop.app_grid_progress() * progress.clamp(0.0, 1.0);
+        let app_grid = sliding_layer_elements(output, renderer, is_app_grid, app_grid_progress);
+        desktop.finish_app_grid_transition();
         let top_layers = layer_elements(desktop, output, renderer, layers, foreground.as_ref());
         return Ok(cursor
             .into_iter()
             .map(DesktopElement::from)
             .chain(dash)
+            .chain(app_grid)
             .chain(top_layers)
             .chain(close_button)
             .chain(dragged_window_and_icon)

@@ -80,6 +80,7 @@ enum CompositorAction {
     FocusNextWindow,
     ToggleOverview,
     CloseOverview,
+    ToggleAppGrid,
     IgnoreOverviewKey,
     IgnoreMediaKeyRelease,
     IgnoreReleaseOfInterceptedKey,
@@ -151,6 +152,7 @@ fn compositor_action_for_keysym(
         Keysym::Return => Some(CompositorAction::SpawnTerminal),
         Keysym::n => Some(CompositorAction::FocusNextWindow),
         Keysym::o => Some(CompositorAction::ToggleOverview),
+        Keysym::a => Some(CompositorAction::ToggleAppGrid),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
         Keysym::s if shift_is_held => Some(CompositorAction::StartRegionScreenshot),
         Keysym::space if shift_is_held => Some(CompositorAction::CycleKeyboardLayout),
@@ -350,7 +352,11 @@ impl Desktop {
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::ToggleOverview => self.set_overview_open(!self.overview_is_open),
+            CompositorAction::CloseOverview if self.app_grid_is_open => {
+                self.set_app_grid_open(false)
+            }
             CompositorAction::CloseOverview => self.set_overview_open(false),
+            CompositorAction::ToggleAppGrid => self.set_app_grid_open(!self.app_grid_is_open),
             CompositorAction::IgnoreOverviewKey
             | CompositorAction::IgnoreMediaKeyRelease
             | CompositorAction::IgnoreReleaseOfInterceptedKey => {}
@@ -544,7 +550,7 @@ impl Desktop {
             return;
         }
         let pointer_is_over_the_dash = self
-            .dash_surface_under(pointer.current_location())
+            .overview_layer_surface_under(pointer.current_location())
             .is_some();
         if self.overview_is_open
             && !self.capture_picker_open

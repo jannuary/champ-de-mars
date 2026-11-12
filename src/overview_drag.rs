@@ -137,7 +137,10 @@ impl Desktop {
     }
 
     pub fn window_with_close_button_shown(&self) -> Option<(Window, Rectangle<i32, Logical>)> {
-        let overview_is_settled = self.overview_is_open && self.overview_transition.is_none();
+        let overview_is_settled = self.overview_is_open
+            && self.overview_transition.is_none()
+            && !self.app_grid_is_open
+            && self.app_grid_transition.is_none();
         if !overview_is_settled || self.overview_window_press.is_some() {
             return None;
         }
@@ -151,6 +154,10 @@ impl Desktop {
     }
 
     pub fn press_in_overview(&mut self, location: Point<f64, Logical>) {
+        if self.app_grid_is_open {
+            self.set_app_grid_open(false);
+            return;
+        }
         if let Some((window, region)) = self.window_with_close_button_shown()
             && is_on_close_button(region, location)
         {

@@ -14,7 +14,12 @@ use smithay::{
     wayland::shell::wlr_layer::Layer,
 };
 
-use crate::{logind::end_with_the_compositor, overview::application_id, state::Desktop};
+use crate::{
+    app_grid::{HIDE_APP_GRID_LINE, SHOW_APP_GRID_LINE},
+    logind::end_with_the_compositor,
+    overview::application_id,
+    state::Desktop,
+};
 
 const DASH_NAMESPACE: &str = "champ-de-mars-dash";
 const DASH_PROGRAM: &str = "panel/run-dash.sh";
@@ -44,7 +49,7 @@ impl Desktop {
         self.surface_under_layers(location, &[Layer::Overlay])
     }
 
-    fn tell_dash(&mut self, line: &str) {
+    pub fn tell_dash(&mut self, line: &str) {
         let Some(dash) = self.dash.as_mut() else {
             return;
         };
@@ -111,6 +116,14 @@ impl Desktop {
         }
         if line == LAUNCHED_LINE {
             self.set_overview_open(false);
+            return;
+        }
+        if line == SHOW_APP_GRID_LINE {
+            self.set_app_grid_open(true);
+            return;
+        }
+        if line == HIDE_APP_GRID_LINE {
+            self.set_app_grid_open(false);
             return;
         }
         let mut fields = line.split(FIELD_SEPARATOR);

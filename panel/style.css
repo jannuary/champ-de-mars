@@ -353,6 +353,21 @@ window {
   background-color: #ffffff;
 }
 
+.app-folder-icon {
+  padding: 4px;
+  border-radius: 12px;
+  background-color: #3c3c3c;
+}
+
+.app-grid-dots {
+  color: #ffffff;
+}
+
+.app-grid-label {
+  color: #ffffff;
+  margin-top: 4px;
+}
+
 .dash-separator {
   margin: 10px 4px;
   background-color: #3c3c3c;

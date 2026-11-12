@@ -18,6 +18,7 @@ DASH_BACKGROUND = (0x24, 0x24, 0x24)
 DASH_STRIP_HEIGHT = 110
 DASH_MINIMUM_WIDTH = 60
 DASH_ICON_INSET = 38
+DASH_ITEM_PITCH = 64
 SECOND_WINDOW_MINIMUM_COVERED_RATIO = 0.05
 
 
@@ -58,8 +59,8 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
     desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_PAGE_DOWN)
     scenario.wait_for_settled("the next workspace is empty", lambda screen: desktop.shows_wallpaper(screen, desktop.LEFT_MONITOR))
     left, top, right, bottom = open_overview_with_dash(scenario, "opening the overview shows the dash along the bottom")
-    scenario.wait_for_settled("the dash lists the favourite and then the running calculator", lambda screen: True)
-    click((right - DASH_ICON_INSET, (top + bottom) // 2))
+    scenario.wait_for_settled("the dash lists the favourite, then the running calculator, then the app library", lambda screen: True)
+    click((left + DASH_ICON_INSET + DASH_ITEM_PITCH, (top + bottom) // 2))
     scenario.wait_for_settled(
         "clicking a running app goes to the workspace its window is on",
         lambda screen: desktop.monitor_matches(calculator_alone, screen, desktop.LEFT_MONITOR),

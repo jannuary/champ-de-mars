@@ -1,4 +1,5 @@
 mod activation;
+mod app_grid;
 mod closing;
 mod crash_recovery;
 mod cursor;

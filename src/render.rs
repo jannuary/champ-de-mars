@@ -884,7 +884,12 @@ pub fn desktop_elements(
     }
     if desktop.overview_is_open || desktop.overview_transition.is_some() {
         let progress = desktop.overview_progress();
-        if (progress - if desktop.overview_is_open { 1.0 } else { 0.0 }).abs() < 0.0001 {
+        let fade = progress.clamp(0.0, 1.0) as f32;
+        let transition_is_over = desktop
+            .overview_transition
+            .as_ref()
+            .is_none_or(|transition| transition.is_finished());
+        if transition_is_over {
             desktop.overview_transition = None;
             if !desktop.overview_is_open {
                 return desktop_elements(desktop, output, renderer, include_panel_pieces);
@@ -922,7 +927,7 @@ pub fn desktop_elements(
                 renderer,
                 crate::overview::icon_location(*region, output_geometry.loc),
                 &buffer,
-                Some(progress as f32),
+                Some(fade),
                 None,
                 None,
                 Kind::Unspecified,
@@ -933,7 +938,7 @@ pub fn desktop_elements(
         let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref());
         let wallpaper =
             wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
-        let dim_color = OVERVIEW_DIM_COLOR.map(|component| component * progress as f32);
+        let dim_color = OVERVIEW_DIM_COLOR.map(|component| component * fade);
         let dim_buffer = SolidColorBuffer::new(output_geometry.size, dim_color);
         let dim = SolidColorRenderElement::from_buffer(
             &dim_buffer,

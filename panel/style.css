@@ -333,7 +333,7 @@ window {
 }
 
 .dash {
-  transition: opacity 240ms ease-out, transform 240ms ease-out;
+  transition: opacity 300ms ease-out, transform 300ms ease-out;
 }
 
 .dash-hidden {

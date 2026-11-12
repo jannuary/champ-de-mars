@@ -11,7 +11,13 @@ const OVERVIEW_TOP_MARGIN: i32 = 70;
 const OVERVIEW_BOTTOM_MARGIN: i32 = 112;
 const WORKSPACE_GAP: i32 = 32;
 const WORKSPACE_WIDTH_FRACTION: f64 = 0.60;
-const OVERVIEW_TRANSITION: std::time::Duration = std::time::Duration::from_millis(240);
+const OVERVIEW_TRANSITION: std::time::Duration = std::time::Duration::from_millis(300);
+const OVERVIEW_BOUNCE: f64 = 0.7;
+
+fn eased_past_the_end_and_back(elapsed_fraction: f64) -> f64 {
+    let remaining = elapsed_fraction - 1.0;
+    1.0 + (OVERVIEW_BOUNCE + 1.0) * remaining.powi(3) + OVERVIEW_BOUNCE * remaining.powi(2)
+}
 
 pub struct OverviewTransition {
     pub started_at: std::time::Instant,
@@ -20,14 +26,20 @@ pub struct OverviewTransition {
 }
 
 impl OverviewTransition {
+    fn duration(&self) -> f64 {
+        OVERVIEW_TRANSITION.as_secs_f64() * (self.target_progress - self.initial_progress).abs()
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.started_at.elapsed().as_secs_f64() >= self.duration()
+    }
+
     pub fn progress(&self) -> f64 {
-        let duration = OVERVIEW_TRANSITION.as_secs_f64()
-            * (self.target_progress - self.initial_progress).abs();
-        if duration == 0.0 {
+        if self.is_finished() {
             return self.target_progress;
         }
-        let elapsed = (self.started_at.elapsed().as_secs_f64() / duration).min(1.0);
-        let eased = 1.0 - (1.0 - elapsed).powi(3);
+        let elapsed = self.started_at.elapsed().as_secs_f64() / self.duration();
+        let eased = eased_past_the_end_and_back(elapsed);
         self.initial_progress + (self.target_progress - self.initial_progress) * eased
     }
 }

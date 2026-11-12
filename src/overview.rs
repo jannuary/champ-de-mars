@@ -368,9 +368,14 @@ pub enum IconSource {
 impl IconSource {
     pub fn cache_key(&self) -> String {
         use smithay::reexports::wayland_server::Resource;
+        use std::hash::{Hash, Hasher};
         match self {
             Self::Themed(name) => name.clone(),
-            Self::DrawnByTheApp(buffer) => format!("drawn by the app in {}", buffer.id()),
+            Self::DrawnByTheApp(buffer) => {
+                let mut client_and_buffer = std::collections::hash_map::DefaultHasher::new();
+                buffer.id().hash(&mut client_and_buffer);
+                format!("drawn by the app in {}", client_and_buffer.finish())
+            }
         }
     }
 }

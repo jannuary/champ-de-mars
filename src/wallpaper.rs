@@ -12,8 +12,14 @@ use smithay::{
             gles::{GlesError, GlesRenderer},
         },
     },
+    reexports::calloop::{
+        LoopHandle,
+        channel::{self, Event as ChannelEvent},
+    },
     utils::{Buffer, Logical, Rectangle, Size, Transform},
 };
+
+use crate::state::Desktop;
 
 pub const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const BACKGROUND_SCHEMA: &str = "org.gnome.desktop.background";
@@ -43,13 +49,27 @@ pub struct Wallpaper {
     size: Size<i32, Logical>,
 }
 
-impl Wallpaper {
-    pub fn load_from_gnome_settings() -> Option<Self> {
-        read_gnome_wallpaper()
-            .inspect_err(|load_error| tracing::warn!("no wallpaper: {load_error}"))
-            .ok()
+pub fn load_wallpaper_in_background(loop_handle: &LoopHandle<'static, Desktop>) {
+    let (wallpaper_sender, wallpaper_receiver) = channel::channel();
+    let inserted = loop_handle.insert_source(wallpaper_receiver, |event, _, desktop| {
+        if let ChannelEvent::Msg(wallpaper) = event {
+            desktop.wallpaper = Some(wallpaper);
+            desktop.redraw_requested = true;
+        }
+    });
+    if let Err(insert_error) = inserted {
+        tracing::warn!("no wallpaper: {insert_error}");
+        return;
     }
+    std::thread::spawn(move || match read_gnome_wallpaper() {
+        Ok(wallpaper) => {
+            let _ = wallpaper_sender.send(wallpaper);
+        }
+        Err(load_error) => tracing::warn!("no wallpaper: {load_error}"),
+    });
+}
 
+impl Wallpaper {
     pub fn render_element(
         &self,
         renderer: &mut GlesRenderer,

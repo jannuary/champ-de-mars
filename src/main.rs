@@ -192,6 +192,7 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
             TimeoutAction::ToDuration(supervisor::HEARTBEAT_INTERVAL)
         })?;
     }
+    wallpaper::load_wallpaper_in_background(&loop_handle);
     idle::watch_idle_settings(&loop_handle);
     dbus_idle_inhibit::listen_for_apps_inhibiting_idle_over_dbus(&loop_handle);
     gnome_display_settings::serve_gnome_display_settings(&loop_handle, &mut desktop);

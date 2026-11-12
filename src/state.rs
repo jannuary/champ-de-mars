@@ -320,7 +320,7 @@ impl Desktop {
             cursor_theme: CursorTheme::load_from_settings(),
             custom_shortcuts: load_custom_shortcuts(),
             fallback_cursor_buffer: new_fallback_cursor_buffer(),
-            wallpaper: Wallpaper::load_from_gnome_settings(),
+            wallpaper: None,
             session: None,
             compositor_modifier,
             redraw_requested: true,

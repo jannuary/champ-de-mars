@@ -53,7 +53,13 @@ mod xwayland;
 
 use std::{error::Error, path::PathBuf, process::ExitCode};
 
-use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
+use smithay::reexports::{
+    calloop::{
+        EventLoop,
+        timer::{TimeoutAction, Timer},
+    },
+    wayland_server::Display,
+};
 
 use crate::{
     input::CompositorModifier,
@@ -171,12 +177,18 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     tracing::info!("listening on WAYLAND_DISPLAY={:?}", desktop.socket_name);
     desktop.pending_startup = Some(PendingStartup {
         command: launch_options.startup_command,
-        open_apps_file: launch_options.open_apps_file,
+        open_apps_file: launch_options.open_apps_file.clone(),
         starts_graphical_session: matches!(launch_options.backend_kind, BackendKind::Session),
     });
     desktop.start_xwayland();
     desktop.start_dash();
     let loop_handle = event_loop.handle();
+    if let Some(open_apps_file) = launch_options.open_apps_file {
+        loop_handle.insert_source(Timer::immediate(), move |_, _, _| {
+            supervisor::show_the_compositor_responds(&open_apps_file);
+            TimeoutAction::ToDuration(supervisor::HEARTBEAT_INTERVAL)
+        })?;
+    }
     idle::watch_idle_settings(&loop_handle);
     dbus_idle_inhibit::listen_for_apps_inhibiting_idle_over_dbus(&loop_handle);
     gnome_display_settings::serve_gnome_display_settings(&loop_handle, &mut desktop);

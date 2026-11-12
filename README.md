@@ -158,9 +158,9 @@ X11 windows join the mosaic, tiling and workspaces like any other. Menus, toolti
 
 The compositor writes its log to `~/.local/state/champ-de-mars/session.log`, or `window.log` when it runs in a window, as well as to standard error. The log of the run before is kept next to it as `session.previous.log`. Set `RUST_LOG=debug` for more detail.
 
-If the compositor crashes, the log gets the reason, with a backtrace when it was a panic, and the compositor starts again in the same login session. Apps lose their windows when the compositor goes, so it then reopens the apps that were open; unsaved work in them is lost unless the app restores it itself. The apps come back on the current workspace rather than where they were, once each, and only if their app ID names a `.desktop` file. A compositor that crashes within 10 seconds of starting isn't started again, so a crash at startup returns to the login screen.
+If the compositor crashes, the log gets the reason, with a backtrace when it was a panic, and the compositor starts again in the same login session. A compositor that freezes is treated the same: when it hasn't responded for 10 seconds it is aborted, which leaves a core dump for `coredumpctl`, and started again. Apps lose their windows when the compositor goes, so it then reopens the apps that were open; unsaved work in them is lost unless the app restores it itself. The apps come back on the current workspace rather than where they were, once each, and only if their app ID names a `.desktop` file. A compositor that crashes within 30 seconds of starting isn't started again, so a crash at startup returns to the login screen.
 
-To run the compositor without the process that restarts it, for a debugger, pass `--open-apps-file` with a path for its list of open apps.
+To run the compositor without the process that restarts it, for a debugger that would otherwise look like a freeze, pass `--open-apps-file` with a path for its list of open apps.
 
 ## Limitations
 
@@ -292,6 +292,8 @@ Use `python3 tests/nested_e2e.py --live-layout` to check moving and resizing whi
 `python3 tests/nested_e2e.py --virtual-pointer` clicks a window with a virtual pointer.
 
 `python3 tests/nested_e2e.py --crash-recovery` aborts the compositor and checks that it comes back with the apps that were open and that the log tells why.
+
+`python3 tests/nested_e2e.py --popup-grab` kills an app while its menu is open, moves the pointer and checks that the compositor still works.
 
 `python3 tests/nested_e2e.py --dash` opens the overview, goes to a running app's workspace from the dash and starts a favourite from it.
 

@@ -434,10 +434,7 @@ impl Desktop {
         }
         if self.input_settings.keyboard != settings.keyboard {
             let (rate, delay) = settings.keyboard.repeat_rate_and_delay();
-            self.seat
-                .get_keyboard()
-                .unwrap()
-                .change_repeat_info(rate, delay);
+            self.keyboard.change_repeat_info(rate, delay);
         }
         self.input_settings = settings;
         for device in &mut self.input_devices {

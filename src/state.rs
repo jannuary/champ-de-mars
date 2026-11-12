@@ -8,6 +8,7 @@ use std::{
     time::Instant,
 };
 
+use smithay::input::{keyboard::KeyboardHandle, pointer::PointerHandle};
 use smithay::{
     backend::{
         renderer::{element::solid::SolidColorBuffer, gles::GlesTexProgram},
@@ -147,6 +148,8 @@ pub struct Desktop {
     pub shortcut_inhibited_surface: Option<WlSurface>,
     pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<Desktop>,
     pub seat: Seat<Desktop>,
+    pub keyboard: KeyboardHandle<Desktop>,
+    pub pointer: PointerHandle<Desktop>,
     pub cursor_status: CursorImageStatus,
     pub grab_cursor_icon: Option<CursorIcon>,
     pub cursor_theme: CursorTheme,
@@ -209,8 +212,9 @@ impl Desktop {
         let system_keymap = SystemKeymap::load();
         let input_settings = InputSettings::default();
         let (repeat_rate, repeat_delay) = input_settings.keyboard.repeat_rate_and_delay();
-        seat.add_keyboard(system_keymap.as_xkb_config(), repeat_delay, repeat_rate)?;
-        seat.add_pointer();
+        let keyboard =
+            seat.add_keyboard(system_keymap.as_xkb_config(), repeat_delay, repeat_rate)?;
+        let pointer = seat.add_pointer();
 
         OutputManagerState::new_with_xdg_output::<Desktop>(&display_handle);
         CursorShapeManagerState::new::<Desktop>(&display_handle);
@@ -309,6 +313,8 @@ impl Desktop {
                 event_loop.handle(),
             ),
             seat,
+            keyboard,
+            pointer,
             cursor_status: CursorImageStatus::default_named(),
             grab_cursor_icon: None,
             cursor_theme: CursorTheme::load_from_settings(),

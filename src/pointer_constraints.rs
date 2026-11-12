@@ -48,11 +48,11 @@ impl PointerConstraintsHandler for Desktop {
 
 impl Desktop {
     pub fn refresh_pointer_constraint(&mut self) {
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let keyboard_focus = keyboard
             .current_focus()
             .and_then(|focus| focus.wl_surface().map(|surface| surface.into_owned()));
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         let Some(surface) = pointer.current_focus() else {
             return;
         };
@@ -73,7 +73,7 @@ impl Desktop {
         &self,
         location: Point<f64, Logical>,
     ) -> Option<PointerConstraintEffect> {
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         let (surface, surface_origin) = self.surface_under(location)?;
         with_pointer_constraint(&surface, &pointer, |constraint| {
             let constraint = constraint.filter(|constraint| constraint.is_active())?;

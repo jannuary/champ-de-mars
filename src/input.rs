@@ -185,7 +185,7 @@ impl Desktop {
     }
 
     fn process_key<Backend: InputBackend>(&mut self, event: Backend::KeyboardKeyEvent) {
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let compositor_modifier = self.compositor_modifier;
         let (filter_result, modifiers_changed) = keyboard.input_intercept(
             self,
@@ -405,7 +405,7 @@ impl Desktop {
         time_microseconds: u64,
     ) {
         let time_milliseconds = (time_microseconds / MICROSECONDS_PER_MILLISECOND) as u32;
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         let previous_location = pointer.current_location();
         let constraint = self.pointer_constraint_effect_at(previous_location);
         let location = match &constraint {
@@ -463,7 +463,7 @@ impl Desktop {
     pub fn move_pointer_to(&mut self, host_location: Point<f64, Logical>, time_microseconds: u64) {
         let time_milliseconds = (time_microseconds / MICROSECONDS_PER_MILLISECOND) as u32;
         let previous_host_location = self.last_absolute_pointer_location.replace(host_location);
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         let constraint = self.pointer_constraint_effect_at(pointer.current_location());
         let location = match &constraint {
             Some(PointerConstraintEffect::Locked) => pointer.current_location(),
@@ -522,7 +522,7 @@ impl Desktop {
         button_state: ButtonState,
         time_milliseconds: u32,
     ) {
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
 
         if self.capture_picker_open
@@ -596,7 +596,7 @@ impl Desktop {
     }
 
     fn placed_window_under_pointer(&self) -> Option<Window> {
-        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        let pointer_location = self.pointer.current_location();
         self.space
             .element_under(pointer_location)
             .map(|(window, _)| window.clone())
@@ -611,14 +611,14 @@ impl Desktop {
     }
 
     fn start_modifier_window_grab(&mut self, button: u32, serial: Serial) {
-        let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
+        let modifiers = self.keyboard.modifier_state();
         if !self.compositor_modifier.is_held(&modifiers) {
             return;
         }
         let Some(window) = self.placed_window_under_pointer() else {
             return;
         };
-        let location = self.seat.get_pointer().unwrap().current_location();
+        let location = self.pointer.current_location();
         match button {
             EVDEV_LEFT_BUTTON => self.start_modifier_window_move(&window, button, location, serial),
             EVDEV_RIGHT_BUTTON => {
@@ -668,7 +668,7 @@ impl Desktop {
     }
 
     pub fn scroll(&mut self, scroll: Scroll) {
-        let modifiers = self.seat.get_keyboard().unwrap().modifier_state();
+        let modifiers = self.keyboard.modifier_state();
         let scroll_switches_workspace = self.overview_is_open
             || self.compositor_modifier.is_held(&modifiers)
             || self.dragged_window.is_some();
@@ -685,7 +685,7 @@ impl Desktop {
             axis_frame = append_axis_values(axis_frame, scroll.source, axis, amount);
         }
 
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         pointer.axis(self, axis_frame);
         pointer.frame(self);
     }

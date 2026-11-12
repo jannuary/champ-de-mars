@@ -62,7 +62,7 @@ impl Desktop {
     // Smithay sends modifiers only along with a forwarded key, so a modifier whose
     // key the compositor keeps, such as Super, would otherwise leave clients stale.
     pub fn send_modifiers_to_keyboard_focus(&mut self) {
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let Some(focus) = keyboard.current_focus() else {
             return;
         };
@@ -76,12 +76,12 @@ impl Desktop {
     }
 
     pub fn cycle_keyboard_layout(&mut self) {
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         keyboard.with_xkb_state(self, |mut xkb_context| xkb_context.cycle_next_layout());
     }
 
     pub fn publish_keyboard_layout(&mut self) {
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let active_layout = keyboard.with_xkb_state(self, |xkb_context| {
             xkb_context.xkb().lock().unwrap().active_layout().0
         });

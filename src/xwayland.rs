@@ -168,7 +168,7 @@ impl Desktop {
     }
 
     fn x11_window_is_focused(&self, xwm: XwmId) -> bool {
-        let focus = self.seat.get_keyboard().unwrap().current_focus();
+        let focus = self.keyboard.current_focus();
         matches!(focus, Some(KeyboardFocusTarget::X11(surface)) if surface.xwm_id() == Some(xwm))
     }
 }
@@ -183,7 +183,7 @@ impl XWaylandShellHandler for Desktop {
             return;
         };
         if self.focused_window.as_ref() == Some(&window) {
-            let keyboard = self.seat.get_keyboard().unwrap();
+            let keyboard = self.keyboard.clone();
             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
             keyboard.set_focus(self, None, serial);
             self.focus_window(Some(&window));

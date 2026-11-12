@@ -119,7 +119,7 @@ pub fn advertise_dmabuf_support(desktop: &mut Desktop, renderer: &GlesRenderer) 
 }
 
 fn pointer_is_on_output(desktop: &Desktop, output: &Output) -> bool {
-    let pointer_location = desktop.seat.get_pointer().unwrap().current_location();
+    let pointer_location = desktop.pointer.current_location();
     desktop.space.output_under(pointer_location).next() == Some(output)
 }
 
@@ -137,8 +137,7 @@ fn cursor_elements(
         .output_geometry(output)
         .map(|geometry| geometry.loc)
         .unwrap_or_default();
-    let pointer_location =
-        desktop.seat.get_pointer().unwrap().current_location() - output_origin.to_f64();
+    let pointer_location = desktop.pointer.current_location() - output_origin.to_f64();
 
     if let Some(icon) = desktop.grab_cursor_icon {
         return named_cursor_elements(desktop, icon, pointer_location, scale, renderer);

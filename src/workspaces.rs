@@ -446,7 +446,7 @@ impl Desktop {
     }
 
     pub fn monitor_index_under_pointer(&self) -> usize {
-        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        let pointer_location = self.pointer.current_location();
         self.space
             .output_under(pointer_location)
             .next()

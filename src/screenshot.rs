@@ -338,7 +338,7 @@ impl Desktop {
         if button != EVDEV_LEFT_BUTTON {
             return;
         }
-        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        let pointer_location = self.pointer.current_location();
         match (self.region_selection, button_state) {
             (Some(RegionSelection::Choosing), ButtonState::Pressed) => {
                 self.region_selection = Some(RegionSelection::Dragging {
@@ -402,7 +402,7 @@ pub fn region_being_selected_on(
         return None;
     }
     let output_geometry = desktop.space.output_geometry(output)?;
-    let pointer_location = desktop.seat.get_pointer()?.current_location();
+    let pointer_location = desktop.pointer.current_location();
     rectangle_between(anchor, pointer_location).intersection(output_geometry)
 }
 

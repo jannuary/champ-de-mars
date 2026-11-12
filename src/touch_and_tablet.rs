@@ -124,7 +124,7 @@ impl Desktop {
                 self.end_swipe(event.cancelled(), event.time_msec())
             }
             InputEvent::GesturePinchBegin { event } => {
-                let pointer = self.seat.get_pointer().unwrap();
+                let pointer = self.pointer.clone();
                 pointer.gesture_pinch_begin(
                     self,
                     &GesturePinchBeginEvent {
@@ -135,7 +135,7 @@ impl Desktop {
                 );
             }
             InputEvent::GesturePinchUpdate { event } => {
-                let pointer = self.seat.get_pointer().unwrap();
+                let pointer = self.pointer.clone();
                 pointer.gesture_pinch_update(
                     self,
                     &GesturePinchUpdateEvent {
@@ -147,7 +147,7 @@ impl Desktop {
                 );
             }
             InputEvent::GesturePinchEnd { event } => {
-                let pointer = self.seat.get_pointer().unwrap();
+                let pointer = self.pointer.clone();
                 pointer.gesture_pinch_end(
                     self,
                     &GesturePinchEndEvent {
@@ -158,7 +158,7 @@ impl Desktop {
                 );
             }
             InputEvent::GestureHoldBegin { event } => {
-                let pointer = self.seat.get_pointer().unwrap();
+                let pointer = self.pointer.clone();
                 pointer.gesture_hold_begin(
                     self,
                     &GestureHoldBeginEvent {
@@ -169,7 +169,7 @@ impl Desktop {
                 );
             }
             InputEvent::GestureHoldEnd { event } => {
-                let pointer = self.seat.get_pointer().unwrap();
+                let pointer = self.pointer.clone();
                 pointer.gesture_hold_end(
                     self,
                     &GestureHoldEndEvent {
@@ -253,7 +253,7 @@ impl Desktop {
             self.desktop_swipe = Some(DesktopSwipe::default());
             return;
         }
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         pointer.gesture_swipe_begin(
             self,
             &GestureSwipeBeginEvent {
@@ -271,7 +271,7 @@ impl Desktop {
         time_milliseconds: u32,
     ) {
         let Some(swipe) = self.desktop_swipe.as_mut() else {
-            let pointer = self.seat.get_pointer().unwrap();
+            let pointer = self.pointer.clone();
             pointer.gesture_swipe_update(
                 self,
                 &GestureSwipeUpdateEvent {
@@ -405,7 +405,7 @@ impl Desktop {
             self.let_go_of_desktop_swipe(swipe, cancelled, time_milliseconds);
             return;
         }
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         pointer.gesture_swipe_end(
             self,
             &GestureSwipeEndEvent {
@@ -497,7 +497,7 @@ impl Desktop {
     }
 
     fn move_pointer_with_tablet_tool(&mut self, location: Point<f64, Logical>, time: u32) {
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         let under = self.surface_under(location);
         pointer.motion(
             self,
@@ -589,7 +589,7 @@ impl Desktop {
         };
         match event.tip_state() {
             TabletToolTipState::Down => {
-                let location = self.seat.get_pointer().unwrap().current_location();
+                let location = self.pointer.current_location();
                 self.focus_window_at(location);
                 tool.tip_down(SERIAL_COUNTER.next_serial(), event.time_msec());
             }

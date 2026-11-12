@@ -253,7 +253,7 @@ impl Desktop {
         });
         let window = modal_dialog.as_ref().or(window);
         let serial = SERIAL_COUNTER.next_serial();
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let focus_target = self.keyboard_focus_target_for(window);
         if keyboard.current_focus() != focus_target {
             self.activation.focus_generation = self.activation.focus_generation.wrapping_add(1);
@@ -351,7 +351,7 @@ impl Desktop {
     }
 
     pub fn refresh_pointer_focus(&mut self) {
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         let location = pointer.current_location();
         let motion_event = MotionEvent {
             location,

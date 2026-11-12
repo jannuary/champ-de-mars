@@ -114,7 +114,7 @@ impl Desktop {
             HotSpotNearness::Away => self.hot_spots_are_armed = true,
             HotSpotNearness::Near => {}
             HotSpotNearness::Inside => {
-                let is_busy = self.seat.get_pointer().unwrap().is_grabbed()
+                let is_busy = self.pointer.is_grabbed()
                     || self.session_is_locked()
                     || self.is_selecting_region()
                     || self.monitors[monitor_index]

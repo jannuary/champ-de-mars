@@ -131,7 +131,7 @@ impl Desktop {
             .overview_window_press
             .as_ref()
             .filter(|press| press.is_dragging && press.window == *window)?;
-        let pointer = self.seat.get_pointer()?.current_location();
+        let pointer = self.pointer.current_location();
         let location: Point<i32, Logical> = (pointer - press.grab_offset).to_i32_round();
         Some(Rectangle::new(location, press.size))
     }
@@ -144,7 +144,7 @@ impl Desktop {
         if !overview_is_settled || self.overview_window_press.is_some() {
             return None;
         }
-        let pointer = self.seat.get_pointer()?.current_location();
+        let pointer = self.pointer.current_location();
         let output = self.space.output_under(pointer).next()?;
         window_regions(self, output)
             .into_iter()
@@ -206,7 +206,7 @@ impl Desktop {
             return;
         };
         self.grab_cursor_icon = None;
-        let location = self.seat.get_pointer().unwrap().current_location();
+        let location = self.pointer.current_location();
         let workspace = workspace_at(self, location);
         if press.is_dragging {
             let accepting_workspace = self.workspace_accepting_drop_at(location, &press.window);
@@ -242,7 +242,7 @@ impl Desktop {
             .overview_window_press
             .as_ref()
             .filter(|press| press.is_dragging)?;
-        let pointer = self.seat.get_pointer()?.current_location();
+        let pointer = self.pointer.current_location();
         let (monitor_index, workspace_index) =
             self.workspace_accepting_drop_at(pointer, &press.window)?;
         if self.monitors[monitor_index].output != *output {

@@ -1,13 +1,10 @@
 use smithay::{
     desktop::Window,
-    input::{
-        Seat,
-        pointer::{
-            AxisFrame, ButtonEvent, CursorIcon, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
-            GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
-            GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
-            MotionEvent, PointerGrab, PointerHandle, PointerInnerHandle, RelativeMotionEvent,
-        },
+    input::pointer::{
+        AxisFrame, ButtonEvent, CursorIcon, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+        GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+        GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
+        MotionEvent, PointerGrab, PointerHandle, PointerInnerHandle, RelativeMotionEvent,
     },
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
@@ -206,15 +203,8 @@ impl PointerGrab<Desktop> for WindowGrab {
 }
 
 impl Desktop {
-    pub fn start_window_move(
-        &mut self,
-        toplevel: &ToplevelSurface,
-        seat: &Seat<Desktop>,
-        serial: Serial,
-    ) {
-        let Some(pointer) = seat.get_pointer() else {
-            return;
-        };
+    pub fn start_window_move(&mut self, toplevel: &ToplevelSurface, serial: Serial) {
+        let pointer = self.pointer.clone();
         if !pointer.has_grab(serial) {
             return;
         }
@@ -224,7 +214,7 @@ impl Desktop {
     }
 
     pub fn start_x11_window_move(&mut self, window: &Window) {
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         self.begin_window_move(window, &pointer, SERIAL_COUNTER.next_serial());
     }
 
@@ -262,7 +252,7 @@ impl Desktop {
             button,
             location,
         };
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         self.begin_window_drag(window, start_data, &pointer, serial);
     }
 
@@ -296,7 +286,7 @@ impl Desktop {
     }
 
     fn drop_dragged_window(&mut self, window: &Window) {
-        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        let pointer_location = self.pointer.current_location();
         let target_index = self.monitor_index_under_pointer();
         let Some(source_index) = self.monitor_index_holding(window) else {
             return;

@@ -282,8 +282,8 @@ impl XdgShellHandler for Desktop {
             return;
         };
 
-        let keyboard = seat.get_keyboard().unwrap();
-        let pointer = seat.get_pointer().unwrap();
+        let keyboard = self.keyboard.clone();
+        let pointer = self.pointer.clone();
         let grab_serial = popup_grab.previous_serial().unwrap_or(serial);
         let keyboard_grabbed_by_other =
             keyboard.is_grabbed() && !keyboard.has_grab(serial) && !keyboard.has_grab(grab_serial);
@@ -308,9 +308,10 @@ impl XdgShellHandler for Desktop {
         if self.session_is_locked() {
             return;
         }
-        if let Some(seat) = Seat::<Desktop>::from_resource(&seat) {
-            self.start_window_move(&surface, &seat, serial);
+        if Seat::<Desktop>::from_resource(&seat).is_none() {
+            return;
         }
+        self.start_window_move(&surface, serial);
     }
 
     fn resize_request(
@@ -323,9 +324,10 @@ impl XdgShellHandler for Desktop {
         if self.session_is_locked() {
             return;
         }
-        if let Some(seat) = Seat::<Desktop>::from_resource(&seat) {
-            self.start_window_resize(&surface, &seat, serial, edges.into());
+        if Seat::<Desktop>::from_resource(&seat).is_none() {
+            return;
         }
+        self.start_window_resize(&surface, serial, edges.into());
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
@@ -490,7 +492,7 @@ impl KeyboardShortcutsInhibitHandler for Desktop {
     }
 
     fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let inhibitor_has_focus = keyboard
             .current_focus()
             .and_then(|focus| focus.wl_surface().map(|surface| surface.into_owned()))

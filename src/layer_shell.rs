@@ -177,7 +177,7 @@ impl Desktop {
     }
 
     fn keyboard_focus_is_on(&self, surface: &WlSurface) -> bool {
-        let focus = self.seat.get_keyboard().unwrap().current_focus();
+        let focus = self.keyboard.current_focus();
         matches!(focus, Some(KeyboardFocusTarget::Surface(focused)) if focused == *surface)
     }
 
@@ -185,7 +185,7 @@ impl Desktop {
         if self.session_is_locked() {
             return;
         }
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let target = KeyboardFocusTarget::Surface(layer.wl_surface().clone());
         if keyboard.current_focus().as_ref() != Some(&target) {
             self.activation.focus_generation = self.activation.focus_generation.wrapping_add(1);
@@ -265,7 +265,7 @@ impl Desktop {
     }
 
     pub fn focus_layer_under_pointer(&mut self) -> bool {
-        let location = self.seat.get_pointer().unwrap().current_location();
+        let location = self.pointer.current_location();
         let Some((layer, _)) = self.layer_under(location, &LAYERS_ABOVE_WINDOWS) else {
             return false;
         };

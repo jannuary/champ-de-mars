@@ -1,6 +1,5 @@
 use smithay::{
     desktop::Window,
-    input::Seat,
     input::pointer::{CursorIcon, Focus, GrabStartData, PointerHandle},
     reexports::{wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::Resource},
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size},
@@ -237,13 +236,10 @@ impl Desktop {
     pub fn start_window_resize(
         &mut self,
         toplevel: &ToplevelSurface,
-        seat: &Seat<Desktop>,
         serial: Serial,
         edges: ResizeEdges,
     ) {
-        let Some(pointer) = seat.get_pointer() else {
-            return;
-        };
+        let pointer = self.pointer.clone();
         if !pointer.has_grab(serial) {
             return;
         }
@@ -253,7 +249,7 @@ impl Desktop {
     }
 
     pub fn start_x11_window_resize(&mut self, window: &Window, edges: ResizeEdges) {
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         self.begin_client_window_resize(window, &pointer, SERIAL_COUNTER.next_serial(), edges);
     }
 
@@ -301,7 +297,7 @@ impl Desktop {
             button,
             location,
         };
-        let pointer = self.seat.get_pointer().unwrap();
+        let pointer = self.pointer.clone();
         self.begin_window_resize(window, start_data, &pointer, serial, edges);
     }
 
@@ -361,7 +357,7 @@ impl Desktop {
     }
 
     fn resize_mosaic_window(&mut self, window: &Window) {
-        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        let pointer_location = self.pointer.current_location();
         let Some(monitor_index) = self.monitor_index_holding(window) else {
             return;
         };
@@ -419,7 +415,7 @@ impl Desktop {
     }
 
     fn move_edge_splits(&mut self, window: &Window) {
-        let pointer_location = self.seat.get_pointer().unwrap().current_location();
+        let pointer_location = self.pointer.current_location();
         let Some(side) = tiling_mode(window).side() else {
             return;
         };

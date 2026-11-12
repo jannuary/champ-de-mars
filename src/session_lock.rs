@@ -137,11 +137,8 @@ impl Desktop {
     fn drop_every_grab(&mut self) {
         let serial = SERIAL_COUNTER.next_serial();
         let time = self.start_time.elapsed().as_millis() as u32;
-        self.seat
-            .get_pointer()
-            .unwrap()
-            .unset_grab(self, serial, time);
-        self.seat.get_keyboard().unwrap().unset_grab(self);
+        self.pointer.clone().unset_grab(self, serial, time);
+        self.keyboard.clone().unset_grab(self);
         self.finish_released_grab();
     }
 
@@ -228,7 +225,7 @@ impl Desktop {
     }
 
     fn keyboard_is_on_a_live_lock_surface(&self) -> bool {
-        let focus = self.seat.get_keyboard().unwrap().current_focus();
+        let focus = self.keyboard.current_focus();
         let Some(KeyboardFocusTarget::Surface(focused_surface)) = focus else {
             return false;
         };
@@ -236,17 +233,17 @@ impl Desktop {
     }
 
     fn focus_lock_surface(&mut self) {
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         let target = self.lock_surface_for_keyboard();
         keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
     }
 
     pub fn focus_lock_surface_under_pointer(&mut self) {
-        let location = self.seat.get_pointer().unwrap().current_location();
+        let location = self.pointer.current_location();
         let Some((surface, _)) = self.lock_surface_under(location) else {
             return;
         };
-        let keyboard = self.seat.get_keyboard().unwrap();
+        let keyboard = self.keyboard.clone();
         keyboard.set_focus(
             self,
             Some(KeyboardFocusTarget::Surface(surface)),

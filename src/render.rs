@@ -278,7 +278,7 @@ fn named_cursor_elements(
         icon,
         elapsed,
         buffer_scale,
-        POINTER_CURSOR_MAXIMUM_SCALE,
+        1.0,
     ) else {
         return fallback_cursor_elements(desktop, pointer_location, scale);
     };

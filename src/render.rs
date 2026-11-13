@@ -62,8 +62,10 @@ const DRAG_PREVIEW_BORDER_WIDTH: i32 = 2;
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const FALLBACK_CURSOR_SIZE: (i32, i32) = (8, 8);
 const FULLY_OPAQUE: f32 = 1.0;
-const POINTER_HIGHLIGHT_DURATION: Duration = Duration::from_millis(700);
 const POINTER_CURSOR_MAXIMUM_SCALE: f64 = 2.5;
+const POINTER_GROW_DURATION: Duration = Duration::from_millis(350);
+const POINTER_SHRINK_DURATION: Duration = Duration::from_millis(250);
+const POINTER_SHAKE_RELEASE_DELAY: Duration = Duration::from_millis(180);
 pub fn output_scale(output: &Output) -> Scale<f64> {
     Scale::from(output.current_scale().fractional_scale())
 }
@@ -208,15 +210,30 @@ fn cursor_highlight_scale(desktop: &mut Desktop) -> f64 {
     let Some(started) = desktop.pointer_highlight_started else {
         return 1.0;
     };
-    let elapsed = started.elapsed();
-    if elapsed >= POINTER_HIGHLIGHT_DURATION {
+    let now = std::time::Instant::now();
+    let growth_progress = (now.duration_since(started).as_secs_f64()
+        / POINTER_GROW_DURATION.as_secs_f64())
+    .min(1.0);
+    let Some(last_shake) = desktop.pointer_highlight_last_shake else {
         desktop.pointer_highlight_started = None;
+        return 1.0;
+    };
+    let time_since_shake = now.duration_since(last_shake);
+    if time_since_shake <= POINTER_SHAKE_RELEASE_DELAY {
+        desktop.redraw_requested = true;
+        return 1.0 + (POINTER_CURSOR_MAXIMUM_SCALE - 1.0) * growth_progress.powi(2);
+    }
+    let shrink_progress = ((time_since_shake - POINTER_SHAKE_RELEASE_DELAY).as_secs_f64()
+        / POINTER_SHRINK_DURATION.as_secs_f64())
+    .min(1.0);
+    if shrink_progress >= 1.0 {
+        desktop.pointer_highlight_started = None;
+        desktop.pointer_highlight_last_shake = None;
         return 1.0;
     }
     desktop.redraw_requested = true;
-    let progress = elapsed.as_secs_f64() / POINTER_HIGHLIGHT_DURATION.as_secs_f64();
-    let eased_progress = 1.0 - (1.0 - progress).powi(2);
-    POINTER_CURSOR_MAXIMUM_SCALE - (POINTER_CURSOR_MAXIMUM_SCALE - 1.0) * eased_progress
+    let eased_shrink = 1.0 - (1.0 - shrink_progress).powi(2);
+    POINTER_CURSOR_MAXIMUM_SCALE - (POINTER_CURSOR_MAXIMUM_SCALE - 1.0) * eased_shrink
 }
 
 fn client_cursor_elements(
@@ -257,7 +274,12 @@ fn named_cursor_elements(
     }
     let elapsed = desktop.start_time.elapsed();
     let buffer_scale = scale.x.ceil() as i32;
-    let Some(frame) = desktop.cursor_theme.frame(icon, elapsed, buffer_scale) else {
+    let Some(frame) = desktop.cursor_theme.frame(
+        icon,
+        elapsed,
+        buffer_scale,
+        POINTER_CURSOR_MAXIMUM_SCALE,
+    ) else {
         return fallback_cursor_elements(desktop, pointer_location, scale);
     };
     let frame_location = (pointer_location - frame.hotspot.to_f64()).to_physical(scale);

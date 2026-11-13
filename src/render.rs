@@ -62,6 +62,9 @@ const DRAG_PREVIEW_BORDER_WIDTH: i32 = 2;
 const FALLBACK_CURSOR_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const FALLBACK_CURSOR_SIZE: (i32, i32) = (8, 8);
 const FULLY_OPAQUE: f32 = 1.0;
+const POINTER_HIGHLIGHT_DURATION: Duration = Duration::from_millis(700);
+const POINTER_HIGHLIGHT_RADIUS: i32 = 24;
+const POINTER_HIGHLIGHT_COLOR: [f32; 4] = [0.95, 0.62, 0.16, 0.42];
 pub fn output_scale(output: &Output) -> Scale<f64> {
     Scale::from(output.current_scale().fractional_scale())
 }
@@ -139,10 +142,13 @@ fn cursor_elements(
         .unwrap_or_default();
     let pointer_location = desktop.pointer.current_location() - output_origin.to_f64();
 
+    let mut elements = pointer_highlight_elements(desktop, pointer_location, scale);
+
     if let Some(icon) = desktop.grab_cursor_icon {
-        return named_cursor_elements(desktop, icon, pointer_location, scale, renderer);
+        elements.extend(named_cursor_elements(desktop, icon, pointer_location, scale, renderer));
+        return elements;
     }
-    match desktop.cursor_status.clone() {
+    elements.extend(match desktop.cursor_status.clone() {
         CursorImageStatus::Hidden => Vec::new(),
         CursorImageStatus::Named(icon) => {
             named_cursor_elements(desktop, icon, pointer_location, scale, renderer)
@@ -160,7 +166,34 @@ fn cursor_elements(
         CursorImageStatus::Surface(cursor_surface) => {
             client_cursor_elements(&cursor_surface, pointer_location, scale, renderer)
         }
+    });
+    elements
+}
+
+fn pointer_highlight_elements(
+    desktop: &mut Desktop,
+    pointer_location: Point<f64, Logical>,
+    scale: Scale<f64>,
+) -> Vec<CursorElement> {
+    let Some(started) = desktop.pointer_highlight_started else {
+        return Vec::new();
+    };
+    let elapsed = started.elapsed();
+    if elapsed >= POINTER_HIGHLIGHT_DURATION {
+        desktop.pointer_highlight_started = None;
+        return Vec::new();
     }
+    desktop.redraw_requested = true;
+    let remaining = 1.0 - elapsed.as_secs_f32() / POINTER_HIGHLIGHT_DURATION.as_secs_f32();
+    let mut color = POINTER_HIGHLIGHT_COLOR;
+    color[3] *= remaining;
+    let diameter = POINTER_HIGHLIGHT_RADIUS * 2;
+    let buffer = SolidColorBuffer::new((diameter, diameter), color);
+    let radius = POINTER_HIGHLIGHT_RADIUS as f64;
+    let location = (pointer_location - Point::<f64, Logical>::from((radius, radius)))
+        .to_physical(scale)
+        .to_i32_round();
+    vec![CursorElement::FallbackSquare(SolidColorRenderElement::from_buffer(&buffer, location, scale, FULLY_OPAQUE, Kind::Cursor))]
 }
 
 fn client_cursor_elements(

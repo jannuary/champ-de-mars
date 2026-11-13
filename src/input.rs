@@ -435,6 +435,10 @@ impl Desktop {
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
         self.follow_pointer_motion(location);
+        if location != previous_location {
+            self.pointer_highlight_started = Some(std::time::Instant::now());
+            self.redraw_requested = true;
+        }
     }
 
     fn pointer_target_under(

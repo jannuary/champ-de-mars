@@ -74,7 +74,6 @@ use crate::{
 };
 
 const SEAT_NAME: &str = "seat0";
-const DEFAULT_TERMINAL_COMMAND: &str = "ptyxis --standalone";
 pub const CLIENT_CURRENT_DESKTOP: &str = "GNOME";
 pub const CLIENT_SESSION_TYPE: &str = "wayland";
 
@@ -392,16 +391,6 @@ impl Desktop {
         };
         let token = self.create_launch_activation_token();
         self.spawn_client(program, arguments, token)
-    }
-
-    pub fn spawn_terminal(&mut self) {
-        let terminal_command =
-            std::env::var("TERMINAL").unwrap_or_else(|_| DEFAULT_TERMINAL_COMMAND.to_string());
-        let words: Vec<String> = terminal_command
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-        self.spawn_command(&words);
     }
 
     fn spawn_client(

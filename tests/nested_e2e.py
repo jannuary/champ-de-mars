@@ -118,6 +118,7 @@ SETTLED_ALLOWING_TEXT_CURSOR_BLINK_MAXIMUM_DIFFERENCE_RATIO = 0.001
 
 MEDIA_KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM_SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/e2e/"
+EDITOR_SHORTCUT_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor/"
 CUSTOM_SHORTCUT_MARKER_NAME = "custom-shortcut-ran"
 CLIPBOARD_MANAGER_TEXT = "copied through data control"
 IDLE_NOTIFICATION_TIMEOUT_SECONDS = 1.0
@@ -1022,7 +1023,7 @@ def bind_custom_shortcut(marker_path: Path) -> None:
     # Alt is Mod in a window, and the host would take Alt+Space for its window menu.
     subprocess.run(["gsettings", "set", "org.gnome.desktop.wm.keybindings", "activate-window-menu", "[]"], check=True)
     subprocess.run(
-        ["gsettings", "set", MEDIA_KEYS_SCHEMA, "custom-keybindings", f"['{CUSTOM_SHORTCUT_PATH}']"],
+        ["gsettings", "set", MEDIA_KEYS_SCHEMA, "custom-keybindings", f"['{EDITOR_SHORTCUT_PATH}', '{CUSTOM_SHORTCUT_PATH}']"],
         check=True,
     )
     shortcut_schema = f"{MEDIA_KEYS_SCHEMA}.custom-keybinding:{CUSTOM_SHORTCUT_PATH}"
@@ -2006,6 +2007,13 @@ cycle-windows=@as []
 cycle-windows-backward=@as []
 cycle-group=@as []
 cycle-group-backward=@as []
+
+[org/gnome/settings-daemon/plugins/media-keys]
+custom-keybindings=['{EDITOR_SHORTCUT_PATH}']
+
+[{EDITOR_SHORTCUT_PATH.strip("/")}]
+binding='<Super>Return'
+command='{EDITOR_COMMAND}'
 """)
 
     bind_custom_shortcut(work_directory / CUSTOM_SHORTCUT_MARKER_NAME)
@@ -2037,7 +2045,6 @@ cycle-group-backward=@as []
                 | {
                     "WAYLAND_DISPLAY": HOST_WAYLAND_DISPLAY,
                     "GTK_A11Y": "none",
-                    "TERMINAL": EDITOR_COMMAND,
                     "XKB_DEFAULT_LAYOUT": "us,ru",
                     "GDK_DEBUG": "no-portals",
                     "XDG_SESSION_ID": "",

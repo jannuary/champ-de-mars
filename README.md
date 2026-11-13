@@ -23,7 +23,7 @@ sudo install -Dm644 champ-de-mars-session.target /usr/lib/systemd/user/champ-de-
 install -Dm644 panel/app.champdemars.capture.desktop ~/.local/share/applications/app.champdemars.capture.desktop
 ```
 
-Log out and pick **Champ de Mars** on the login screen. The session starts empty; press Super+Return for a terminal.
+Log out and pick **Champ de Mars** on the login screen. The session starts empty; open a terminal or launcher with one of the custom shortcuts described under [Keys](#keys).
 
 `--session` fails from a text console run by `kmscon` (the Fedora 45 default), because `kmscon` holds the display.
 
@@ -35,7 +35,6 @@ GNOME's custom shortcuts (Settings › Keyboard › View and Customize Shortcuts
 
 | Key | Action |
 | --- | --- |
-| Mod+Return | Open a terminal (`$TERMINAL`, or Ptyxis) |
 | Your own | Run a command from GNOME's custom shortcuts |
 | Mod+N | Focus the next window on the monitor under the pointer |
 | Mod+Q | Close the focused window |

@@ -71,7 +71,6 @@ pub struct Scroll {
 }
 
 enum CompositorAction {
-    SpawnTerminal,
     StartRegionScreenshot,
     CancelRegionScreenshot,
     CycleKeyboardLayout,
@@ -149,7 +148,6 @@ fn compositor_action_for_keysym(
         Keysym::Right => Some(CompositorAction::TileWindowToward(Side::Right)),
         Keysym::Up => Some(CompositorAction::MaximizeWindow),
         Keysym::Down => Some(CompositorAction::RestoreWindow),
-        Keysym::Return => Some(CompositorAction::SpawnTerminal),
         Keysym::n => Some(CompositorAction::FocusNextWindow),
         Keysym::o => Some(CompositorAction::ToggleOverview),
         Keysym::a => Some(CompositorAction::ToggleAppGrid),
@@ -339,7 +337,6 @@ impl Desktop {
 
     fn run_compositor_action(&mut self, compositor_action: CompositorAction) {
         match compositor_action {
-            CompositorAction::SpawnTerminal => self.spawn_terminal(),
             CompositorAction::StartRegionScreenshot => self.open_capture_controls(),
             CompositorAction::CancelRegionScreenshot => self.cancel_region_screenshot(),
             CompositorAction::CycleKeyboardLayout => self.cycle_keyboard_layout(),

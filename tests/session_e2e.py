@@ -216,7 +216,11 @@ sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
 sleep-inactive-ac-type='suspend'
 
 [org/gnome/settings-daemon/plugins/media-keys]
-custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad/']
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad/']
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor]
+binding='<Super>Return'
+command='gnome-text-editor --standalone'
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode]
 name='smaller mode'
@@ -267,7 +271,6 @@ Environment=XDG_DATA_HOME=/tmp/guest-data
 Environment=XDG_CACHE_HOME=/tmp/guest-cache
 Environment=XDG_STATE_HOME=/tmp/guest-state
 Environment=GSETTINGS_BACKEND=keyfile
-Environment="TERMINAL=gnome-text-editor --standalone"
 ExecStartPre=/bin/cp -r /guest-config /tmp/guest-config
 ExecStart={COMPOSITOR_BINARY} --session -- gnome-calculator
 ExecStopPost=+/bin/sh -c 'echo COMPOSITOR_EXIT_STATUS=$$EXIT_STATUS > /dev/ttyS0'

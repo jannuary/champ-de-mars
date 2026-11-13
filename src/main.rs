@@ -31,6 +31,7 @@ mod output_scale;
 mod overview;
 mod overview_drag;
 mod panel;
+mod pointer_highlight;
 mod pointer_constraints;
 mod presentation;
 mod protocols;

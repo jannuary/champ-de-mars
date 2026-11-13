@@ -28,35 +28,6 @@ const FIRST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_1;
 const LAST_VT_KEYSYM: u32 = keysyms::KEY_XF86Switch_VT_12;
 const LEGACY_SCROLL_STEP_PIXELS: f64 = 15.0;
 const V120_UNITS_PER_STEP: f64 = 120.0;
-const POINTER_SHAKE_WINDOW: std::time::Duration = std::time::Duration::from_millis(180);
-const POINTER_SHAKE_DISTANCE: f64 = 140.0;
-const POINTER_SHAKE_MAXIMUM_NET_DISTANCE_RATIO: f64 = 0.55;
-
-fn record_pointer_movement(desktop: &mut Desktop, location: Point<f64, Logical>) {
-    let now = std::time::Instant::now();
-    desktop.recent_pointer_movements.push((now, location));
-    desktop.recent_pointer_movements.retain(|(time, _)| {
-        now.duration_since(*time) <= POINTER_SHAKE_WINDOW
-    });
-    let Some((_, first_location)) = desktop.recent_pointer_movements.first() else {
-        return;
-    };
-    let traveled_distance = desktop
-        .recent_pointer_movements
-        .windows(2)
-        .map(|points| {
-            let difference = points[1].1 - points[0].1;
-            (difference.x * difference.x + difference.y * difference.y).sqrt()
-        })
-        .sum::<f64>();
-    let displacement = location - *first_location;
-    let net_distance = (displacement.x * displacement.x + displacement.y * displacement.y).sqrt();
-    if traveled_distance >= POINTER_SHAKE_DISTANCE && net_distance < traveled_distance * POINTER_SHAKE_MAXIMUM_NET_DISTANCE_RATIO {
-        desktop.pointer_highlight_started.get_or_insert(now);
-        desktop.pointer_highlight_last_shake = Some(now);
-        desktop.redraw_requested = true;
-    }
-}
 const LAST_PIXEL_OFFSET: f64 = 1.0;
 const MICROSECONDS_PER_MILLISECOND: u64 = 1000;
 const TOUCHPAD_PIXELS_PER_WORKSPACE: f64 = 60.0;
@@ -465,7 +436,14 @@ impl Desktop {
         pointer.frame(self);
         self.follow_pointer_motion(location);
         if location != previous_location {
-            record_pointer_movement(self, location);
+            self.record_pointer_movement(location);
+        }
+    }
+
+    fn record_pointer_movement(&mut self, location: Point<f64, Logical>) {
+        self.pointer_highlight.record_movement(location);
+        if self.pointer_highlight.is_active() {
+            self.redraw_requested = true;
         }
     }
 
@@ -542,7 +520,7 @@ impl Desktop {
         pointer.frame(self);
         self.follow_pointer_motion(location);
         if location != previous_host_location.unwrap_or(location) {
-            record_pointer_movement(self, location);
+            self.record_pointer_movement(location);
         }
     }
 

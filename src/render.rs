@@ -274,12 +274,7 @@ fn named_cursor_elements(
     }
     let elapsed = desktop.start_time.elapsed();
     let buffer_scale = scale.x.ceil() as i32;
-    let Some(frame) = desktop.cursor_theme.frame(
-        icon,
-        elapsed,
-        buffer_scale,
-        1.0,
-    ) else {
+    let Some(frame) = desktop.cursor_theme.frame(icon, elapsed, buffer_scale) else {
         return fallback_cursor_elements(desktop, pointer_location, scale);
     };
     let frame_location = (pointer_location - frame.hotspot.to_f64()).to_physical(scale);

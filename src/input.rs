@@ -30,6 +30,7 @@ const LEGACY_SCROLL_STEP_PIXELS: f64 = 15.0;
 const V120_UNITS_PER_STEP: f64 = 120.0;
 const POINTER_SHAKE_WINDOW: std::time::Duration = std::time::Duration::from_millis(180);
 const POINTER_SHAKE_DISTANCE: f64 = 140.0;
+const POINTER_SHAKE_MAXIMUM_NET_DISTANCE_RATIO: f64 = 0.55;
 
 fn record_pointer_movement(desktop: &mut Desktop, location: Point<f64, Logical>) {
     let now = std::time::Instant::now();
@@ -50,7 +51,7 @@ fn record_pointer_movement(desktop: &mut Desktop, location: Point<f64, Logical>)
         .sum::<f64>();
     let displacement = location - *first_location;
     let net_distance = (displacement.x * displacement.x + displacement.y * displacement.y).sqrt();
-    if traveled_distance >= POINTER_SHAKE_DISTANCE && net_distance < traveled_distance * 0.55 {
+    if traveled_distance >= POINTER_SHAKE_DISTANCE && net_distance < traveled_distance * POINTER_SHAKE_MAXIMUM_NET_DISTANCE_RATIO {
         desktop.pointer_highlight_started.get_or_insert(now);
         desktop.pointer_highlight_last_shake = Some(now);
         desktop.redraw_requested = true;

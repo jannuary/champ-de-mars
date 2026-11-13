@@ -31,6 +31,7 @@ use smithay::{
 use crate::{
     app_grid::is_app_grid,
     closing::{ClosingWindow, remember_window_contents},
+    cursor::CursorFrame,
     dash::is_dash,
     foreground::{ForegroundElement, compile_foreground},
     layer_shell::{layers_above_windows, layers_below_windows},
@@ -38,6 +39,7 @@ use crate::{
         CLOSE_BUTTON_ICON_NAME, CLOSE_BUTTON_IMAGE_SIZE, close_button_pixels, close_button_region,
     },
     panel::{is_panel_piece, maximized_bar_element, style_for_piece},
+    pointer_highlight::MAXIMUM_CURSOR_SCALE,
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
     screenshot::{
         DIMMING_COLOR, dimming_rectangles, frozen_image_for, region_being_selected_on,
@@ -141,18 +143,15 @@ fn cursor_elements(
         .unwrap_or_default();
     let pointer_location = desktop.pointer.current_location() - output_origin.to_f64();
 
+    let cursor_scale = cursor_highlight_scale(desktop);
+
     if let Some(icon) = desktop.grab_cursor_icon {
-        return scale_cursor_elements(
-            named_cursor_elements(desktop, icon, pointer_location, scale, renderer),
-            cursor_highlight_scale(desktop),
-            pointer_location,
-            scale,
-        );
+        return named_cursor_elements(desktop, icon, pointer_location, scale, cursor_scale, renderer);
     }
-    let elements = match desktop.cursor_status.clone() {
+    match desktop.cursor_status.clone() {
         CursorImageStatus::Hidden => Vec::new(),
         CursorImageStatus::Named(icon) => {
-            named_cursor_elements(desktop, icon, pointer_location, scale, renderer)
+            named_cursor_elements(desktop, icon, pointer_location, scale, cursor_scale, renderer)
         }
         CursorImageStatus::Surface(cursor_surface) if !cursor_surface.is_alive() => {
             desktop.cursor_status = CursorImageStatus::default_named();
@@ -161,19 +160,17 @@ fn cursor_elements(
                 CursorIcon::Default,
                 pointer_location,
                 scale,
+                cursor_scale,
                 renderer,
             )
         }
-        CursorImageStatus::Surface(cursor_surface) => {
-            client_cursor_elements(&cursor_surface, pointer_location, scale, renderer)
-        }
-    };
-    scale_cursor_elements(
-        elements,
-        cursor_highlight_scale(desktop),
-        pointer_location,
-        scale,
-    )
+        CursorImageStatus::Surface(cursor_surface) => scale_cursor_elements(
+            client_cursor_elements(&cursor_surface, pointer_location, scale, renderer),
+            cursor_scale,
+            pointer_location,
+            scale,
+        ),
+    }
 }
 
 fn scale_cursor_elements(
@@ -241,6 +238,7 @@ fn named_cursor_elements(
     icon: CursorIcon,
     pointer_location: Point<f64, Logical>,
     scale: Scale<f64>,
+    cursor_scale: f64,
     renderer: &mut GlesRenderer,
 ) -> Vec<CursorElement> {
     if desktop.cursor_theme.is_animated(icon) {
@@ -248,9 +246,40 @@ fn named_cursor_elements(
     }
     let elapsed = desktop.start_time.elapsed();
     let buffer_scale = scale.x.ceil() as i32;
-    let Some(frame) = desktop.cursor_theme.frame(icon, elapsed, buffer_scale) else {
+    let resting_size = desktop.cursor_theme.size;
+    let Some(resting_frame) = desktop.cursor_theme.frame(icon, elapsed, buffer_scale, resting_size)
+    else {
         return fallback_cursor_elements(desktop, pointer_location, scale);
     };
+    let themed_element = if cursor_scale <= 1.0 {
+        themed_cursor_element(resting_frame, pointer_location, scale, 1.0, renderer)
+    } else {
+        let displayed_size = resting_frame.logical_size * cursor_scale;
+        let enlarged_size = (f64::from(resting_size) * MAXIMUM_CURSOR_SCALE).round() as u32;
+        let Some(enlarged_frame) =
+            desktop.cursor_theme.frame(icon, elapsed, buffer_scale, enlarged_size)
+        else {
+            return fallback_cursor_elements(desktop, pointer_location, scale);
+        };
+        let rescale = displayed_size / enlarged_frame.logical_size;
+        themed_cursor_element(enlarged_frame, pointer_location, scale, rescale, renderer)
+    };
+    match themed_element {
+        Ok(element) => vec![element],
+        Err(import_error) => {
+            tracing::warn!("failed to draw the cursor: {import_error}");
+            fallback_cursor_elements(desktop, pointer_location, scale)
+        }
+    }
+}
+
+fn themed_cursor_element(
+    frame: &CursorFrame,
+    pointer_location: Point<f64, Logical>,
+    scale: Scale<f64>,
+    rescale: f64,
+    renderer: &mut GlesRenderer,
+) -> Result<CursorElement, GlesError> {
     let frame_location = (pointer_location - frame.hotspot.to_f64()).to_physical(scale);
     let element = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
@@ -260,14 +289,16 @@ fn named_cursor_elements(
         None,
         None,
         Kind::Cursor,
-    );
-    match element {
-        Ok(element) => vec![CursorElement::Themed(element)],
-        Err(import_error) => {
-            tracing::warn!("failed to draw the cursor: {import_error}");
-            fallback_cursor_elements(desktop, pointer_location, scale)
-        }
+    )?;
+    if rescale == 1.0 {
+        return Ok(CursorElement::Themed(element));
     }
+    let pointer_origin = pointer_location.to_physical(scale).to_i32_round();
+    Ok(CursorElement::ScaledThemed(RescaleRenderElement::from_element(
+        element,
+        pointer_origin,
+        rescale,
+    )))
 }
 
 fn fallback_cursor_elements(

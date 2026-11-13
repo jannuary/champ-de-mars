@@ -23,6 +23,7 @@ const BUFFER_SCALE: i32 = 1;
 pub struct CursorFrame {
     pub buffer: MemoryRenderBuffer,
     pub hotspot: Point<i32, Logical>,
+    pub logical_size: f64,
     duration: Duration,
 }
 
@@ -35,7 +36,7 @@ pub struct CursorTheme {
     pub name: String,
     pub size: u32,
     theme: XcursorTheme,
-    animations: HashMap<(CursorIcon, i32), Option<CursorAnimation>>,
+    animations: HashMap<(CursorIcon, i32, u32), Option<CursorAnimation>>,
 }
 
 impl CursorAnimation {
@@ -85,6 +86,7 @@ fn cursor_frame_from_image(image: &Image, buffer_scale: i32) -> CursorFrame {
             image.yhot as i32 / buffer_scale,
         )
             .into(),
+        logical_size: f64::from(image.size) / f64::from(buffer_scale),
         duration: Duration::from_millis(image.delay as u64),
     }
 }
@@ -126,7 +128,12 @@ impl CursorTheme {
         }
     }
 
-    fn images_for_icon(&self, icon: CursorIcon, buffer_scale: i32) -> Option<Vec<Image>> {
+    fn images_for_icon(
+        &self,
+        icon: CursorIcon,
+        buffer_scale: i32,
+        logical_size: u32,
+    ) -> Option<Vec<Image>> {
         let icon_path = std::iter::once(icon.name())
             .chain(icon.alt_names().iter().copied())
             .find_map(|name| self.theme.load_icon(name))?;
@@ -134,15 +141,20 @@ impl CursorTheme {
         let images = parse_xcursor(&file_content)?;
         Some(images_nearest_to_size(
             images,
-            self.size * buffer_scale.max(BUFFER_SCALE) as u32,
+            logical_size * buffer_scale.max(BUFFER_SCALE) as u32,
         ))
     }
 
-    fn animation(&mut self, icon: CursorIcon, buffer_scale: i32) -> Option<&CursorAnimation> {
-        let key = (icon, buffer_scale);
+    fn animation(
+        &mut self,
+        icon: CursorIcon,
+        buffer_scale: i32,
+        logical_size: u32,
+    ) -> Option<&CursorAnimation> {
+        let key = (icon, buffer_scale, logical_size);
         if !self.animations.contains_key(&key) {
             let animation = self
-                .images_for_icon(icon, buffer_scale)
+                .images_for_icon(icon, buffer_scale, logical_size)
                 .and_then(|images| CursorAnimation::from_images(&images, buffer_scale));
             self.animations.insert(key, animation);
         }
@@ -154,24 +166,25 @@ impl CursorTheme {
         icon: CursorIcon,
         elapsed: Duration,
         buffer_scale: i32,
+        logical_size: u32,
     ) -> Option<&CursorFrame> {
-        let icon_with_images = match self.animation(icon, buffer_scale) {
+        let icon_with_images = match self.animation(icon, buffer_scale, logical_size) {
             Some(_) => icon,
             None => CursorIcon::Default,
         };
         Some(
-            self.animation(icon_with_images, buffer_scale)?
+            self.animation(icon_with_images, buffer_scale, logical_size)?
                 .frame_at(elapsed),
         )
     }
 
     pub fn is_animated(&mut self, icon: CursorIcon) -> bool {
-        self.animation(icon, BUFFER_SCALE)
+        self.animation(icon, BUFFER_SCALE, self.size)
             .is_some_and(CursorAnimation::is_animated)
     }
 
     pub fn default_image(&self) -> Option<Image> {
-        self.images_for_icon(CursorIcon::Default, BUFFER_SCALE)?
+        self.images_for_icon(CursorIcon::Default, BUFFER_SCALE, self.size)?
             .into_iter()
             .next()
     }

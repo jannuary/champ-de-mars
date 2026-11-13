@@ -274,6 +274,7 @@ python3 tests/nested_e2e.py
 | `--surface-protocols` | Single-pixel buffers, alpha multipliers, fifo barriers and timed commits |
 | `--window-protocols` | Window list, system bell, `grim -T` window capture, app icons in the overview |
 | `--virtual-pointer` | Clicking a window with a virtual pointer |
+| `--pointer-jiggle` | Shaking the pointer enlarges the cursor and it shrinks back afterwards |
 | `--crash-recovery` | Restart with the open apps, and the logged reason |
 | `--popup-grab` | Killing an app with its menu open leaves the compositor working |
 | `--app-grid` | Opening the grid from the dash and Mod+A, a folder, Escape, launching |

@@ -2066,6 +2066,8 @@ cycle-group-backward=@as []
                 from overview_windows_e2e import run_scenario as scenario_runner
             if "--hidpi" in sys.argv:
                 from hidpi_e2e import run_scenario as scenario_runner
+            if "--pointer-jiggle" in sys.argv:
+                from pointer_jiggle_e2e import run_scenario as scenario_runner
             if "--popup-grab" in sys.argv:
                 from popup_grab_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)

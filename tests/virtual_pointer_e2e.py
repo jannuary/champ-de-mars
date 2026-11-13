@@ -25,10 +25,14 @@ class VirtualPointerClient:
         self.connection.send(manager, MANAGER_CREATE_VIRTUAL_POINTER, struct.pack("<II", NO_OBJECT, self.pointer))
         self.connection.round_trip()
 
-    def click_at(self, position: tuple[int, int]) -> None:
+    def move_to(self, position: tuple[int, int]) -> None:
         x, y = position
         self.connection.send(self.pointer, VIRTUAL_POINTER_MOTION_ABSOLUTE, struct.pack("<5I", 0, x, y, desktop.HOST_WIDTH, desktop.HOST_HEIGHT))
         self.connection.send(self.pointer, VIRTUAL_POINTER_FRAME)
+        self.connection.round_trip()
+
+    def click_at(self, position: tuple[int, int]) -> None:
+        self.move_to(position)
         for state in (BUTTON_PRESSED, BUTTON_RELEASED):
             self.connection.send(self.pointer, VIRTUAL_POINTER_BUTTON, struct.pack("<3I", 0, EVDEV_LEFT_BUTTON, state))
             self.connection.send(self.pointer, VIRTUAL_POINTER_FRAME)

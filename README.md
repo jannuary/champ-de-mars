@@ -52,7 +52,7 @@ GNOME's custom shortcuts (Settings › Keyboard › View and Customize Shortcuts
 | Mod+Shift+Space | Next keyboard layout |
 | Mod+L | Lock the screen |
 | Mod+O, a quick Super tap | Toggle the overview. So does pushing the pointer into a top-left corner or against a bottom edge |
-| Mod+A | Toggle the app grid. Escape goes back to the overview |
+| Mod+A | Toggle the app grid. Escape closes an open folder, then goes back to the overview |
 | Mod+Shift+E | Quit |
 | Mod+Escape | Take shortcuts back from an app inhibiting them, such as a VM, until it's focused again |
 | Ctrl+Alt+F1–F12 | Switch virtual terminal (session only) |
@@ -230,7 +230,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] Mosaic, halves, quarters, maximized and fullscreen, rearranged live while moving and resizing
 - [x] Workspaces over `ext-workspace`
 - [x] Overview, with hot corners and quick Super taps; holding and releasing Super does nothing
-- [x] App grid, from the dash's library tile or Mod+A. Workspaces shrink to a top strip over paged, swipeable rows, ordered and foldered as in `org.gnome.shell app-picker-layout` and `org.gnome.desktop.app-folders`, with unlisted apps appended by name. No search or rearranging yet
+- [x] App grid, from the dash's library tile or Mod+A. Workspaces shrink to a top strip over pages laid out as in GNOME Shell: its grid shapes, icon sizes, spacing, page dots and arrows, and folder dialogs. Scroll, swipe, or click a dot or arrow to turn pages. Apps are ordered and foldered as in `org.gnome.shell app-picker-layout` and `org.gnome.desktop.app-folders`, with unlisted apps appended by name and favourites left to the dash. No search or rearranging yet
 - [x] Closing windows in the overview with a hover button
 - [x] Dragging windows between workspaces in the overview, which zoom out into one row and highlight the target. Workspaces with a maximized or fullscreen window refuse drops
 - [x] A dash with `org.gnome.shell favorite-apps` and other running apps, part of the panel (needs `gjs` and Astal). It can't be rearranged
@@ -276,7 +276,7 @@ python3 tests/nested_e2e.py
 | `--pointer-jiggle` | Shaking the pointer enlarges the cursor and it shrinks back afterwards |
 | `--crash-recovery` | Restart with the open apps, and the logged reason |
 | `--popup-grab` | Killing an app with its menu open leaves the compositor working |
-| `--app-grid` | Opening the grid from the dash and Mod+A, a folder, Escape, launching |
+| `--app-grid` | Opening the grid from the dash and Mod+A, turning pages by scrolling, a folder, Escape, launching |
 | `--overview-windows` | Per-window icons, the close button, dragging to the empty workspace |
 | `--hidpi` | At scale 2: centred overview icons, a correctly sized frozen screen, full screenshot regions |
 | `--dash` | Going to a running app and launching a favourite from the dash |

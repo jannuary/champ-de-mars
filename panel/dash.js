@@ -153,14 +153,26 @@ function showOn(gdkMonitor) {
     shownOnMonitors.set(gdkMonitor, { dashBox, dashWindow, appGrid: createAppGrid(application, gdkMonitor, gridLauncher) });
 }
 
+function hideFrom(gdkMonitor) {
+    const { dashWindow, appGrid } = shownOnMonitors.get(gdkMonitor);
+    shownOnMonitors.delete(gdkMonitor);
+    dashWindow.destroy();
+    appGrid.destroy();
+}
+
+function showAgainAtNewSize(gdkMonitor) {
+    if (!shownOnMonitors.has(gdkMonitor)) return;
+    hideFrom(gdkMonitor);
+    showOn(gdkMonitor);
+}
+
 function showOnEveryMonitor() {
     const monitors = monitorsOfDisplay();
-    [...shownOnMonitors].filter(([gdkMonitor]) => !monitors.includes(gdkMonitor)).forEach(([gdkMonitor, { dashWindow, appGrid }]) => {
-        shownOnMonitors.delete(gdkMonitor);
-        dashWindow.destroy();
-        appGrid.destroy();
+    [...shownOnMonitors.keys()].filter((gdkMonitor) => !monitors.includes(gdkMonitor)).forEach(hideFrom);
+    monitors.filter((gdkMonitor) => !shownOnMonitors.has(gdkMonitor)).forEach((gdkMonitor) => {
+        showOn(gdkMonitor);
+        gdkMonitor.connect('notify::geometry', () => showAgainAtNewSize(gdkMonitor));
     });
-    monitors.filter((gdkMonitor) => !shownOnMonitors.has(gdkMonitor)).forEach(showOn);
 }
 
 application.connect('activate', () => {

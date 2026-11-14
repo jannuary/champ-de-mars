@@ -9,13 +9,13 @@ from PIL import Image
 
 TEST_APP_DESKTOP_FILE = "champ-de-mars-e2e-editor.desktop"
 TEST_APP_FIRST_IN_THE_GRID = f"[{{'{TEST_APP_DESKTOP_FILE}': <{{'position': <0>}}>, 'Utilities': <{{'position': <1>}}>}}]"
-SECOND_GRID_CELL_ICON = (272, 262)
-FOLDER_POPUP_BACKGROUND = (0x24, 0x24, 0x24)
-FOLDER_POPUP_SAMPLE = (480, 545)
-OUTSIDE_THE_FOLDER_POPUP = (100, 560)
+SECOND_GRID_CELL_ICON = (243, 266)
+FOLDER_POPUP_BACKGROUND = (0x38, 0x38, 0x3B)
+FOLDER_POPUP_SAMPLE = (400, 760)
+OUTSIDE_THE_FOLDER_POPUP = (20, 400)
 LIBRARY_TILE_INSET_FROM_THE_DASH_END = 38
-FIRST_GRID_CELL_ICON = (144, 262)
-ICON_CROP_RADIUS = 30
+FIRST_GRID_CELL_ICON = (138, 266)
+ICON_CROP_RADIUS = 16
 CALCULATOR_IN_THE_WORKSPACE_STRIP = (400, 130)
 EDITOR_ICON_PENCIL_MINIMUM_RED = 200
 EDITOR_ICON_PENCIL_GREEN_RANGE = range(60, 170)
@@ -66,8 +66,24 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
         shows_the_app_grid,
     )
 
+    desktop.move_pointer(FIRST_GRID_CELL_ICON)
+    desktop.scroll("DOWN")
+    scenario.wait_for_settled(
+        "scrolling down over the grid turns to its next page",
+        lambda screen: workspaces_are_a_strip(screen) and not first_cell_shows_the_test_app(screen),
+    )
+    desktop.scroll("UP")
+    scenario.wait_for_settled("scrolling up turns back to the first page", shows_the_app_grid)
+
     dash_e2e.click(SECOND_GRID_CELL_ICON)
-    scenario.wait_for_settled("clicking a folder opens its apps over the grid", shows_folder_popup)
+    scenario.wait_for_settled("clicking a folder opens its apps in a dialog over the grid", shows_folder_popup)
+    desktop.press_keys(desktop.KEY_ESCAPE)
+    scenario.wait_for_settled(
+        "Escape closes the folder and leaves the grid open",
+        lambda screen: shows_the_app_grid(screen) and not shows_folder_popup(screen),
+    )
+    dash_e2e.click(SECOND_GRID_CELL_ICON)
+    scenario.wait_for_settled("the folder opens again", shows_folder_popup)
     dash_e2e.click(OUTSIDE_THE_FOLDER_POPUP)
     scenario.wait_for_settled(
         "clicking outside the folder closes it and leaves the grid open",

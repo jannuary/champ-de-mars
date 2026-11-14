@@ -113,7 +113,7 @@ Layer surfaces with a namespace starting `champ-de-mars-panel` sit above windows
 
 The left piece shows a dot per workspace, read through `ext-workspace` via `champ-de-mars-workspaces`, which prints one line per monitor and switches with `champ-de-mars-workspaces activate OUTPUT INDEX`. The right piece shows keyboard layout, Bluetooth, network, speaker, battery, notification count and clock; scroll it for volume, hover or click it for quick settings and notifications. Quick settings cover wired and Wi-Fi menus, volume, Bluetooth, power profile, appearance, media and, with `brightnessctl`, brightness.
 
-Build Astal into `~/.local` (or set `ASTAL_PREFIX`) and start the panel with `panel/run.sh`. It uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl`, and `ffmpeg` for album art from local files. It serves desktop notifications if no other daemon does, keeping them until dismissed.
+Build Astal into `~/.local` (or set `ASTAL_PREFIX`) and start the panel with `panel/run.sh`. It uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl`, and `ffmpeg` for album art from local files. It serves desktop notifications if no other daemon does, keeping them until dismissed. When a monitor is added or removed, the dash and app grid are rebuilt for the new set, and the panel exits so that its systemd unit (`panel/champ-de-mars-panel.service`) starts it again on every monitor; that restart forgets kept notifications.
 
 ### Other clients
 

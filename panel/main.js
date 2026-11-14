@@ -7,12 +7,14 @@ import Gio from 'gi://Gio?version=2.0';
 import GLib from 'gi://GLib?version=2.0';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango?version=1.0';
+import System from 'system';
 
 import { Notifications } from './notifications.js';
 import { createQuickSettings } from './quick-settings.js';
 import { createNotificationPopups } from './notification-popups.js';
 
 const APPLICATION_ID = 'app.champdemars.panel';
+const EXIT_STATUS_SYSTEMD_RESTARTS_THE_PANEL_AFTER = 1;
 const PIECE_NAMESPACE_PREFIX = 'champ-de-mars-panel';
 const PIECE_TOP_MARGIN_PIXELS = 0;
 const PIECE_SIDE_MARGIN_PIXELS = 6;
@@ -352,6 +354,7 @@ application.connect('activate', () => {
         recordingIndicator(gdkMonitor, index, statusButton);
     });
     watchWorkspaces();
+    Gdk.Display.get_default().get_monitors().connect('items-changed', () => System.exit(EXIT_STATUS_SYSTEMD_RESTARTS_THE_PANEL_AFTER));
     const provider = new Gtk.CssProvider();
     provider.load_from_path(STYLE_PATH);
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);

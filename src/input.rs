@@ -681,7 +681,10 @@ impl Desktop {
 
     pub fn scroll(&mut self, scroll: Scroll) {
         let modifiers = self.keyboard.modifier_state();
-        let scroll_switches_workspace = self.overview_is_open
+        let scrolls_the_app_grid = self
+            .app_grid_surface_under(self.pointer.current_location())
+            .is_some();
+        let scroll_switches_workspace = (self.overview_is_open && !scrolls_the_app_grid)
             || self.compositor_modifier.is_held(&modifiers)
             || self.dragged_window.is_some();
         if scroll_switches_workspace && !self.session_is_locked() {

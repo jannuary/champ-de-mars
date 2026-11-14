@@ -146,13 +146,25 @@ fn cursor_elements(
     let cursor_scale = cursor_highlight_scale(desktop);
 
     if let Some(icon) = desktop.grab_cursor_icon {
-        return named_cursor_elements(desktop, icon, pointer_location, scale, cursor_scale, renderer);
+        return named_cursor_elements(
+            desktop,
+            icon,
+            pointer_location,
+            scale,
+            cursor_scale,
+            renderer,
+        );
     }
     match desktop.cursor_status.clone() {
         CursorImageStatus::Hidden => Vec::new(),
-        CursorImageStatus::Named(icon) => {
-            named_cursor_elements(desktop, icon, pointer_location, scale, cursor_scale, renderer)
-        }
+        CursorImageStatus::Named(icon) => named_cursor_elements(
+            desktop,
+            icon,
+            pointer_location,
+            scale,
+            cursor_scale,
+            renderer,
+        ),
         CursorImageStatus::Surface(cursor_surface) if !cursor_surface.is_alive() => {
             desktop.cursor_status = CursorImageStatus::default_named();
             named_cursor_elements(
@@ -193,7 +205,9 @@ fn scale_cursor_elements(
                 RescaleRenderElement::from_element(cursor, origin, cursor_scale),
             ),
             CursorElement::FallbackSquare(square) => CursorElement::FallbackSquare(square),
-            CursorElement::ScaledClientSurface(cursor) => CursorElement::ScaledClientSurface(cursor),
+            CursorElement::ScaledClientSurface(cursor) => {
+                CursorElement::ScaledClientSurface(cursor)
+            }
             CursorElement::ScaledThemed(cursor) => CursorElement::ScaledThemed(cursor),
         })
         .collect()
@@ -247,7 +261,9 @@ fn named_cursor_elements(
     let elapsed = desktop.start_time.elapsed();
     let buffer_scale = scale.x.ceil() as i32;
     let resting_size = desktop.cursor_theme.size;
-    let Some(resting_frame) = desktop.cursor_theme.frame(icon, elapsed, buffer_scale, resting_size)
+    let Some(resting_frame) = desktop
+        .cursor_theme
+        .frame(icon, elapsed, buffer_scale, resting_size)
     else {
         return fallback_cursor_elements(desktop, pointer_location, scale);
     };
@@ -257,7 +273,9 @@ fn named_cursor_elements(
         let displayed_size = resting_frame.logical_size * cursor_scale;
         let enlarged_size = (f64::from(resting_size) * MAXIMUM_CURSOR_SCALE).round() as u32;
         let Some(enlarged_frame) =
-            desktop.cursor_theme.frame(icon, elapsed, buffer_scale, enlarged_size)
+            desktop
+                .cursor_theme
+                .frame(icon, elapsed, buffer_scale, enlarged_size)
         else {
             return fallback_cursor_elements(desktop, pointer_location, scale);
         };
@@ -294,11 +312,9 @@ fn themed_cursor_element(
         return Ok(CursorElement::Themed(element));
     }
     let pointer_origin = pointer_location.to_physical(scale).to_i32_round();
-    Ok(CursorElement::ScaledThemed(RescaleRenderElement::from_element(
-        element,
-        pointer_origin,
-        rescale,
-    )))
+    Ok(CursorElement::ScaledThemed(
+        RescaleRenderElement::from_element(element, pointer_origin, rescale),
+    ))
 }
 
 fn fallback_cursor_elements(
@@ -1243,8 +1259,8 @@ pub fn desktop_elements(
         return Ok(cursor
             .into_iter()
             .map(DesktopElement::from)
-            .chain(dash)
             .chain(app_grid)
+            .chain(dash)
             .chain(top_layers)
             .chain(close_button)
             .chain(dragged_window_and_icon)

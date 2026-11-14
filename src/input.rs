@@ -349,6 +349,7 @@ impl Desktop {
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::ToggleOverview => self.set_overview_open(!self.overview_is_open),
+            CompositorAction::CloseOverview if self.app_folder_is_open => self.close_app_folder(),
             CompositorAction::CloseOverview if self.app_grid_is_open => {
                 self.set_app_grid_open(false)
             }

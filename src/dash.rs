@@ -15,7 +15,9 @@ use smithay::{
 };
 
 use crate::{
-    app_grid::{HIDE_APP_GRID_LINE, SHOW_APP_GRID_LINE},
+    app_grid::{
+        APP_FOLDER_CLOSED_LINE, APP_FOLDER_OPENED_LINE, HIDE_APP_GRID_LINE, SHOW_APP_GRID_LINE,
+    },
     logind::end_with_the_compositor,
     overview::application_id,
     state::Desktop,
@@ -126,6 +128,10 @@ impl Desktop {
             self.set_app_grid_open(false);
             return;
         }
+        if line == APP_FOLDER_OPENED_LINE || line == APP_FOLDER_CLOSED_LINE {
+            self.app_folder_is_open = line == APP_FOLDER_OPENED_LINE;
+            return;
+        }
         let mut fields = line.split(FIELD_SEPARATOR);
         if let (Some(ACTIVATE_LINE_START), Some(chosen_application_id)) =
             (fields.next(), fields.next())
@@ -165,6 +171,7 @@ impl Desktop {
         else {
             return;
         };
+        self.app_folder_is_open = false;
         self.dash = Some(Dash {
             input,
             running_apps_it_knows: None,

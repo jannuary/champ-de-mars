@@ -49,7 +49,10 @@ impl PointerHighlight {
         if sampled_recently {
             return;
         }
-        self.samples.push(PointerSample { time: now, location });
+        self.samples.push(PointerSample {
+            time: now,
+            location,
+        });
         self.update(now);
     }
 
@@ -117,7 +120,11 @@ impl PointerHighlight {
     }
 }
 
-fn turning_angle_degrees(first: &PointerSample, middle: &PointerSample, last: &PointerSample) -> f64 {
+fn turning_angle_degrees(
+    first: &PointerSample,
+    middle: &PointerSample,
+    last: &PointerSample,
+) -> f64 {
     let incoming = middle.location - first.location;
     let outgoing = last.location - middle.location;
     let length_product = length(incoming) * length(outgoing);

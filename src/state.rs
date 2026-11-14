@@ -107,6 +107,7 @@ pub struct Desktop {
     pub overview_window_press: Option<crate::overview_drag::OverviewWindowPress>,
     pub workspaces_fit: Option<crate::overview::OverviewTransition>,
     pub app_grid_is_open: bool,
+    pub app_folder_is_open: bool,
     pub app_grid_transition: Option<crate::overview::OverviewTransition>,
     pub overview_super_pressed_at: Option<u32>,
     pub overview_icon_requests:
@@ -262,6 +263,7 @@ impl Desktop {
             overview_window_press: None,
             workspaces_fit: None,
             app_grid_is_open: false,
+            app_folder_is_open: false,
             app_grid_transition: None,
             overview_super_pressed_at: None,
             overview_icons: HashMap::new(),

@@ -1,5 +1,6 @@
 import Adw from 'gi://Adw?version=1';
 import Astal from 'gi://Astal?version=4.0';
+import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio?version=2.0';
 import GioUnix from 'gi://GioUnix?version=2.0';
 import GLib from 'gi://GLib?version=2.0';
@@ -9,6 +10,7 @@ import Pango from 'gi://Pango?version=1.0';
 const NAMESPACE = 'champ-de-mars-app-grid';
 const SHELL_SCHEMA = 'org.gnome.shell';
 const LAYOUT_KEY = 'app-picker-layout';
+const FAVORITES_KEY = 'favorite-apps';
 const FOLDERS_SCHEMA = 'org.gnome.desktop.app-folders';
 const FOLDER_SCHEMA = 'org.gnome.desktop.app-folders.folder';
 const FOLDERS_PATH = '/org/gnome/desktop/app-folders/folders/';
@@ -17,28 +19,61 @@ const DIRECTORY_FILE_SUFFIX = '.directory';
 const DIRECTORY_FILES_FOLDER = 'desktop-directories';
 const DESKTOP_ENTRY_GROUP = 'Desktop Entry';
 const CATEGORY_SEPARATOR = ';';
+
 const OVERVIEW_TOP_MARGIN_PIXELS = 70;
 const WORKSPACE_STRIP_HEIGHT_FRACTION = 0.16;
-const GAP_BELOW_THE_WORKSPACES_PIXELS = 24;
 const OVERVIEW_BOTTOM_MARGIN_PIXELS = 112;
-const SIDE_MARGIN_FRACTION = 0.1;
-const PAGE_DOTS_HEIGHT_PIXELS = 32;
-const GRID_ICON_SIZE_PIXELS = 64;
-const GRID_ITEM_WIDTH_PIXELS = 120;
-const GRID_ITEM_HEIGHT_PIXELS = 116;
+
+const GNOME_SHELL_ICONS_RESOURCE = '/usr/share/gnome-shell/gnome-shell-icons.gresource';
+const GNOME_SHELL_ICONS_RESOURCE_PATH = '/org/gnome/shell/icons';
+const GNOME_VERTICAL_SPACING_RATIO = 0.02;
+const GNOME_GRID_MODES = [
+    { rows: 8, columns: 3 },
+    { rows: 6, columns: 4 },
+    { rows: 4, columns: 6 },
+    { rows: 3, columns: 8 },
+];
+const GNOME_FOLDER_GRID_MODES = [{ rows: 3, columns: 3 }];
+const GNOME_ICON_SIZES_LARGEST_FIRST = [96, 64, 48, 32, 24, 16];
+const GNOME_ICON_SPACING_PIXELS = 12;
+const GNOME_MAXIMUM_ICON_SPACING_PIXELS = 36;
+const GNOME_PAGE_PADDING_PIXELS = { top: 24, bottom: 24, left: 18, right: 18 };
+const GNOME_PAGE_PREVIEW_RATIO = 0.2;
+const GNOME_TILE_PADDING_PIXELS = 12;
+const GNOME_ICON_TO_LABEL_SPACING_PIXELS = 6;
+const GNOME_RUNNING_DOT_SIZE_PIXELS = 5;
+const GNOME_RUNNING_DOT_OFFSET_PIXELS = 6;
+const GNOME_FOLDER_SUBICON_FRACTION = 0.4;
+const GNOME_PAGE_ARROW_SIZE_PIXELS = 60;
+const GNOME_PAGE_ARROW_MARGIN_PIXELS = 6;
+const GNOME_PAGE_ARROW_ICON_SIZE_PIXELS = 24;
+const GNOME_PAGE_INDICATORS_HEIGHT_PIXELS = 16;
+const GNOME_FOLDER_DIALOG_SIZE_PIXELS = 720;
+const GNOME_FOLDER_DIALOG_BORDER_PIXELS = 1;
+const GNOME_FOLDER_DIALOG_INDICATORS_MARGIN_PIXELS = 24;
+const GNOME_FOLDER_DIALOG_ANIMATION_MILLISECONDS = 200;
+const GNOME_SCROLL_TIMEOUT_MILLISECONDS = 150;
+const FOLDER_DIALOG_MINIMUM_SCREEN_MARGIN_PIXELS = 40;
+
 const MINIATURE_ICON_SIZE_PIXELS = 20;
 const MINIATURE_GRID_SIDE = 2;
 const MINIATURE_ICON_COUNT = MINIATURE_GRID_SIDE * MINIATURE_GRID_SIDE;
-const LABEL_WIDTH_CHARACTERS = 12;
-const FOLDER_COLUMNS = 4;
+const LABEL_HEIGHT_SAMPLE_TEXT = 'Xg';
+const NEXT_PAGE = 1;
+const PREVIOUS_PAGE = -1;
 export const HIDE_APP_GRID_LINE = 'hide app grid';
 export const SHOW_APP_GRID_LINE = 'show app grid';
+export const APP_FOLDER_OPENED_LINE = 'app folder opened';
+export const APP_FOLDER_CLOSED_LINE = 'app folder closed';
 
 const shellSettings = new Gio.Settings({ schema_id: SHELL_SCHEMA });
 const folderSettings = new Gio.Settings({ schema_id: FOLDERS_SCHEMA });
 
 function installedApps() {
-    const shown = Gio.AppInfo.get_all().filter((appInfo) => appInfo.should_show() && appInfo.get_id() !== null);
+    const favorites = shellSettings.get_strv(FAVORITES_KEY);
+    const shown = Gio.AppInfo.get_all()
+        .filter((appInfo) => appInfo.should_show() && appInfo.get_id() !== null)
+        .filter((appInfo) => !favorites.includes(appInfo.get_id()));
     return new Map(shown.map((appInfo) => [appInfo.get_id(), appInfo]));
 }
 
@@ -87,6 +122,34 @@ function pagesOf(items, itemsPerPage) {
     return pages;
 }
 
+function overflowingOntoLaterPages(pages, itemsPerPage) {
+    const fitted = [];
+    let carriedOver = [];
+    pages.forEach((page) => {
+        const items = [...carriedOver, ...page];
+        fitted.push(items.slice(0, itemsPerPage));
+        carriedOver = items.slice(itemsPerPage);
+    });
+    return [...fitted, ...pagesOf(carriedOver, itemsPerPage)];
+}
+
+function withUnplacedAppended(pages, unplaced, itemsPerPage) {
+    const firstPageTakingNewApps = pages.length > 1 ? 1 : 0;
+    unplaced.forEach((item) => {
+        const pageWithRoom = pages.slice(firstPageTakingNewApps).find((page) => page.length < itemsPerPage);
+        if (pageWithRoom !== undefined) {
+            pageWithRoom.push(item);
+            return;
+        }
+        pages.push([item]);
+    });
+    return pages;
+}
+
+function nameOf(item, apps) {
+    return item.kind === 'folder' ? item.name : apps.get(item.id).get_display_name();
+}
+
 export function appGridPages(itemsPerPage) {
     const apps = installedApps();
     const folders = new Map(folderSettings.get_strv(FOLDER_CHILDREN_KEY)
@@ -94,19 +157,16 @@ export function appGridPages(itemsPerPage) {
         .filter((folder) => folder.apps.length > 0)
         .map((folder) => [folder.id, folder]));
     const inFolders = new Set([...folders.values()].flatMap((folder) => folder.apps));
-    const itemOf = (id) => folders.get(id) ?? (apps.has(id) && !inFolders.has(id) ? { kind: 'app', id } : null);
-    const laidOut = layoutPages().map((page) => page.map(itemOf).filter((item) => item !== null));
+    const appItemOf = (id) => ({ kind: 'app', id, name: apps.get(id).get_display_name() });
+    const itemOf = (id) => folders.get(id) ?? (apps.has(id) && !inFolders.has(id) ? appItemOf(id) : null);
+    const laidOut = layoutPages()
+        .map((page) => page.map(itemOf).filter((item) => item !== null))
+        .filter((page) => page.length > 0);
     const placed = new Set(laidOut.flat().map((item) => item.id));
-    const unplaced = [...folders.values(), ...[...apps.keys()].filter((id) => !inFolders.has(id)).map((id) => ({ kind: 'app', id }))]
+    const unplaced = [...folders.values(), ...[...apps.keys()].filter((id) => !inFolders.has(id)).map(appItemOf)]
         .filter((item) => !placed.has(item.id))
         .sort((first, second) => nameOf(first, apps).localeCompare(nameOf(second, apps)));
-    const pages = laidOut.filter((page) => page.length > 0);
-    const lastPage = pages.pop() ?? [];
-    return [...pages, [...lastPage, ...unplaced]].flatMap((page) => pagesOf(page, itemsPerPage));
-}
-
-function nameOf(item, apps) {
-    return item.kind === 'folder' ? item.name : apps.get(item.id).get_display_name();
+    return withUnplacedAppended(overflowingOntoLaterPages(laidOut, itemsPerPage), unplaced, itemsPerPage);
 }
 
 export function miniatureTile(desktopIds, size) {
@@ -135,20 +195,210 @@ export function firstAppsOfTheGrid() {
         .slice(0, MINIATURE_ICON_COUNT);
 }
 
-function labelled(child, text) {
-    const content = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-    content.append(child);
-    content.append(new Gtk.Label({ label: text, max_width_chars: LABEL_WIDTH_CHARACTERS, ellipsize: Pango.EllipsizeMode.END, css_classes: ['app-grid-label'] }));
-    return content;
+function tileLabel(text) {
+    return new Gtk.Label({
+        label: text,
+        ellipsize: Pango.EllipsizeMode.END,
+        justify: Gtk.Justification.CENTER,
+        wrap_mode: Pango.WrapMode.WORD_CHAR,
+        css_classes: ['overview-tile-label'],
+    });
 }
 
-function gridGeometry(gdkMonitor) {
-    const { width, height } = gdkMonitor.get_geometry();
-    const top = OVERVIEW_TOP_MARGIN_PIXELS + Math.round(height * WORKSPACE_STRIP_HEIGHT_FRACTION) + GAP_BELOW_THE_WORKSPACES_PIXELS;
-    const side = Math.round(width * SIDE_MARGIN_FRACTION);
-    const columns = Math.max(1, Math.floor((width - 2 * side) / GRID_ITEM_WIDTH_PIXELS));
-    const rows = Math.max(1, Math.floor((height - top - OVERVIEW_BOTTOM_MARGIN_PIXELS - PAGE_DOTS_HEIGHT_PIXELS) / GRID_ITEM_HEIGHT_PIXELS));
-    return { top, side, columns, rows };
+function labelHeight() {
+    const [, naturalHeight] = tileLabel(LABEL_HEIGHT_SAMPLE_TEXT).measure(Gtk.Orientation.VERTICAL, -1);
+    return naturalHeight;
+}
+
+function tileSizeFor(iconSize) {
+    return 2 * GNOME_TILE_PADDING_PIXELS + iconSize + GNOME_ICON_TO_LABEL_SPACING_PIXELS + labelHeight();
+}
+
+function modeClosestToShapeOf(width, height, modes) {
+    const shape = width / height;
+    const distanceFromShape = (mode) => Math.abs(shape - mode.columns / mode.rows);
+    return modes.reduce((closest, mode) => (distanceFromShape(mode) < distanceFromShape(closest) ? mode : closest));
+}
+
+function emptySpaceAlong(length, tileSize, tileCount) {
+    return length - tileSize * tileCount - GNOME_ICON_SPACING_PIXELS * (tileCount - 1);
+}
+
+function tilesSpreadAlong(emptySpace, tileCount, fillsThePage) {
+    if (!fillsThePage) return { start: Math.floor(emptySpace / 2), spacing: GNOME_ICON_SPACING_PIXELS };
+    const spacing = GNOME_ICON_SPACING_PIXELS + emptySpace / (tileCount - 1);
+    if (spacing <= GNOME_MAXIMUM_ICON_SPACING_PIXELS) return { start: 0, spacing };
+    const spaceTakenByWiderSpacing = (GNOME_MAXIMUM_ICON_SPACING_PIXELS - GNOME_ICON_SPACING_PIXELS) * (tileCount - 1);
+    return { start: Math.max((emptySpace - spaceTakenByWiderSpacing) / 2, 0), spacing: GNOME_MAXIMUM_ICON_SPACING_PIXELS };
+}
+
+function iconGridLayout({ pageWidth, pageHeight, sideWidth, modes, fillsThePage }) {
+    const padding = { ...GNOME_PAGE_PADDING_PIXELS, left: GNOME_PAGE_PADDING_PIXELS.left + sideWidth, right: GNOME_PAGE_PADDING_PIXELS.right + sideWidth };
+    const width = pageWidth - padding.left - padding.right;
+    const height = pageHeight - padding.top - padding.bottom;
+    const { columns, rows } = modeClosestToShapeOf(width, height, modes);
+    const fits = (size) => emptySpaceAlong(width, tileSizeFor(size), columns) >= 0 && emptySpaceAlong(height, tileSizeFor(size), rows) > 0;
+    const iconSize = GNOME_ICON_SIZES_LARGEST_FIRST.find(fits) ?? GNOME_ICON_SIZES_LARGEST_FIRST.at(-1);
+    const tileSize = tileSizeFor(iconSize);
+    const horizontal = tilesSpreadAlong(emptySpaceAlong(width, tileSize, columns), columns, fillsThePage);
+    const vertical = tilesSpreadAlong(emptySpaceAlong(height, tileSize, rows), rows, fillsThePage);
+    return {
+        pageWidth,
+        pageHeight,
+        columns,
+        rows,
+        iconSize,
+        tileSize,
+        positionOf: (index) => ({
+            x: Math.round(padding.left + horizontal.start + (index % columns) * (tileSize + horizontal.spacing)),
+            y: Math.round(padding.top + vertical.start + Math.floor(index / columns) * (tileSize + vertical.spacing)),
+        }),
+    };
+}
+
+function sideWidthOf(pageWidth) {
+    const arrowWidth = GNOME_PAGE_ARROW_SIZE_PIXELS + 2 * GNOME_PAGE_ARROW_MARGIN_PIXELS;
+    return Math.max((pageWidth * GNOME_PAGE_PREVIEW_RATIO) / 2, arrowWidth);
+}
+
+function folderIcon(desktopIds, size) {
+    const subiconSize = Math.floor(GNOME_FOLDER_SUBICON_FRACTION * size);
+    const grid = new Gtk.Grid({ row_homogeneous: true, column_homogeneous: true, halign: Gtk.Align.CENTER });
+    grid.set_size_request(size, size);
+    Array.from({ length: MINIATURE_ICON_COUNT }, (_, index) => desktopIds[index]).forEach((desktopId, index) => {
+        const gicon = desktopId === undefined ? null : GioUnix.DesktopAppInfo.new(desktopId)?.get_icon() ?? null;
+        const subicon = new Gtk.Image({ gicon, pixel_size: subiconSize, halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER });
+        grid.attach(subicon, index % MINIATURE_GRID_SIDE, Math.floor(index / MINIATURE_GRID_SIDE), 1, 1);
+    });
+    return grid;
+}
+
+function wrapLabelWhileHovered(button, label) {
+    const hover = new Gtk.EventControllerMotion();
+    const setExpanded = (expanded) => {
+        label.set_wrap(expanded);
+        label.set_ellipsize(expanded ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END);
+    };
+    hover.connect('enter', () => setExpanded(true));
+    hover.connect('leave', () => setExpanded(false));
+    button.add_controller(hover);
+}
+
+function tile({ icon, name, tileSize, cssClasses }) {
+    const label = tileLabel(name);
+    const iconAndLabel = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: GNOME_ICON_TO_LABEL_SPACING_PIXELS,
+        valign: Gtk.Align.START,
+        margin_top: GNOME_TILE_PADDING_PIXELS,
+        margin_bottom: GNOME_TILE_PADDING_PIXELS,
+        margin_start: GNOME_TILE_PADDING_PIXELS,
+        margin_end: GNOME_TILE_PADDING_PIXELS,
+    });
+    iconAndLabel.append(icon);
+    iconAndLabel.append(label);
+    const runningDot = new Gtk.Box({
+        css_classes: ['app-grid-running-dot'],
+        halign: Gtk.Align.CENTER,
+        valign: Gtk.Align.END,
+        margin_bottom: GNOME_TILE_PADDING_PIXELS - GNOME_RUNNING_DOT_OFFSET_PIXELS - GNOME_RUNNING_DOT_SIZE_PIXELS,
+        opacity: 0,
+        can_target: false,
+    });
+    const content = new Gtk.Overlay({ child: iconAndLabel });
+    content.add_overlay(runningDot);
+    const button = new Gtk.Button({ child: content, css_classes: ['overview-tile', ...cssClasses] });
+    button.set_size_request(tileSize, tileSize);
+    wrapLabelWhileHovered(button, label);
+    return { button, runningDot };
+}
+
+function gridPage(items, layout, tileOf) {
+    const page = new Gtk.Fixed();
+    page.set_size_request(layout.pageWidth, layout.pageHeight);
+    items.forEach((item, index) => {
+        const { x, y } = layout.positionOf(index);
+        page.put(tileOf(item), x, y);
+    });
+    return page;
+}
+
+function pageArrowIconName(direction) {
+    const iconTheme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default());
+    const gnomeName = direction === NEXT_PAGE ? 'carousel-arrow-next-symbolic' : 'carousel-arrow-previous-symbolic';
+    const fallbackName = direction === NEXT_PAGE ? 'go-next-symbolic' : 'go-previous-symbolic';
+    return iconTheme.has_icon(gnomeName) ? gnomeName : fallbackName;
+}
+
+function pageArrow(direction, sideWidth, goToPageAt) {
+    const sideMargin = Math.round((sideWidth - GNOME_PAGE_ARROW_SIZE_PIXELS) / 2);
+    const arrow = new Gtk.Button({
+        child: new Gtk.Image({ icon_name: pageArrowIconName(direction), pixel_size: GNOME_PAGE_ARROW_ICON_SIZE_PIXELS }),
+        css_classes: ['page-navigation-arrow'],
+        halign: direction === NEXT_PAGE ? Gtk.Align.END : Gtk.Align.START,
+        valign: Gtk.Align.CENTER,
+        margin_start: sideMargin,
+        margin_end: sideMargin,
+    });
+    arrow.connect('clicked', () => goToPageAt(direction));
+    return arrow;
+}
+
+function setShown(widget, shown) {
+    widget.set_can_target(shown);
+    if (shown) widget.remove_css_class('hidden');
+    else widget.add_css_class('hidden');
+}
+
+function pagedView({ pages, sideWidth }) {
+    const carousel = new Adw.Carousel({ allow_scroll_wheel: true, hexpand: true, vexpand: true });
+    pages.forEach((page) => carousel.append(page));
+    const currentPageIndex = () => Math.round(carousel.get_position());
+    const goToPage = (index, animate) => {
+        const target = Math.min(Math.max(index, 0), pages.length - 1);
+        if (pages.length > 0) carousel.scroll_to(pages[target], animate);
+    };
+    const goToPageAt = (direction) => goToPage(currentPageIndex() + direction, true);
+    const previousArrow = pageArrow(PREVIOUS_PAGE, sideWidth, goToPageAt);
+    const nextArrow = pageArrow(NEXT_PAGE, sideWidth, goToPageAt);
+    const pagesAndArrows = new Gtk.Overlay({ child: carousel });
+    pagesAndArrows.add_overlay(previousArrow);
+    pagesAndArrows.add_overlay(nextArrow);
+    const indicators = new Gtk.Box({ halign: Gtk.Align.CENTER, visible: pages.length > 1, css_classes: ['page-indicators'] });
+    const indicatorButtons = pages.map((_, index) => {
+        const indicator = new Gtk.Button({ child: new Gtk.Box({ css_classes: ['page-indicator-icon'] }), css_classes: ['page-indicator'] });
+        indicator.connect('clicked', () => goToPage(index, true));
+        indicators.append(indicator);
+        return indicator;
+    });
+    const showCurrentPage = () => {
+        const current = currentPageIndex();
+        indicatorButtons.forEach((indicator, index) => {
+            if (index === current) indicator.add_css_class('current');
+            else indicator.remove_css_class('current');
+        });
+        setShown(previousArrow, current > 0);
+        setShown(nextArrow, current < pages.length - 1);
+    };
+    carousel.connect('notify::position', showCurrentPage);
+    showCurrentPage();
+    let indicatorsCanScroll = true;
+    const indicatorsScroll = new Gtk.EventControllerScroll({ flags: Gtk.EventControllerScrollFlags.VERTICAL | Gtk.EventControllerScrollFlags.DISCRETE });
+    indicatorsScroll.connect('scroll', (_controller, _horizontal, vertical) => {
+        if (!indicatorsCanScroll || vertical === 0) return true;
+        goToPageAt(vertical > 0 ? NEXT_PAGE : PREVIOUS_PAGE);
+        indicatorsCanScroll = false;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, GNOME_SCROLL_TIMEOUT_MILLISECONDS, () => {
+            indicatorsCanScroll = true;
+            return GLib.SOURCE_REMOVE;
+        });
+        return true;
+    });
+    indicators.add_controller(indicatorsScroll);
+    const widget = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+    widget.append(pagesAndArrows);
+    widget.append(indicators);
+    return { widget, pagesAndArrows, showFirstPage: () => goToPage(0, false) };
 }
 
 function pickedIsInside(widget, x, y, type) {
@@ -159,32 +409,100 @@ function pickedIsInside(widget, x, y, type) {
     return false;
 }
 
-function hideWhenClickedOutside(widget, keeps, hide) {
+function whenClickedOutside(widget, keeps, react) {
     const click = new Gtk.GestureClick();
     click.connect('released', (_gesture, _presses, x, y) => {
-        if (!pickedIsInside(widget, x, y, keeps)) hide();
+        if (!pickedIsInside(widget, x, y, keeps)) react();
     });
     widget.add_controller(click);
 }
 
-export function createAppGrid(application, gdkMonitor, appButtonFor) {
-    const { top, side, columns, rows } = gridGeometry(gdkMonitor);
-    const carousel = new Adw.Carousel({ hexpand: true, vexpand: true, allow_scroll_wheel: true });
-    const dots = new Adw.CarouselIndicatorDots({ carousel, css_classes: ['app-grid-dots'] });
-    const pageArea = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-    pageArea.append(carousel);
-    pageArea.append(dots);
-    const folderTitle = new Gtk.Label({ css_classes: ['battery-label'] });
-    const folderApps = new Gtk.FlowBox({ max_children_per_line: FOLDER_COLUMNS, min_children_per_line: FOLDER_COLUMNS, selection_mode: Gtk.SelectionMode.NONE, homogeneous: true });
-    const folderBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['quick-menu'], halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER, spacing: 12 });
-    folderBox.append(folderTitle);
-    folderBox.append(folderApps);
-    const folderBackdrop = new Gtk.Box({ visible: false });
-    folderBackdrop.append(folderBox);
-    folderBox.set_hexpand(true);
-    folderBox.set_vexpand(true);
-    const content = new Gtk.Overlay({ child: pageArea });
-    content.add_overlay(folderBackdrop);
+function replaceOnlyChild(box, child) {
+    const previous = box.get_first_child();
+    if (previous !== null) box.remove(previous);
+    box.append(child);
+}
+
+function useGnomeShellIcons() {
+    if (!GLib.file_test(GNOME_SHELL_ICONS_RESOURCE, GLib.FileTest.EXISTS)) return;
+    Gio.resources_register(Gio.Resource.load(GNOME_SHELL_ICONS_RESOURCE));
+    Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_resource_path(GNOME_SHELL_ICONS_RESOURCE_PATH);
+}
+
+function folderDialog(application, gdkMonitor, appTileIn) {
+    const { width: monitorWidth, height: monitorHeight } = gdkMonitor.get_geometry();
+    const size = Math.min(GNOME_FOLDER_DIALOG_SIZE_PIXELS, monitorWidth - 2 * FOLDER_DIALOG_MINIMUM_SCREEN_MARGIN_PIXELS, monitorHeight - 2 * FOLDER_DIALOG_MINIMUM_SCREEN_MARGIN_PIXELS);
+    const pageWidth = size - 2 * GNOME_FOLDER_DIALOG_BORDER_PIXELS;
+    const title = new Gtk.Label({ css_classes: ['folder-name-label'] });
+    const [, titleHeight] = new Gtk.Label({ label: LABEL_HEIGHT_SAMPLE_TEXT, css_classes: ['folder-name-label'] }).measure(Gtk.Orientation.VERTICAL, -1);
+    const indicatorsHeight = GNOME_PAGE_INDICATORS_HEIGHT_PIXELS + GNOME_FOLDER_DIALOG_INDICATORS_MARGIN_PIXELS;
+    const view = new Gtk.Box({ vexpand: true });
+    const dialog = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['app-folder-dialog'], halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER, hexpand: true, vexpand: true, overflow: Gtk.Overflow.HIDDEN });
+    dialog.set_size_request(size, size);
+    dialog.append(title);
+    dialog.append(view);
+    const shade = new Gtk.Box({ css_classes: ['app-folder-shade'] });
+    shade.append(dialog);
+    const window = new Astal.Window({
+        application,
+        namespace: NAMESPACE,
+        gdkmonitor: gdkMonitor,
+        anchor: Astal.WindowAnchor.TOP | Astal.WindowAnchor.BOTTOM | Astal.WindowAnchor.LEFT | Astal.WindowAnchor.RIGHT,
+        exclusivity: Astal.Exclusivity.NORMAL,
+        layer: Astal.Layer.OVERLAY,
+        visible: false,
+        child: shade,
+    });
+    let closing = null;
+    const hide = () => {
+        if (closing !== null) GLib.source_remove(closing);
+        closing = null;
+        shade.remove_css_class('closing');
+        window.set_visible(false);
+    };
+    const close = () => {
+        if (!window.get_visible() || closing !== null) return;
+        print(APP_FOLDER_CLOSED_LINE);
+        shade.add_css_class('closing');
+        closing = GLib.timeout_add(GLib.PRIORITY_DEFAULT, GNOME_FOLDER_DIALOG_ANIMATION_MILLISECONDS, () => {
+            closing = null;
+            hide();
+            return GLib.SOURCE_REMOVE;
+        });
+    };
+    const open = (folder) => {
+        hide();
+        title.set_label(folder.name);
+        const sideWidth = sideWidthOf(pageWidth);
+        const pageHeightWith = (pageCount) => size - titleHeight - (pageCount > 1 ? indicatorsHeight : 0);
+        const layoutWith = (pageCount) => iconGridLayout({ pageWidth, pageHeight: pageHeightWith(pageCount), sideWidth, modes: GNOME_FOLDER_GRID_MODES, fillsThePage: false });
+        const itemsPerPage = layoutWith(1).columns * layoutWith(1).rows;
+        const pagesOfApps = pagesOf(folder.apps, itemsPerPage);
+        const layout = layoutWith(pagesOfApps.length);
+        const appTileOf = appTileIn(layout);
+        const pages = pagesOfApps.map((desktopIds) => gridPage(desktopIds, layout, appTileOf));
+        replaceOnlyChild(view, pagedView({ pages, sideWidth }).widget);
+        window.set_visible(true);
+        print(APP_FOLDER_OPENED_LINE);
+    };
+    whenClickedOutside(shade, Gtk.Button, close);
+    return { open, close, destroy: () => window.destroy() };
+}
+
+function appGridBox(gdkMonitor) {
+    const { width, height } = gdkMonitor.get_geometry();
+    const spacing = Math.round(height * GNOME_VERTICAL_SPACING_RATIO);
+    const top = OVERVIEW_TOP_MARGIN_PIXELS + Math.round(height * WORKSPACE_STRIP_HEIGHT_FRACTION) + spacing;
+    const bottom = OVERVIEW_BOTTOM_MARGIN_PIXELS;
+    return { top, bottom, pageWidth: width, pageHeight: height - top - bottom - GNOME_PAGE_INDICATORS_HEIGHT_PIXELS };
+}
+
+export function createAppGrid(application, gdkMonitor, launcher) {
+    useGnomeShellIcons();
+    const { top, bottom, pageWidth, pageHeight } = appGridBox(gdkMonitor);
+    const sideWidth = sideWidthOf(pageWidth);
+    const layout = iconGridLayout({ pageWidth, pageHeight, sideWidth, modes: GNOME_GRID_MODES, fillsThePage: true });
+    const content = new Gtk.Box();
     const window = new Astal.Window({
         application,
         namespace: NAMESPACE,
@@ -193,49 +511,62 @@ export function createAppGrid(application, gdkMonitor, appButtonFor) {
         exclusivity: Astal.Exclusivity.IGNORE,
         layer: Astal.Layer.OVERLAY,
         margin_top: top,
-        margin_bottom: OVERVIEW_BOTTOM_MARGIN_PIXELS,
-        margin_left: side,
-        margin_right: side,
+        margin_bottom: bottom,
         child: content,
     });
-
-    const closeFolder = () => folderBackdrop.set_visible(false);
-    const openFolder = (folder) => {
-        folderTitle.set_label(folder.name);
-        folderApps.remove_all();
-        folder.apps.forEach((desktopId) => folderApps.append(appButtonFor(desktopId, { iconSize: GRID_ICON_SIZE_PIXELS, labelled })));
-        folderBackdrop.set_visible(true);
-    };
-    const buttonFor = (item) => {
-        if (item.kind === 'app') return appButtonFor(item.id, { iconSize: GRID_ICON_SIZE_PIXELS, labelled });
-        const button = new Gtk.Button({ child: labelled(miniatureTile(item.apps, GRID_ICON_SIZE_PIXELS), item.name), css_classes: ['dash-app'] });
-        button.connect('clicked', () => openFolder(item));
+    let gridRunningDots = [];
+    let folderRunningDots = [];
+    let view = null;
+    const showWhetherRunning = ({ desktopId, runningDot }) => runningDot.set_opacity(launcher.isRunning(desktopId) ? 1 : 0);
+    const showRunning = () => [...gridRunningDots, ...folderRunningDots].forEach(showWhetherRunning);
+    const appTile = (desktopId, tileLayout, runningDots) => {
+        const appInfo = GioUnix.DesktopAppInfo.new(desktopId);
+        const icon = new Gtk.Image({ gicon: appInfo.get_icon(), pixel_size: tileLayout.iconSize });
+        const { button, runningDot } = tile({ icon, name: appInfo.get_display_name(), tileSize: tileLayout.tileSize, cssClasses: [] });
+        button.connect('clicked', () => launcher.activate(desktopId));
+        runningDots.push({ desktopId, runningDot });
+        showWhetherRunning({ desktopId, runningDot });
         return button;
     };
-    const refill = () => {
-        while (carousel.get_n_pages() > 0) carousel.remove(carousel.get_nth_page(0));
-        appGridPages(columns * rows).forEach((items) => {
-            const page = new Gtk.Grid({ column_homogeneous: true, row_homogeneous: true, halign: Gtk.Align.FILL, valign: Gtk.Align.START, hexpand: true });
-            items.forEach((item, index) => page.attach(buttonFor(item), index % columns, Math.floor(index / columns), 1, 1));
-            carousel.append(page);
-        });
+    const folder = folderDialog(application, gdkMonitor, (folderLayout) => {
+        folderRunningDots = [];
+        return (desktopId) => appTile(desktopId, folderLayout, folderRunningDots);
+    });
+    const folderTileOf = (item) => {
+        const { button } = tile({ icon: folderIcon(item.apps, layout.iconSize), name: item.name, tileSize: layout.tileSize, cssClasses: ['app-folder'] });
+        button.connect('clicked', () => folder.open(item));
+        return button;
     };
-    hideWhenClickedOutside(pageArea, Gtk.Button, () => print(HIDE_APP_GRID_LINE));
-    hideWhenClickedOutside(folderBackdrop, Gtk.Button, closeFolder);
+    const tileOf = (item) => (item.kind === 'folder' ? folderTileOf(item) : appTile(item.id, layout, gridRunningDots));
+    const refill = () => {
+        folder.close();
+        gridRunningDots = [];
+        const pages = appGridPages(layout.columns * layout.rows).map((items) => gridPage(items, layout, tileOf));
+        view = pagedView({ pages, sideWidth });
+        whenClickedOutside(view.pagesAndArrows, Gtk.Button, () => print(HIDE_APP_GRID_LINE));
+        replaceOnlyChild(content, view.widget);
+    };
     refill();
     window.present();
     return {
         refill,
+        showRunning,
         opened() {
-            closeFolder();
-            if (carousel.get_n_pages() > 0) carousel.scroll_to(carousel.get_nth_page(0), false);
+            folder.close();
+            view.showFirstPage();
         },
-        closed: closeFolder,
+        closed: folder.close,
+        closeFolder: folder.close,
+        destroy() {
+            folder.destroy();
+            window.destroy();
+        },
     };
 }
 
 export function watchAppGridSources(onChange) {
     shellSettings.connect(`changed::${LAYOUT_KEY}`, onChange);
+    shellSettings.connect(`changed::${FAVORITES_KEY}`, onChange);
     folderSettings.connect(`changed::${FOLDER_CHILDREN_KEY}`, onChange);
     Gio.AppInfoMonitor.get().connect('changed', onChange);
 }

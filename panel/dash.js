@@ -18,6 +18,7 @@ const FIELD_SEPARATOR = '\t';
 const RUNNING_APPS_LINE_START = 'running';
 const APP_GRID_OPENED_LINE = 'app grid opened';
 const APP_GRID_CLOSED_LINE = 'app grid closed';
+const CLOSE_APP_FOLDER_LINE = 'close app folder';
 const APP_LIBRARY_NAME = 'Show Apps';
 const STYLE_PATH = GLib.build_filenamev([GLib.path_get_dirname(import.meta.url.replace('file://', '')), 'style.css']);
 
@@ -25,8 +26,7 @@ const application = new Gtk.Application({ application_id: APPLICATION_ID, flags:
 const shellSettings = Gio.SettingsSchemaSource.get_default().lookup(SHELL_SCHEMA, true)
     ? new Gio.Settings({ schema_id: SHELL_SCHEMA })
     : null;
-const dashes = [];
-const appGrids = [];
+const shownOnMonitors = new Map();
 let runningApplicationIds = [];
 
 function desktopFileOf(applicationId) {
@@ -39,31 +39,28 @@ function favoriteDesktopFiles() {
     return favorites.filter((desktopFile) => GioUnix.DesktopAppInfo.new(desktopFile) !== null);
 }
 
-function unlabelled(child) {
-    return child;
-}
-
 function runningApplicationIdOf(desktopFile) {
     return runningApplicationIds.find((applicationId) => desktopFileOf(applicationId) === desktopFile) ?? null;
 }
 
-function appButton(desktopFile, applicationIdIfRunning, { iconSize = ICON_SIZE_PIXELS, labelled = unlabelled } = {}) {
+function activateOrLaunch(desktopFile, applicationIdIfRunning) {
+    if (applicationIdIfRunning !== null) {
+        print(['activate', applicationIdIfRunning].join(FIELD_SEPARATOR));
+        return;
+    }
+    GioUnix.DesktopAppInfo.new(desktopFile).launch([], Gdk.Display.get_default().get_app_launch_context());
+    print('launched');
+}
+
+function appButton(desktopFile, applicationIdIfRunning) {
     const appInfo = GioUnix.DesktopAppInfo.new(desktopFile);
     const iconAndDot = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
-    iconAndDot.append(new Gtk.Image({ gicon: appInfo.get_icon(), pixel_size: iconSize }));
+    iconAndDot.append(new Gtk.Image({ gicon: appInfo.get_icon(), pixel_size: ICON_SIZE_PIXELS }));
     const runningDot = new Gtk.Box({ halign: Gtk.Align.CENTER, css_classes: ['dash-running-dot'] });
     runningDot.set_opacity(applicationIdIfRunning === null ? 0 : 1);
     iconAndDot.append(runningDot);
-    const content = labelled(iconAndDot, appInfo.get_display_name());
-    const button = new Gtk.Button({ child: content, css_classes: ['dash-app'], tooltip_text: appInfo.get_display_name() });
-    button.connect('clicked', () => {
-        if (applicationIdIfRunning !== null) {
-            print(['activate', applicationIdIfRunning].join(FIELD_SEPARATOR));
-            return;
-        }
-        appInfo.launch([], Gdk.Display.get_default().get_app_launch_context());
-        print('launched');
-    });
+    const button = new Gtk.Button({ child: iconAndDot, css_classes: ['dash-app'], tooltip_text: appInfo.get_display_name() });
+    button.connect('clicked', () => activateOrLaunch(desktopFile, applicationIdIfRunning));
     return button;
 }
 
@@ -94,16 +91,21 @@ function appLibraryButton() {
     return button;
 }
 
-function gridAppButton(desktopFile, options) {
-    return appButton(desktopFile, runningApplicationIdOf(desktopFile), options);
+const gridLauncher = {
+    isRunning: (desktopFile) => runningApplicationIdOf(desktopFile) !== null,
+    activate: (desktopFile) => activateOrLaunch(desktopFile, runningApplicationIdOf(desktopFile)),
+};
+
+function forEachAppGrid(react) {
+    shownOnMonitors.forEach(({ appGrid }) => react(appGrid));
 }
 
 function refillAppGrids() {
-    appGrids.forEach((appGrid) => appGrid.refill());
+    forEachAppGrid((appGrid) => appGrid.refill());
 }
 
 function refillDashes() {
-    dashes.forEach(({ box }) => fillDash(box));
+    shownOnMonitors.forEach(({ dashBox }) => fillDash(dashBox));
 }
 
 function followCompositor() {
@@ -119,10 +121,11 @@ function followCompositor() {
             if (lineStart === RUNNING_APPS_LINE_START) {
                 runningApplicationIds = applicationIds;
                 refillDashes();
-                refillAppGrids();
+                forEachAppGrid((appGrid) => appGrid.showRunning());
             }
-            if (line === APP_GRID_OPENED_LINE) appGrids.forEach((appGrid) => appGrid.opened());
-            if (line === APP_GRID_CLOSED_LINE) appGrids.forEach((appGrid) => appGrid.closed());
+            if (line === APP_GRID_OPENED_LINE) forEachAppGrid((appGrid) => appGrid.opened());
+            if (line === APP_GRID_CLOSED_LINE) forEachAppGrid((appGrid) => appGrid.closed());
+            if (line === CLOSE_APP_FOLDER_LINE) forEachAppGrid((appGrid) => appGrid.closeFolder());
             readNextLine();
         });
     };
@@ -134,26 +137,38 @@ function monitorsOfDisplay() {
     return Array.from({ length: monitors.get_n_items() }, (_, index) => monitors.get_item(index));
 }
 
+function showOn(gdkMonitor) {
+    const dashBox = new Gtk.Box({ spacing: APP_SPACING_PIXELS, margin_bottom: BOTTOM_MARGIN_PIXELS, css_classes: ['capture-chooser', 'dash'] });
+    const dashWindow = new Astal.Window({
+        application,
+        namespace: NAMESPACE,
+        gdkmonitor: gdkMonitor,
+        anchor: Astal.WindowAnchor.BOTTOM,
+        exclusivity: Astal.Exclusivity.IGNORE,
+        layer: Astal.Layer.OVERLAY,
+        child: dashBox,
+    });
+    dashWindow.present();
+    fillDash(dashBox);
+    shownOnMonitors.set(gdkMonitor, { dashBox, dashWindow, appGrid: createAppGrid(application, gdkMonitor, gridLauncher) });
+}
+
+function showOnEveryMonitor() {
+    const monitors = monitorsOfDisplay();
+    [...shownOnMonitors].filter(([gdkMonitor]) => !monitors.includes(gdkMonitor)).forEach(([gdkMonitor, { dashWindow, appGrid }]) => {
+        shownOnMonitors.delete(gdkMonitor);
+        dashWindow.destroy();
+        appGrid.destroy();
+    });
+    monitors.filter((gdkMonitor) => !shownOnMonitors.has(gdkMonitor)).forEach(showOn);
+}
+
 application.connect('activate', () => {
     const provider = new Gtk.CssProvider();
     provider.load_from_path(STYLE_PATH);
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-    monitorsOfDisplay().forEach((gdkMonitor) => {
-        const box = new Gtk.Box({ spacing: APP_SPACING_PIXELS, margin_bottom: BOTTOM_MARGIN_PIXELS, css_classes: ['capture-chooser', 'dash'] });
-        const window = new Astal.Window({
-            application,
-            namespace: NAMESPACE,
-            gdkmonitor: gdkMonitor,
-            anchor: Astal.WindowAnchor.BOTTOM,
-            exclusivity: Astal.Exclusivity.IGNORE,
-            layer: Astal.Layer.OVERLAY,
-            child: box,
-        });
-        window.present();
-        dashes.push({ box });
-        appGrids.push(createAppGrid(application, gdkMonitor, gridAppButton));
-    });
-    refillDashes();
+    showOnEveryMonitor();
+    Gdk.Display.get_default().get_monitors().connect('items-changed', showOnEveryMonitor);
     watchAppGridSources(() => {
         refillDashes();
         refillAppGrids();

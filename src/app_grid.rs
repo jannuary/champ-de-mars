@@ -12,6 +12,9 @@ const APP_GRID_OPENED_LINE: &str = "app grid opened";
 const APP_GRID_CLOSED_LINE: &str = "app grid closed";
 pub const SHOW_APP_GRID_LINE: &str = "show app grid";
 pub const HIDE_APP_GRID_LINE: &str = "hide app grid";
+pub const APP_FOLDER_OPENED_LINE: &str = "app folder opened";
+pub const APP_FOLDER_CLOSED_LINE: &str = "app folder closed";
+const CLOSE_APP_FOLDER_LINE: &str = "close app folder";
 const APP_GRID_SHOWN: f64 = 1.0;
 const APP_GRID_HIDDEN: f64 = 0.0;
 
@@ -48,6 +51,10 @@ impl Desktop {
         });
         self.refresh_pointer_focus();
         self.redraw_requested = true;
+    }
+
+    pub fn close_app_folder(&mut self) {
+        self.tell_dash(CLOSE_APP_FOLDER_LINE);
     }
 
     pub fn finish_app_grid_transition(&mut self) {

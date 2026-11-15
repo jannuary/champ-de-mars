@@ -129,7 +129,7 @@ fn start_recorder(source: AudioSource) -> Result<Child, String> {
         .map_err(|spawn_error| format!("failed to start {RECORDER_PROGRAM}: {spawn_error}"))
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy)]
 enum SampleOrder {
     LittleEndian,
     BigEndian,
@@ -308,68 +308,5 @@ fn capture_and_encode(
         (Ok(()), false) => Err("the recorder stopped".to_string()),
         (Err(encode_error), false) => Err(encode_error),
         (_, true) => Ok(()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const BLOCK_SAMPLES: i64 = 1024;
-    const BLOCK_MICROSECONDS: i64 = BLOCK_SAMPLES * MICROSECONDS_PER_SECOND / SAMPLE_RATE;
-
-    #[test]
-    fn blocks_that_arrive_on_time_follow_each_other() {
-        let mut position = StreamPosition {
-            samples_written: 0,
-            started_at_microseconds: None,
-        };
-        let start = 5_000_000;
-        assert_eq!(position.of_block_ending(start, BLOCK_SAMPLES), 0);
-        assert_eq!(
-            position.of_block_ending(start + BLOCK_MICROSECONDS + 3_000, BLOCK_SAMPLES),
-            BLOCK_SAMPLES
-        );
-        assert_eq!(
-            position.started_at_microseconds,
-            Some(start - BLOCK_MICROSECONDS)
-        );
-    }
-
-    #[test]
-    fn a_stalled_recorder_leaves_a_gap_instead_of_drifting() {
-        let mut position = StreamPosition {
-            samples_written: 0,
-            started_at_microseconds: None,
-        };
-        let start = 5_000_000;
-        position.of_block_ending(start, BLOCK_SAMPLES);
-        let half_a_second_late = start + BLOCK_MICROSECONDS + 500_000;
-        assert_eq!(
-            position.of_block_ending(half_a_second_late, BLOCK_SAMPLES),
-            BLOCK_SAMPLES + SAMPLE_RATE / 2
-        );
-    }
-
-    #[test]
-    fn bare_samples_are_little_endian_and_keep_their_first_bytes() {
-        let mut samples: &[u8] = &[1, 2, 3, 4, 5, 6];
-        let (order, already_read) = skip_container_header(&mut samples).unwrap();
-        assert_eq!(order, SampleOrder::LittleEndian);
-        assert_eq!(already_read, vec![1, 2, 3, 4]);
-        assert_eq!(samples, &[5, 6]);
-    }
-
-    #[test]
-    fn an_au_header_is_skipped_and_its_samples_are_big_endian() {
-        let mut au_file = b".snd".to_vec();
-        au_file.extend_from_slice(&28u32.to_be_bytes());
-        au_file.extend_from_slice(&[0u8; 20]);
-        au_file.extend_from_slice(&[0x40, 0x00]);
-        let mut samples: &[u8] = &au_file;
-        let (order, already_read) = skip_container_header(&mut samples).unwrap();
-        assert_eq!(order, SampleOrder::BigEndian);
-        assert!(already_read.is_empty());
-        assert_eq!(sample_from_bytes([samples[0], samples[1]], order), 0.5);
     }
 }

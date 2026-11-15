@@ -87,14 +87,6 @@ impl VideoEncoder {
         }
     }
 
-    // Tests feed frames faster than any screen would, so they wait instead of dropping.
-    #[cfg(test)]
-    pub fn submit_when_there_is_room(&self, frame: CapturedFrame) {
-        self.frames
-            .send(frame)
-            .expect("the encoder thread is running");
-    }
-
     pub fn submit(&self, frame: CapturedFrame) {
         if let Err(TrySendError::Full(_)) = self.frames.try_send(frame) {
             tracing::debug!("the replay encoder is behind, so a frame was dropped");

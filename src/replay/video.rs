@@ -112,11 +112,13 @@ struct OpenEncoder {
     software_format: ffmpeg::AVPixelFormat,
 }
 
+// The VCE block of an RX 460 (Polaris) hangs on h264_vaapi and resets the whole GPU,
+// so hardware encoders are only used when asked for.
 fn encoder_candidates(settings: &VideoSettings) -> Vec<&'static str> {
     let every_encoder = HARDWARE_ENCODERS.into_iter().chain(SOFTWARE_ENCODERS);
     match &settings.preferred_encoder {
         Some(preferred) => every_encoder.filter(|name| name == preferred).collect(),
-        None => every_encoder.collect(),
+        None => SOFTWARE_ENCODERS.to_vec(),
     }
 }
 
@@ -255,7 +257,7 @@ impl ColorConverter {
                     width,
                     height,
                     target,
-                    ffmpeg::SWS_FAST_BILINEAR,
+                    ffmpeg::SwsFlags::SWS_FAST_BILINEAR as c_int,
                     ptr::null_mut(),
                     ptr::null_mut(),
                     ptr::null(),

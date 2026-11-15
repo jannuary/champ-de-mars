@@ -181,7 +181,7 @@ Mod+Shift+B, or Replay Buffer in the capture toolbar's settings, starts keeping 
 - Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
 - A clip starts on a keyframe, and there is one every 2 seconds, so a clip can be up to 2 seconds longer than the buffer.
 - An unchanged screen is recorded once a second. A locked or blanked screen is recorded as black.
-- The video encoder is the first of `h264_vaapi`, `h264_nvenc`, `libx264` and `libopenh264` that opens, at a constant bitrate. The log names the one in use.
+- The video encoder is the first of `libx264` and `libopenh264` that opens, at a constant bitrate. The log names the one in use. `h264_vaapi` and `h264_nvenc` are used only when chosen with `CHAMP_DE_MARS_REPLAY_ENCODER`; `h264_vaapi` hangs and resets an RX 460's GPU.
 - Audio comes from `pw-record` (`pipewire-utils`): desktop audio as the first track and, if enabled, the microphone as the second. Most players play only the first.
 - An executable `~/.config/champ-de-mars/replay-saved` is run with each saved clip's path.
 
@@ -192,7 +192,7 @@ These are read when the buffer starts. The length and the two sound settings cho
 | `CHAMP_DE_MARS_REPLAY_SECONDS` | Length kept. 60 by default |
 | `CHAMP_DE_MARS_REPLAY_FPS` | Most frames recorded per second. 60 by default |
 | `CHAMP_DE_MARS_REPLAY_KBITS` | Video bitrate in kbit/s. By default it follows the display size and frame rate: about 8000 for 1920×1080 at 60, between 4000 and 40000 |
-| `CHAMP_DE_MARS_REPLAY_ENCODER` | Use only this encoder, one of the four above |
+| `CHAMP_DE_MARS_REPLAY_ENCODER` | Use only this encoder: `h264_vaapi`, `h264_nvenc`, `libx264` or `libopenh264` |
 | `CHAMP_DE_MARS_REPLAY_AUDIO=0` | Leave desktop audio out |
 | `CHAMP_DE_MARS_REPLAY_MICROPHONE=1` | Record the microphone too. Off by default |
 | `CHAMP_DE_MARS_VAAPI_DEVICE` | Render node for VA-API, such as `/dev/dri/renderD129` |

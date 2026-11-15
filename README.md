@@ -181,7 +181,7 @@ Mod+Shift+B, or Replay Buffer in the capture toolbar's settings, starts keeping 
 - Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
 - A clip starts on a keyframe, and there is one every 2 seconds, so a clip can be up to 2 seconds longer than the buffer.
 - An unchanged screen is recorded once a second. A locked or blanked screen is recorded as black.
-- The video encoder is the first of `libx264` and `libopenh264` that opens, at a constant bitrate. The log names the one in use. `h264_vaapi` and `h264_nvenc` are used only when chosen with `CHAMP_DE_MARS_REPLAY_ENCODER`; `h264_vaapi` hangs and resets an RX 460's GPU.
+- The video encoder is the first of `h264_vaapi`, `h264_nvenc`, `libx264` and `libopenh264` that opens, at a constant bitrate. The log names the one in use. `h264_vaapi` takes each frame as a dmabuf and converts it on the GPU; the others read frames back to the CPU.
 - Audio comes from `pw-record` (`pipewire-utils`): desktop audio as the first track and, if enabled, the microphone as the second. Most players play only the first.
 - An executable `~/.config/champ-de-mars/replay-saved` is run with each saved clip's path.
 
@@ -192,7 +192,7 @@ These are read when the buffer starts. The length and the two sound settings cho
 | `CHAMP_DE_MARS_REPLAY_SECONDS` | Length kept. 60 by default |
 | `CHAMP_DE_MARS_REPLAY_FPS` | Most frames recorded per second. 60 by default |
 | `CHAMP_DE_MARS_REPLAY_KBITS` | Video bitrate in kbit/s. By default it follows the display size and frame rate: about 8000 for 1920×1080 at 60, between 4000 and 40000 |
-| `CHAMP_DE_MARS_REPLAY_ENCODER` | Use only this encoder: `h264_vaapi`, `h264_nvenc`, `libx264` or `libopenh264` |
+| `CHAMP_DE_MARS_REPLAY_ENCODER` | Use only this encoder, one of the four above |
 | `CHAMP_DE_MARS_REPLAY_AUDIO=0` | Leave desktop audio out |
 | `CHAMP_DE_MARS_REPLAY_MICROPHONE=1` | Record the microphone too. Off by default |
 | `CHAMP_DE_MARS_VAAPI_DEVICE` | Render node for VA-API, such as `/dev/dri/renderD129` |
@@ -226,7 +226,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - X11 windows get no title bar, so apps expecting one can only be moved and resized with Mod and the mouse, or the keyboard. On scaled displays they're stretched and blurry.
 - MP4 recordings use VA-API H.264 when available, otherwise OpenH264. A recording's sound and picture are lined up by when they arrive, so they can be a fraction of a second apart.
 - The capture toolbar's Screen mode captures the display the toolbar is on, not one you pick. Window mode highlights windows where they are instead of laying them out as thumbnails, and captures what the screen shows there, including anything overlapping the window. There is no Edit button, as there is no editor.
-- The replay buffer reads every recorded frame back from the GPU and converts it on the CPU before encoding; frames aren't handed to the encoder as dmabufs yet. The VA-API and NVENC encoders weren't tried on hardware, only `libx264`. It has no indicator or menu in the panel yet, and clips aren't re-encoded to a constant frame rate or a size limit.
+- With `h264_vaapi` the replay buffer renders each frame into a dmabuf and converts it on the GPU, with no readback. The other encoders still read every frame back and convert it on the CPU. The VA-API path hasn't been run on hardware, and the NVENC one hasn't either; only `libx264` was. VA-API uses the render node in `CHAMP_DE_MARS_VAAPI_DEVICE`, `/dev/dri/renderD128` by default, for both the buffers and the encoder. It has no indicator or menu in the panel yet, and clips aren't re-encoded to a constant frame rate or a size limit.
 - Input method candidate popups can't be clicked and aren't kept on screen.
 - In a window, a locked pointer reports motion but can't hold the host's cursor still, since the host only reports positions.
 

@@ -1,4 +1,5 @@
 mod audio;
+mod dmabuf;
 mod libav;
 mod mux;
 mod ring;
@@ -17,11 +18,11 @@ use std::{
 
 use smithay::{
     backend::{
-        allocator::Fourcc,
+        allocator::{Fourcc, dmabuf::Dmabuf},
         renderer::{
-            Bind, ExportMem, Offscreen,
+            Bind, Blit, Color32F, ExportMem, Frame, Offscreen, Renderer, TextureFilter,
             damage::OutputDamageTracker,
-            gles::{GlesRenderer, GlesTexture},
+            gles::{GlesRenderer, GlesTarget, GlesTexture},
         },
     },
     output::Output,
@@ -31,9 +32,10 @@ use smithay::{
 
 use self::{
     audio::{AudioCapture, AudioSource},
+    dmabuf::{DEFAULT_RENDER_NODE, DmabufSource},
     libav::StreamParameters,
     ring::{EncodedPacket, PacketRing, VIDEO_STREAM},
-    video::{CapturedFrame, VideoEncoder, VideoSettings},
+    video::{CapturedFrame, CapturedPicture, VideoEncoder, VideoSettings},
 };
 use crate::{
     logging::state_directory,
@@ -243,6 +245,8 @@ pub struct ReplayBuffer {
     encoded_width: usize,
     encoded_height: usize,
     video: VideoEncoder,
+    dmabufs: DmabufSource,
+    spare_dmabuf: Option<Dmabuf>,
     _audio: Vec<AudioCapture>,
     texture: Option<GlesTexture>,
     damage_tracker: OutputDamageTracker,
@@ -269,6 +273,7 @@ impl ReplayBuffer {
         let encoded_height = (output_size.h as u32) & !1;
         let video = VideoEncoder::start(
             VideoSettings {
+                source_size: output_size,
                 width: encoded_width,
                 height: encoded_height,
                 frames_per_second: settings.frames_per_second,
@@ -308,6 +313,8 @@ impl ReplayBuffer {
             encoded_width: encoded_width as usize,
             encoded_height: encoded_height as usize,
             video,
+            dmabufs: DmabufSource::new(),
+            spare_dmabuf: None,
             _audio: audio,
             texture: None,
             next_frame_is_due_at: Instant::now(),
@@ -344,9 +351,9 @@ impl ReplayBuffer {
         }
     }
 
-    fn submit(&mut self, rgba_pixels: Vec<u8>, now: Instant) {
+    fn submit(&mut self, picture: CapturedPicture, now: Instant) {
         self.video.submit(CapturedFrame {
-            rgba_pixels,
+            picture,
             captured_at_microseconds: self.shared.now_microseconds(),
         });
         self.last_frame_was_recorded_at = Some(now);
@@ -364,6 +371,13 @@ impl ReplayBuffer {
         let elements: Vec<DesktopElement> = desktop_elements(desktop, &self.output, renderer, true)
             .map_err(|error| describe(&error))?;
         let buffer_size: Size<i32, Buffer> = (self.output_size.w, self.output_size.h).into();
+        let dmabuf = match self.video.takes_dmabufs() {
+            true => match self.next_dmabuf()? {
+                Some(dmabuf) => Some(dmabuf),
+                None => return Ok(()),
+            },
+            false => None,
+        };
         let must_redraw_everything = self.texture.is_none() || self.last_frame_hid_the_desktop;
         let texture = match &mut self.texture {
             Some(texture) => texture,
@@ -393,6 +407,14 @@ impl ReplayBuffer {
         self.last_frame_hid_the_desktop = false;
         if !screen_changed && !is_time_for_an_unchanged_frame {
             self.desktop_changed_since_last_frame = false;
+            self.spare_dmabuf = dmabuf;
+            return Ok(());
+        }
+
+        if let Some(mut dmabuf) = dmabuf {
+            blit_into_dmabuf(renderer, &framebuffer, &mut dmabuf, self.output_size)?;
+            drop(framebuffer);
+            self.submit(CapturedPicture::Dmabuf(dmabuf), now);
             return Ok(());
         }
 
@@ -414,19 +436,52 @@ impl ReplayBuffer {
             encoded_row.copy_from_slice(&rendered_row[..encoded_row_length]);
         }
         drop(framebuffer);
-        self.submit(rgba_pixels, now);
+        self.submit(CapturedPicture::Pixels(rgba_pixels), now);
         Ok(())
     }
 
+    fn next_dmabuf(&mut self) -> Result<Option<Dmabuf>, String> {
+        let finished_with = self
+            .spare_dmabuf
+            .take()
+            .or_else(|| self.video.finished_dmabuf());
+        self.dmabufs.next(
+            finished_with,
+            self.settings
+                .vaapi_device
+                .as_deref()
+                .unwrap_or(DEFAULT_RENDER_NODE),
+            self.output_size,
+        )
+    }
+
     // A locked or blanked screen is recorded as black, like any other capture of it.
-    fn record_hidden_desktop(&mut self, now: Instant, is_time_for_an_unchanged_frame: bool) {
+    fn record_hidden_desktop(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        now: Instant,
+        is_time_for_an_unchanged_frame: bool,
+    ) -> Result<(), String> {
         if self.last_frame_hid_the_desktop && !is_time_for_an_unchanged_frame {
-            return;
+            return Ok(());
         }
-        let mut rgba_pixels = self.video.pixel_buffer();
-        rgba_pixels.fill(BLACK);
-        self.submit(rgba_pixels, now);
+        let picture = match self.video.takes_dmabufs() {
+            true => match self.next_dmabuf()? {
+                Some(mut dmabuf) => {
+                    clear_dmabuf(renderer, &mut dmabuf, self.output_size)?;
+                    CapturedPicture::Dmabuf(dmabuf)
+                }
+                None => return Ok(()),
+            },
+            false => {
+                let mut rgba_pixels = self.video.pixel_buffer();
+                rgba_pixels.fill(BLACK);
+                CapturedPicture::Pixels(rgba_pixels)
+            }
+        };
+        self.submit(picture, now);
         self.last_frame_hid_the_desktop = true;
+        Ok(())
     }
 
     fn record_frame_if_due(
@@ -459,7 +514,7 @@ impl ReplayBuffer {
         }
         self.next_frame_is_due_at = now + self.settings.frame_interval();
         match desktop.desktop_is_hidden() {
-            true => self.record_hidden_desktop(now, is_time_for_an_unchanged_frame),
+            true => self.record_hidden_desktop(renderer, now, is_time_for_an_unchanged_frame)?,
             false => self.record_desktop(desktop, renderer, now, is_time_for_an_unchanged_frame)?,
         }
         let next_unchanged_frame_at =
@@ -467,6 +522,49 @@ impl ReplayBuffer {
         self.wake_event_loop_at(desktop, next_unchanged_frame_at);
         Ok(AfterCapture::KeepRecording)
     }
+}
+
+fn blit_into_dmabuf(
+    renderer: &mut GlesRenderer,
+    rendered: &GlesTarget<'_>,
+    dmabuf: &mut Dmabuf,
+    size: Size<i32, Physical>,
+) -> Result<(), String> {
+    let describe = |error: &dyn std::fmt::Debug| format!("{error:?}");
+    let whole_output = Rectangle::<i32, Physical>::from_size(size);
+    let mut target = renderer.bind(dmabuf).map_err(|error| describe(&error))?;
+    renderer
+        .blit(
+            rendered,
+            &mut target,
+            whole_output,
+            whole_output,
+            TextureFilter::Nearest,
+        )
+        .map_err(|error| describe(&error))?;
+    drop(target);
+    // SAFETY: Finish takes no arguments and only waits for the queued blit.
+    renderer
+        .with_context(|gl| unsafe { gl.Finish() })
+        .map_err(|error| describe(&error))
+}
+
+fn clear_dmabuf(
+    renderer: &mut GlesRenderer,
+    dmabuf: &mut Dmabuf,
+    size: Size<i32, Physical>,
+) -> Result<(), String> {
+    let describe = |error: &dyn std::fmt::Debug| format!("{error:?}");
+    let mut target = renderer.bind(dmabuf).map_err(|error| describe(&error))?;
+    let mut frame = renderer
+        .render(&mut target, size, Transform::Normal)
+        .map_err(|error| describe(&error))?;
+    frame
+        .clear(Color32F::BLACK, &[Rectangle::from_size(size)])
+        .map_err(|error| describe(&error))?;
+    let finished = frame.finish().map_err(|error| describe(&error))?;
+    drop(target);
+    renderer.wait(&finished).map_err(|error| describe(&error))
 }
 
 // Called on every pass of the event loop that could have changed the screen.

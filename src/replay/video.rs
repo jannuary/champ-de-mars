@@ -3,15 +3,21 @@ use std::{
     ptr,
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
     },
 };
 
 use ffmpeg_sys_next as ffmpeg;
+use smithay::{
+    backend::allocator::dmabuf::Dmabuf,
+    utils::{Physical, Size},
+};
 
 use super::{
     Shared,
-    libav::{self, BufferReference, CodecContext, Frame, MICROSECONDS, Packet, c_string, check},
+    dmabuf::{DEFAULT_RENDER_NODE, DmabufConverter, MOST_DMABUFS_IN_FLIGHT},
+    libav::{self, CodecContext, Frame, MICROSECONDS, Packet, check},
     ring::VIDEO_STREAM,
 };
 
@@ -30,9 +36,9 @@ const FULL_RANGE: c_int = 1;
 const LIMITED_RANGE: c_int = 0;
 const UNCHANGED_BRIGHTNESS: c_int = 0;
 const UNCHANGED_CONTRAST_OR_SATURATION: c_int = 1 << 16;
-const NO_FLAGS: c_int = 0;
 
 pub struct VideoSettings {
+    pub source_size: Size<i32, Physical>,
     pub width: u32,
     pub height: u32,
     pub frames_per_second: u32,
@@ -41,8 +47,13 @@ pub struct VideoSettings {
     pub vaapi_device: Option<String>,
 }
 
+pub enum CapturedPicture {
+    Pixels(Vec<u8>),
+    Dmabuf(Dmabuf),
+}
+
 pub struct CapturedFrame {
-    pub rgba_pixels: Vec<u8>,
+    pub picture: CapturedPicture,
     pub captured_at_microseconds: i64,
 }
 
@@ -52,17 +63,27 @@ pub struct VideoEncoder {
     frames: SyncSender<CapturedFrame>,
     used_pixel_buffers: Receiver<Vec<u8>>,
     pixel_buffer_length: usize,
+    used_dmabufs: Receiver<Dmabuf>,
+    takes_dmabufs: Arc<AtomicBool>,
 }
 
 impl VideoEncoder {
     pub fn start(settings: VideoSettings, shared: Arc<Shared>) -> Self {
         let (frames, frames_to_encode) = sync_channel(FRAMES_WAITING_FOR_THE_ENCODER);
         let (pixel_buffers_done, used_pixel_buffers) = sync_channel(SPARE_PIXEL_BUFFERS);
+        let (dmabufs_done, used_dmabufs) = sync_channel(MOST_DMABUFS_IN_FLIGHT);
+        let takes_dmabufs = Arc::new(AtomicBool::new(false));
         let pixel_buffer_length =
             settings.width as usize * settings.height as usize * BYTES_PER_PIXEL;
+        let encoder_takes_dmabufs = takes_dmabufs.clone();
         std::thread::spawn(move || {
+            let buffers_done = BuffersDone {
+                pixels: pixel_buffers_done,
+                dmabufs: dmabufs_done,
+                takes_dmabufs: encoder_takes_dmabufs,
+            };
             if let Err(encode_error) =
-                encode_frames(&settings, &shared, frames_to_encode, pixel_buffers_done)
+                encode_frames(&settings, &shared, frames_to_encode, buffers_done)
             {
                 tracing::warn!("the replay buffer stopped recording video: {encode_error}");
                 shared.note_failure();
@@ -72,7 +93,17 @@ impl VideoEncoder {
             frames,
             used_pixel_buffers,
             pixel_buffer_length,
+            used_dmabufs,
+            takes_dmabufs,
         }
+    }
+
+    pub fn takes_dmabufs(&self) -> bool {
+        self.takes_dmabufs.load(Ordering::Relaxed)
+    }
+
+    pub fn finished_dmabuf(&self) -> Option<Dmabuf> {
+        self.used_dmabufs.try_recv().ok()
     }
 
     pub fn pixel_buffer(&self) -> Vec<u8> {
@@ -94,40 +125,46 @@ impl VideoEncoder {
     }
 }
 
+struct BuffersDone {
+    pixels: SyncSender<Vec<u8>>,
+    dmabufs: SyncSender<Dmabuf>,
+    takes_dmabufs: Arc<AtomicBool>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum RateControl {
     Constant,
     EncoderDefault,
 }
 
-struct HardwareFrames {
-    frames_context: BufferReference,
-    uploaded: Frame,
+enum EncoderInput {
+    Pixels(ffmpeg::AVPixelFormat),
+    Dmabufs(DmabufConverter),
 }
 
 struct OpenEncoder {
     name: &'static str,
     context: CodecContext,
-    hardware_frames: Option<HardwareFrames>,
-    software_format: ffmpeg::AVPixelFormat,
+    input: EncoderInput,
 }
 
-// The VCE block of an RX 460 (Polaris) hangs on h264_vaapi and resets the whole GPU,
-// so hardware encoders are only used when asked for.
 fn encoder_candidates(settings: &VideoSettings) -> Vec<&'static str> {
     let every_encoder = HARDWARE_ENCODERS.into_iter().chain(SOFTWARE_ENCODERS);
     match &settings.preferred_encoder {
         Some(preferred) => every_encoder.filter(|name| name == preferred).collect(),
-        None => SOFTWARE_ENCODERS.to_vec(),
+        None => every_encoder.collect(),
     }
 }
 
-fn open_first_working_encoder(settings: &VideoSettings) -> Result<OpenEncoder, String> {
+fn open_first_working_encoder(
+    settings: &VideoSettings,
+    dmabufs_done: &SyncSender<Dmabuf>,
+) -> Result<OpenEncoder, String> {
     let mut reasons = Vec::new();
     for name in encoder_candidates(settings) {
         // Some VA-API drivers have no constant bitrate mode; their default is still hardware.
         for rate_control in [RateControl::Constant, RateControl::EncoderDefault] {
-            match open_encoder(name, settings, rate_control) {
+            match open_encoder(name, settings, rate_control, dmabufs_done.clone()) {
                 Ok(encoder) => return Ok(encoder),
                 Err(reason) => reasons.push(format!("{name}: {reason}")),
             }
@@ -139,53 +176,11 @@ fn open_first_working_encoder(settings: &VideoSettings) -> Result<OpenEncoder, S
     ))
 }
 
-fn vaapi_frames(
-    settings: &VideoSettings,
-    width: c_int,
-    height: c_int,
-) -> Result<HardwareFrames, String> {
-    let device_path = settings.vaapi_device.as_deref().map(c_string);
-    let device_path_pointer = device_path
-        .as_ref()
-        .map_or(ptr::null(), |path| path.as_ptr());
-    // SAFETY: every reference made here is owned by a BufferReference, and the
-    // frames context is filled in before it is initialised, as libavutil asks.
-    unsafe {
-        let mut device = BufferReference(ptr::null_mut());
-        check(
-            ffmpeg::av_hwdevice_ctx_create(
-                &mut device.0,
-                ffmpeg::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
-                device_path_pointer,
-                ptr::null_mut(),
-                NO_FLAGS,
-            ),
-            "open the VA-API device",
-        )?;
-        let frames_context = BufferReference(libav::non_null(
-            ffmpeg::av_hwframe_ctx_alloc(device.0),
-            "VA-API frames",
-        )?);
-        let description = (*frames_context.0).data.cast::<ffmpeg::AVHWFramesContext>();
-        (*description).format = ffmpeg::AVPixelFormat::AV_PIX_FMT_VAAPI;
-        (*description).sw_format = ffmpeg::AVPixelFormat::AV_PIX_FMT_NV12;
-        (*description).width = width;
-        (*description).height = height;
-        check(
-            ffmpeg::av_hwframe_ctx_init(frames_context.0),
-            "prepare VA-API frames",
-        )?;
-        Ok(HardwareFrames {
-            frames_context,
-            uploaded: Frame::new()?,
-        })
-    }
-}
-
 fn open_encoder(
     name: &'static str,
     settings: &VideoSettings,
     rate_control: RateControl,
+    dmabufs_done: SyncSender<Dmabuf>,
 ) -> Result<OpenEncoder, String> {
     let mut context = CodecContext::for_encoder_named(name)?;
     let width = settings.width as c_int;
@@ -195,9 +190,17 @@ fn open_encoder(
         true => ffmpeg::AVPixelFormat::AV_PIX_FMT_YUV420P,
         false => ffmpeg::AVPixelFormat::AV_PIX_FMT_NV12,
     };
-    let hardware_frames = match name == VAAPI_ENCODER {
-        true => Some(vaapi_frames(settings, width, height)?),
-        false => None,
+    let input = match name == VAAPI_ENCODER {
+        true => EncoderInput::Dmabufs(DmabufConverter::new(
+            settings
+                .vaapi_device
+                .as_deref()
+                .unwrap_or(DEFAULT_RENDER_NODE),
+            settings.source_size,
+            (width, height).into(),
+            dmabufs_done,
+        )?),
+        false => EncoderInput::Pixels(software_format),
     };
     // SAFETY: the context is allocated and not yet open, so its fields may be set.
     unsafe {
@@ -219,10 +222,10 @@ fn open_encoder(
         codec.color_range = ffmpeg::AVColorRange::AVCOL_RANGE_MPEG;
         codec.flags |= ffmpeg::AV_CODEC_FLAG_GLOBAL_HEADER as c_int;
         codec.pix_fmt = software_format;
-        if let Some(hardware_frames) = &hardware_frames {
+        if let EncoderInput::Dmabufs(converter) = &input {
             codec.pix_fmt = ffmpeg::AVPixelFormat::AV_PIX_FMT_VAAPI;
             codec.hw_frames_ctx = libav::non_null(
-                ffmpeg::av_buffer_ref(hardware_frames.frames_context.0),
+                ffmpeg::av_buffer_ref(converter.encoder_frames()),
                 "a reference to the VA-API frames",
             )?;
         }
@@ -238,8 +241,7 @@ fn open_encoder(
     Ok(OpenEncoder {
         name,
         context,
-        hardware_frames,
-        software_format,
+        input,
     })
 }
 
@@ -306,14 +308,28 @@ fn new_software_frame(
     Ok(frame)
 }
 
+fn picture_type_for(
+    captured_at_microseconds: i64,
+    last_keyframe_at: &mut Option<i64>,
+) -> ffmpeg::AVPictureType {
+    let starts_new_section = last_keyframe_at.is_none_or(|last_keyframe_at| {
+        captured_at_microseconds - last_keyframe_at >= KEYFRAME_INTERVAL_MICROSECONDS
+    });
+    if !starts_new_section {
+        return ffmpeg::AVPictureType::AV_PICTURE_TYPE_NONE;
+    }
+    *last_keyframe_at = Some(captured_at_microseconds);
+    ffmpeg::AVPictureType::AV_PICTURE_TYPE_I
+}
+
 fn encode_frames(
     settings: &VideoSettings,
     shared: &Shared,
     frames_to_encode: Receiver<CapturedFrame>,
-    pixel_buffers_done: SyncSender<Vec<u8>>,
+    buffers_done: BuffersDone,
 ) -> Result<(), String> {
     libav::quieten_library_log();
-    let mut encoder = open_first_working_encoder(settings)?;
+    let mut encoder = open_first_working_encoder(settings, &buffers_done.dmabufs)?;
     tracing::info!(
         "the replay buffer records {}x{} video with {} at {} kbit/s",
         settings.width,
@@ -322,26 +338,80 @@ fn encode_frames(
         settings.bits_per_second / 1000
     );
     shared.describe_stream(VIDEO_STREAM, encoder.context.stream_parameters()?);
+    let mut packet = Packet::new()?;
+    match &encoder.input {
+        EncoderInput::Pixels(format) => encode_pixels(
+            settings,
+            shared,
+            frames_to_encode,
+            buffers_done.pixels,
+            *format,
+            &mut encoder.context,
+            &mut packet,
+        ),
+        EncoderInput::Dmabufs(converter) => {
+            buffers_done.takes_dmabufs.store(true, Ordering::Relaxed);
+            encode_dmabufs(
+                shared,
+                frames_to_encode,
+                converter,
+                &mut encoder.context,
+                &mut packet,
+            )
+        }
+    }
+}
 
+fn encode_dmabufs(
+    shared: &Shared,
+    frames_to_encode: Receiver<CapturedFrame>,
+    converter: &DmabufConverter,
+    context: &mut CodecContext,
+    packet: &mut Packet,
+) -> Result<(), String> {
+    let mut last_keyframe_at: Option<i64> = None;
+    for captured in frames_to_encode {
+        let CapturedPicture::Dmabuf(dmabuf) = captured.picture else {
+            continue;
+        };
+        let picture_type =
+            picture_type_for(captured.captured_at_microseconds, &mut last_keyframe_at);
+        converter.convert(
+            dmabuf,
+            captured.captured_at_microseconds,
+            picture_type,
+            |converted| {
+                context.encode(Some(converted), packet, VIDEO_STREAM, |packet| {
+                    shared.keep(packet)
+                })
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn encode_pixels(
+    settings: &VideoSettings,
+    shared: &Shared,
+    frames_to_encode: Receiver<CapturedFrame>,
+    pixel_buffers_done: SyncSender<Vec<u8>>,
+    format: ffmpeg::AVPixelFormat,
+    context: &mut CodecContext,
+    packet: &mut Packet,
+) -> Result<(), String> {
     let width = settings.width as c_int;
     let height = settings.height as c_int;
-    let converter = ColorConverter::new(width, height, encoder.software_format)?;
-    let converted = new_software_frame(width, height, encoder.software_format)?;
-    let mut packet = Packet::new()?;
+    let converter = ColorConverter::new(width, height, format)?;
+    let converted = new_software_frame(width, height, format)?;
     let source_row_length = [width * BYTES_PER_PIXEL as c_int];
     let mut last_keyframe_at: Option<i64> = None;
 
     for captured in frames_to_encode {
-        let starts_new_section = last_keyframe_at.is_none_or(|last_keyframe_at| {
-            captured.captured_at_microseconds - last_keyframe_at >= KEYFRAME_INTERVAL_MICROSECONDS
-        });
-        if starts_new_section {
-            last_keyframe_at = Some(captured.captured_at_microseconds);
-        }
-        let picture_type = match starts_new_section {
-            true => ffmpeg::AVPictureType::AV_PICTURE_TYPE_I,
-            false => ffmpeg::AVPictureType::AV_PICTURE_TYPE_NONE,
+        let CapturedPicture::Pixels(rgba_pixels) = captured.picture else {
+            continue;
         };
+        let picture_type =
+            picture_type_for(captured.captured_at_microseconds, &mut last_keyframe_at);
         // SAFETY: the pixel buffer holds width x height RGBA pixels, the
         // converted frame was allocated for the same size, and both frames
         // stay alive until the encoder has taken its own reference.
@@ -350,7 +420,7 @@ fn encode_frames(
                 ffmpeg::av_frame_make_writable(converted.0),
                 "reuse the video frame",
             )?;
-            let source_planes = [captured.rgba_pixels.as_ptr()];
+            let source_planes = [rgba_pixels.as_ptr()];
             ffmpeg::sws_scale(
                 converter.0,
                 source_planes.as_ptr(),
@@ -363,40 +433,10 @@ fn encode_frames(
             (*converted.0).pts = captured.captured_at_microseconds;
             (*converted.0).pict_type = picture_type;
         }
-        let _ = pixel_buffers_done.try_send(captured.rgba_pixels);
-
-        let frame_for_encoder = match &encoder.hardware_frames {
-            None => &converted,
-            Some(hardware_frames) => {
-                // SAFETY: the uploaded frame is emptied before it gets a new
-                // surface from the pool, then filled from the converted frame.
-                unsafe {
-                    let uploaded = hardware_frames.uploaded.0;
-                    ffmpeg::av_frame_unref(uploaded);
-                    check(
-                        ffmpeg::av_hwframe_get_buffer(
-                            hardware_frames.frames_context.0,
-                            uploaded,
-                            NO_FLAGS,
-                        ),
-                        "get a VA-API surface",
-                    )?;
-                    check(
-                        ffmpeg::av_hwframe_transfer_data(uploaded, converted.0, NO_FLAGS),
-                        "upload a frame to the GPU",
-                    )?;
-                    (*uploaded).pts = (*converted.0).pts;
-                    (*uploaded).pict_type = picture_type;
-                }
-                &hardware_frames.uploaded
-            }
-        };
-        encoder.context.encode(
-            Some(frame_for_encoder),
-            &mut packet,
-            VIDEO_STREAM,
-            |packet| shared.keep(packet),
-        )?;
+        let _ = pixel_buffers_done.try_send(rgba_pixels);
+        context.encode(Some(&converted), packet, VIDEO_STREAM, |packet| {
+            shared.keep(packet)
+        })?;
     }
     Ok(())
 }

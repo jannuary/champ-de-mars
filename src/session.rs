@@ -854,6 +854,7 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
         rescan_displays(backend, desktop);
     }
     let mut backend_ref = backend.borrow_mut();
+    let desktop_changed = desktop.redraw_requested;
     if desktop.redraw_requested {
         desktop.redraw_requested = false;
         for display in &mut backend_ref.displays {
@@ -872,6 +873,7 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
     );
     freeze_screen_if_requested(desktop, &mut backend_ref.renderer);
     save_pending_screenshot(desktop, &mut backend_ref.renderer);
+    crate::replay::record_replay_frame(desktop, &mut backend_ref.renderer, desktop_changed);
     refresh_panel_styles(desktop, &mut backend_ref.renderer);
     sync_workspace_protocol(desktop);
     desktop.tell_dash_which_apps_run();

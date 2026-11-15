@@ -75,6 +75,7 @@ pub fn start(
                 );
                 freeze_screen_if_requested(desktop, winit_backend.renderer());
                 save_pending_screenshot(desktop, winit_backend.renderer());
+                crate::replay::record_replay_frame(desktop, winit_backend.renderer(), true);
                 refresh_panel_styles(desktop, winit_backend.renderer());
                 sync_workspace_protocol(desktop);
                 desktop.tell_dash_which_apps_run();

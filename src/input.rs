@@ -73,6 +73,8 @@ pub struct Scroll {
 enum CompositorAction {
     StartRegionScreenshot,
     CancelRegionScreenshot,
+    ToggleReplayBuffer,
+    SaveReplay,
     CycleKeyboardLayout,
     LockSession,
     RunCustomShortcut(String),
@@ -153,6 +155,8 @@ fn compositor_action_for_keysym(
         Keysym::a => Some(CompositorAction::ToggleAppGrid),
         Keysym::q => Some(CompositorAction::CloseFocusedWindow),
         Keysym::s if shift_is_held => Some(CompositorAction::StartRegionScreenshot),
+        Keysym::b if shift_is_held => Some(CompositorAction::ToggleReplayBuffer),
+        Keysym::r if shift_is_held => Some(CompositorAction::SaveReplay),
         Keysym::space if shift_is_held => Some(CompositorAction::CycleKeyboardLayout),
         Keysym::e if shift_is_held => Some(CompositorAction::Quit),
         _ => None,
@@ -339,6 +343,8 @@ impl Desktop {
         match compositor_action {
             CompositorAction::StartRegionScreenshot => self.open_capture_controls(),
             CompositorAction::CancelRegionScreenshot => self.cancel_region_screenshot(),
+            CompositorAction::ToggleReplayBuffer => self.toggle_replay_buffer(),
+            CompositorAction::SaveReplay => self.save_replay(),
             CompositorAction::CycleKeyboardLayout => self.cycle_keyboard_layout(),
             CompositorAction::LockSession => {
                 self.overview_is_open = false;

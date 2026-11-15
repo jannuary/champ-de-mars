@@ -36,6 +36,7 @@ mod pointer_highlight;
 mod presentation;
 mod protocols;
 mod render;
+mod replay;
 mod resize;
 mod rounded;
 mod screencopy;
@@ -186,6 +187,7 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     });
     desktop.start_xwayland();
     desktop.start_dash();
+    desktop.start_replay_buffer_if_it_was_on();
     let loop_handle = event_loop.handle();
     if let Some(open_apps_file) = launch_options.open_apps_file {
         loop_handle.insert_source(Timer::immediate(), move |_, _, _| {

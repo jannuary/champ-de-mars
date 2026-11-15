@@ -11,7 +11,7 @@ use tracing_subscriber::{EnvFilter, fmt::writer::MakeWriterExt};
 const LOG_DIRECTORY_NAME: &str = "champ-de-mars";
 const STATE_DIRECTORY_BELOW_HOME: &str = ".local/state";
 
-fn log_directory() -> PathBuf {
+pub fn state_directory() -> PathBuf {
     let state_directory = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|directory| directory.is_absolute())
@@ -23,11 +23,11 @@ fn log_directory() -> PathBuf {
 }
 
 fn log_file_path(log_name: &str) -> PathBuf {
-    log_directory().join(format!("{log_name}.log"))
+    state_directory().join(format!("{log_name}.log"))
 }
 
 fn previous_log_file_path(log_name: &str) -> PathBuf {
-    log_directory().join(format!("{log_name}.previous.log"))
+    state_directory().join(format!("{log_name}.previous.log"))
 }
 
 pub fn keep_last_log_as_previous(log_name: &str) {
@@ -35,7 +35,7 @@ pub fn keep_last_log_as_previous(log_name: &str) {
 }
 
 fn open_log_file(log_name: &str) -> io::Result<File> {
-    fs::create_dir_all(log_directory())?;
+    fs::create_dir_all(state_directory())?;
     OpenOptions::new()
         .create(true)
         .append(true)

@@ -4,7 +4,7 @@ A Wayland compositor built on [Smithay](https://github.com/Smithay/smithay). Win
 
 ## Run it
 
-Build with `cargo build --release`. Without a flag it runs in a window inside another desktop, and as a session otherwise.
+Build with `cargo build --release`. The replay buffer links FFmpeg, so the build needs its development files and `clang` (on Fedora: `libavcodec-free-devel`, `libavformat-free-devel`, `libswscale-free-devel` and `clang`). Without a flag it runs in a window inside another desktop, and as a session otherwise.
 
 In a window:
 
@@ -49,6 +49,8 @@ GNOME's custom shortcuts (Settings › Keyboard › View and Customize Shortcuts
 | Mod+Up/Down | Maximize it on its own workspace, or restore it. In a quarter, move to the other quarter |
 | Super+Alt+arrows | Swap it with its neighbour (Ctrl+Alt+arrows in a window) |
 | Mod+Shift+S | Freeze the screen and open capture controls: Screenshot copies a region to the clipboard, Record records one. Stop with the yellow panel indicator |
+| Mod+Shift+B | Turn the [replay buffer](#replay-buffer) on or off |
+| Mod+Shift+R | Save the replay buffer as a clip |
 | Mod+Shift+Space | Next keyboard layout |
 | Mod+L | Lock the screen |
 | Mod+O, a quick Super tap | Toggle the overview. So does pushing the pointer into a top-left corner or against a bottom edge |
@@ -143,6 +145,32 @@ Idle follows GNOME live:
 
 `idle-inhibit` holds off idle while the app's window is on a shown workspace, as does `org.freedesktop.ScreenSaver` inhibition over D-Bus (needs `gjs`). `org.gnome.SessionManager` requests are ignored. Suspend waits for the screen to blank via a logind delay inhibitor.
 
+## Replay buffer
+
+Mod+Shift+B starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went.
+
+- It records the display under the pointer when it starts, and starts again, empty, if that display changes size or goes away.
+- Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
+- A clip starts on a keyframe, and there is one every 2 seconds, so a clip can be up to 2 seconds longer than the buffer.
+- An unchanged screen is recorded once a second. A locked or blanked screen is recorded as black.
+- The video encoder is the first of `h264_vaapi`, `h264_nvenc`, `libx264` and `libopenh264` that opens, at a constant bitrate. The log names the one in use.
+- Audio comes from `pw-record` (`pipewire-utils`): desktop audio as the first track and, if enabled, the microphone as the second. Most players play only the first.
+- An executable `~/.config/champ-de-mars/replay-saved` is run with each saved clip's path.
+
+These are read when the buffer starts:
+
+| Variable | Effect |
+| --- | --- |
+| `CHAMP_DE_MARS_REPLAY_SECONDS` | Length kept. 60 by default |
+| `CHAMP_DE_MARS_REPLAY_FPS` | Most frames recorded per second. 60 by default |
+| `CHAMP_DE_MARS_REPLAY_KBITS` | Video bitrate in kbit/s. By default it follows the display size and frame rate: about 8000 for 1920×1080 at 60, between 4000 and 40000 |
+| `CHAMP_DE_MARS_REPLAY_ENCODER` | Use only this encoder, one of the four above |
+| `CHAMP_DE_MARS_REPLAY_AUDIO=0` | Leave desktop audio out |
+| `CHAMP_DE_MARS_REPLAY_MICROPHONE=1` | Record the microphone too. Off by default |
+| `CHAMP_DE_MARS_VAAPI_DEVICE` | Render node for VA-API, such as `/dev/dri/renderD129` |
+
+Memory use is the bitrate times the length: about 60 MB for a minute at 8000 kbit/s.
+
 ## Sandboxed apps
 
 Apps connected through `security-context`, as Flatpak does, can't see screen capture, layer shell, session lock, workspaces, display arrangement, foreign toplevel management, window lists, `input-method`, `virtual-keyboard`, `virtual-pointer`, `ext-data-control` or `security-context`.
@@ -169,6 +197,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - Miniatures restore on click only, not hover, and don't shrink below 256 px.
 - X11 windows get no title bar, so apps expecting one can only be moved and resized with Mod and the mouse, or the keyboard. On scaled displays they're stretched and blurry.
 - Recordings need `wf-recorder` and `ffmpeg`, go to `Videos/Screencasts` without audio, and use VA-API H.264 when available, otherwise OpenH264.
+- The replay buffer reads every recorded frame back from the GPU and converts it on the CPU before encoding; frames aren't handed to the encoder as dmabufs yet. The VA-API and NVENC encoders weren't tried on hardware, only `libx264`. It has no controls in the panel or capture overlay yet, and clips aren't re-encoded to a constant frame rate or a size limit.
 - Input method candidate popups can't be clicked and aren't kept on screen.
 - In a window, a locked pointer reports motion but can't hold the host's cursor still, since the host only reports positions.
 
@@ -256,6 +285,9 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] `wlr-screencopy`
 - [x] `ext-image-copy-capture` for displays and single windows into shared memory. The cursor can be painted in, but not captured alone
 - [x] Screen sharing through the portal
+- [x] Replay buffer of the last minute, saved as MP4 on a key press
+- [ ] Replay buffer without reading frames back from the GPU
+- [ ] Replay buffer controls in the capture overlay and the panel
 
 ## Test
 
@@ -294,6 +326,8 @@ python3 tests/session_e2e.py
 Output goes to `target/e2e`.
 
 ## Acknowledgments
+
+The replay buffer follows the design of [GPU Screen Recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) by dec05eba (GPL-3.0-only): encode once, keep the packets in memory, write them out on demand. No code was copied.
 
 The mosaic follows the design of [MosaicWM](https://github.com/CleoMenezesJr/MosaicWM) by Cleo Menezes Jr. (GPL-2.0-or-later).
 

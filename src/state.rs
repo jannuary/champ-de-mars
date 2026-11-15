@@ -173,6 +173,7 @@ pub struct Desktop {
     pub pending_screenshot: Option<Rectangle<i32, Logical>>,
     pub region_freeze_requested: bool,
     pub frozen_outputs: Vec<FrozenOutput>,
+    pub replay: Option<crate::replay::ReplayBuffer>,
     pub session_lock_state: SessionLockManagerState,
     pub active_lock: Option<ActiveLock>,
     pub idle_settings: IdleSettings,
@@ -340,6 +341,7 @@ impl Desktop {
             pending_screenshot: None,
             region_freeze_requested: false,
             frozen_outputs: Vec::new(),
+            replay: None,
             session_lock_state: SessionLockManagerState::new::<Desktop, _>(
                 &display_handle,
                 client_is_outside_any_sandbox,

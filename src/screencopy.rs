@@ -255,6 +255,39 @@ fn write_pixels_to_buffer(
     Ok(())
 }
 
+// Crops and converts to XRGB while writing, so each pixel is handled once.
+fn write_region_to_buffer(
+    rendered_rgba: &[u8],
+    output_size: Size<i32, Physical>,
+    region: Rectangle<i32, Physical>,
+    buffer: &WlBuffer,
+) -> Result<(), Box<dyn Error>> {
+    let bytes_per_pixel = BYTES_PER_PIXEL as usize;
+    let output_row_length = output_size.w as usize * bytes_per_pixel;
+    let region_row_length = region.size.w as usize * bytes_per_pixel;
+    let region_column_start = region.loc.x as usize * bytes_per_pixel;
+    with_buffer_contents_mut(buffer, |pool, pool_length, buffer_data: BufferData| {
+        // SAFETY: the shm pool stays mapped for this call, as with_buffer_contents_mut promises.
+        let pool = unsafe { std::slice::from_raw_parts_mut(pool, pool_length) };
+        let buffer_bytes = &mut pool[buffer_data.offset as usize..];
+        for row in 0..region.size.h as usize {
+            let source_start =
+                (region.loc.y as usize + row) * output_row_length + region_column_start;
+            let source_row = &rendered_rgba[source_start..source_start + region_row_length];
+            let destination_start = row * buffer_data.stride as usize;
+            let destination_row =
+                &mut buffer_bytes[destination_start..destination_start + region_row_length];
+            let (source_pixels, _) = source_row.as_chunks::<{ BYTES_PER_PIXEL as usize }>();
+            let (destination_pixels, _) =
+                destination_row.as_chunks_mut::<{ BYTES_PER_PIXEL as usize }>();
+            for (destination, source) in destination_pixels.iter_mut().zip(source_pixels) {
+                *destination = [source[2], source[1], source[0], source[3]];
+            }
+        }
+    })?;
+    Ok(())
+}
+
 pub fn render_output_region(
     desktop: &mut Desktop,
     renderer: &mut GlesRenderer,
@@ -266,14 +299,14 @@ pub fn render_output_region(
     let output_size = desktop
         .output_size(output)
         .ok_or("the captured output is gone")?;
-    let rendered_rgba = render_output_rgba(
+    with_rendered_output_rgba(
         desktop,
         renderer,
         output,
         draws_cursor,
         include_panel_pieces,
-    )?;
-    Ok(cropped_xrgb_pixels(&rendered_rgba, output_size, region))
+        |rendered_rgba| cropped_xrgb_pixels(rendered_rgba, output_size, region),
+    )
 }
 
 pub fn render_output_rgba(
@@ -283,6 +316,24 @@ pub fn render_output_rgba(
     draws_cursor: bool,
     include_panel_pieces: bool,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
+    with_rendered_output_rgba(
+        desktop,
+        renderer,
+        output,
+        draws_cursor,
+        include_panel_pieces,
+        <[u8]>::to_vec,
+    )
+}
+
+fn with_rendered_output_rgba<Used>(
+    desktop: &mut Desktop,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+    draws_cursor: bool,
+    include_panel_pieces: bool,
+    use_pixels: impl FnOnce(&[u8]) -> Used,
+) -> Result<Used, Box<dyn Error>> {
     if desktop.desktop_is_hidden() {
         return Err("the desktop is hidden".into());
     }
@@ -296,7 +347,13 @@ pub fn render_output_rgba(
             .filter(|element| draws_cursor || !matches!(element, DesktopElement::Cursor(_)))
             .collect();
 
-    render_elements_to_rgba(renderer, output_size, output_scale(output), &elements)
+    with_rendered_elements_rgba(
+        renderer,
+        output_size,
+        output_scale(output),
+        &elements,
+        use_pixels,
+    )
 }
 
 fn render_elements_to_rgba<RenderedElement>(
@@ -305,6 +362,19 @@ fn render_elements_to_rgba<RenderedElement>(
     scale: smithay::utils::Scale<f64>,
     elements: &[RenderedElement],
 ) -> Result<Vec<u8>, Box<dyn Error>>
+where
+    RenderedElement: smithay::backend::renderer::element::RenderElement<GlesRenderer>,
+{
+    with_rendered_elements_rgba(renderer, output_size, scale, elements, <[u8]>::to_vec)
+}
+
+fn with_rendered_elements_rgba<RenderedElement, Used>(
+    renderer: &mut GlesRenderer,
+    output_size: Size<i32, Physical>,
+    scale: smithay::utils::Scale<f64>,
+    elements: &[RenderedElement],
+    use_pixels: impl FnOnce(&[u8]) -> Used,
+) -> Result<Used, Box<dyn Error>>
 where
     RenderedElement: smithay::backend::renderer::element::RenderElement<GlesRenderer>,
 {
@@ -326,7 +396,7 @@ where
     let whole_output = Rectangle::<i32, Buffer>::from_size(buffer_size);
     let mapping = renderer.copy_framebuffer(&framebuffer, whole_output, Fourcc::Abgr8888)?;
     let rendered = renderer.map_texture(&mapping)?;
-    Ok(rendered.to_vec())
+    Ok(use_pixels(rendered))
 }
 
 fn render_window(
@@ -415,6 +485,26 @@ fn report_copied(copy: &PendingScreencopy) {
     }
 }
 
+fn copy_output_region(
+    desktop: &mut Desktop,
+    renderer: &mut GlesRenderer,
+    copy: &PendingScreencopy,
+) -> Result<(), Box<dyn Error>> {
+    let output_size = desktop
+        .output_size(&copy.output)
+        .ok_or("the captured output is gone")?;
+    with_rendered_output_rgba(
+        desktop,
+        renderer,
+        &copy.output,
+        copy.draws_cursor,
+        true,
+        |rendered_rgba| {
+            write_region_to_buffer(rendered_rgba, output_size, copy.region, &copy.buffer)
+        },
+    )?
+}
+
 pub fn complete_pending_screencopies(
     desktop: &mut Desktop,
     renderer: &mut GlesRenderer,
@@ -432,21 +522,14 @@ pub fn complete_pending_screencopies(
     desktop.pending_screencopies = waiting;
 
     for copy in ready {
-        let rendered = match &copy.only_window {
+        let copied = match &copy.only_window {
             Some(window) => {
-                render_window(desktop, renderer, window, &copy.output, copy.region.size)
+                render_window(desktop, renderer, window, &copy.output, copy.region.size).and_then(
+                    |pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size),
+                )
             }
-            None => render_output_region(
-                desktop,
-                renderer,
-                &copy.output,
-                copy.region,
-                copy.draws_cursor,
-                true,
-            ),
+            None => copy_output_region(desktop, renderer, &copy),
         };
-        let copied = rendered
-            .and_then(|pixels| write_pixels_to_buffer(&pixels, &copy.buffer, copy.region.size));
         match copied {
             Ok(()) => report_copied(&copy),
             Err(copy_error) => {

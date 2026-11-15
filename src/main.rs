@@ -1,5 +1,6 @@
 mod activation;
 mod app_grid;
+mod capture_overlay;
 mod closing;
 mod crash_recovery;
 mod cursor;

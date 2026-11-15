@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 import re
 import shutil
@@ -68,11 +69,9 @@ SAME_ROW_TOLERANCE_PIXELS = 2
 DIALOG_BODY_SAMPLE_RADIUS_PIXELS = 60
 DIALOG_RESIZE_DISTANCE_PIXELS = 40
 SELECTION_COLOR_TOLERANCE = 3
-PREMULTIPLIED_SELECTION_COLOR = (0.05, 0.1375, 0.25, 0.25)
 SCREENSHOT_DIMMING_OPACITY = 0.5
 LIVE_RESIZE_DISTANCE_PIXELS = 40
 CALCULATOR_EQUALS_BUTTON_SAMPLE_INSET = (32, 80)
-COLOR_CHANNEL_MAXIMUM = 255
 DIALOG_REACTION_SETTLE_SECONDS = 1.0
 DOUBLE_CLICK_PRESS_COUNT = 2
 REGION_SCREENSHOT_ON_RIGHT_MONITOR = (MONITOR_WIDTH + 20, 690, MONITOR_WIDTH + 220, 790)
@@ -169,10 +168,10 @@ POLL_INTERVAL_SECONDS = 0.2
 NO_WORKSPACE_CHANGE_SETTLE_SECONDS = 1.0
 KEY_EVENT_GAP_SECONDS = 0.05
 POINTER_MOTIONS_UNTIL_HOST_APPLIES_BOTH_AXES = 2
-CAPTURE_CONTROLS_SCREENSHOT_OFFSET = -110
-CAPTURE_CONTROLS_RECORD_OFFSET = 15
-CAPTURE_CONTROLS_BOTTOM_OFFSET = 80
-CAPTURE_CONTROLS_MARKER_HORIZONTAL_OFFSET = -165
+CAPTURE_KIND_SCREENSHOT = "screenshot"
+CAPTURE_KIND_RECORDING = "recording"
+CAPTURE_SETTINGS_BELOW_HOME = ".config/champ-de-mars/capture.json"
+CAPTURE_CONTROLS_MARKER_HORIZONTAL_OFFSET = -145
 CAPTURE_CONTROLS_MARKER_BOTTOM_OFFSET = 100
 RECORDING_INDICATOR_TOP = 12
 RECORDING_INDICATOR_MINIMUM_RED = 200
@@ -610,21 +609,16 @@ def check_file_dialog_floats(scenario: Scenario, editor: Image.Image) -> None:
     )
 
 
-def check_selection_is_translucent(scenario: Scenario, region: tuple[int, int, int, int]) -> None:
+def check_selection_shows_the_screen(scenario: Scenario, region: tuple[int, int, int, int]) -> None:
     deadline = time.monotonic() + STEP_TIMEOUT_SECONDS
-    red, green, blue, alpha = PREMULTIPLIED_SELECTION_COLOR
-    expected = tuple(
-        round(channel * COLOR_CHANNEL_MAXIMUM + wallpaper * (1 - alpha))
-        for channel, wallpaper in zip((red, green, blue), BACKGROUND_PIXEL)
-    )
     center = center_of(region)
     while True:
         shown = capture_screen(scenario.work_directory).getpixel(center)
-        if all(abs(shown[index] - expected[index]) <= SELECTION_COLOR_TOLERANCE for index in range(3)):
-            print("ok: the screenshot selection tints the screen instead of covering it", flush=True)
+        if all(abs(shown[index] - BACKGROUND_PIXEL[index]) <= SELECTION_COLOR_TOLERANCE for index in range(3)):
+            print("ok: the selected area shows the screen undimmed", flush=True)
             return
         if time.monotonic() > deadline:
-            raise RuntimeError(f"the selection should blend to {expected}, not {shown}")
+            raise RuntimeError(f"the selected area should show {BACKGROUND_PIXEL}, not {shown}")
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
@@ -852,7 +846,10 @@ def check_typing_survives_a_super_chord() -> None:
     print("ok: typing works after Super is held with another modifier", flush=True)
 
 
-def choose_capture_mode(scenario: Scenario, mode_offset: int) -> None:
+def open_capture_toolbar(scenario: Scenario, kind: str) -> None:
+    settings_path = scenario.work_directory / "home" / CAPTURE_SETTINGS_BELOW_HOME
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps({"mode": "selection", "kind": kind, "videoFormat": "mp4"}))
     move_pointer(RIGHT_MONITOR_CENTER)
     press_keys(KEY_LEFT_ALT, KEY_LEFT_SHIFT, KEY_S)
     check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "before choosing a capture mode")
@@ -861,9 +858,6 @@ def choose_capture_mode(scenario: Scenario, mode_offset: int) -> None:
         red, green, blue = screen.getpixel(marker)
         return max(red, green, blue) - min(red, green, blue) <= SELECTION_COLOR_TOLERANCE and red < 100
     scenario.wait_until("capture controls appear over the frozen screen", picker_is_visible)
-    move_pointer((RIGHT_MONITOR_CENTER[0] + mode_offset, HOST_HEIGHT - CAPTURE_CONTROLS_BOTTOM_OFFSET))
-    send_pointer_button("PRESSED")
-    send_pointer_button("RELEASED")
 
 
 def recording_indicator_position(screen: Image.Image) -> tuple[int, int] | None:
@@ -886,16 +880,17 @@ def check_region_recording(scenario: Scenario) -> None:
             time.sleep(RECORDING_SAMPLE_SECONDS)
             if panel.poll() is not None:
                 raise RuntimeError("the panel did not start for the recording indicator check")
-            choose_capture_mode(scenario, CAPTURE_CONTROLS_RECORD_OFFSET)
+            open_capture_toolbar(scenario, CAPTURE_KIND_RECORDING)
             check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while choosing a recording region")
             press_keys(KEY_ESCAPE)
             scenario.wait_until(
                 "cancelling the recording selection unfreezes the screen",
                 lambda screen: all(abs(screen.getpixel(RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR)[index] - BACKGROUND_PIXEL[index]) <= SELECTION_COLOR_TOLERANCE for index in range(3)),
             )
-            choose_capture_mode(scenario, CAPTURE_CONTROLS_RECORD_OFFSET)
+            open_capture_toolbar(scenario, CAPTURE_KIND_RECORDING)
             check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while choosing a recording region again")
             drag_pointer((region[0], region[1]), (region[2], region[3]))
+            press_keys(KEY_RETURN)
             screen = scenario.wait_until("the yellow recording indicator appears in the panel", lambda image: recording_indicator_position(image) is not None)
             time.sleep(RECORDING_SAMPLE_SECONDS)
             move_pointer(recording_indicator_position(screen))
@@ -930,14 +925,15 @@ def check_region_screenshot(scenario: Scenario) -> None:
     screenshot_directory = scenario.work_directory / "home" / "Pictures" / "Screenshots"
     screen = capture_screen(scenario.work_directory)
 
-    choose_capture_mode(scenario, CAPTURE_CONTROLS_SCREENSHOT_OFFSET)
+    open_capture_toolbar(scenario, CAPTURE_KIND_SCREENSHOT)
     move_pointer((region[0], region[1]))
     check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while choosing a region")
     send_pointer_button("PRESSED")
     move_pointer_in_steps((region[0], region[1]), (region[2], region[3]))
-    check_selection_is_translucent(scenario, region)
+    check_selection_shows_the_screen(scenario, region)
     check_outside_selection_is_dimmed(scenario, RIGHT_MONITOR_WALLPAPER_ABOVE_THE_EDITOR, "while dragging a region")
     send_pointer_button("RELEASED")
+    press_keys(KEY_RETURN)
 
     saved_path = wait_for_saved_screenshot(screenshot_directory)
     with Image.open(saved_path) as saved_capture:

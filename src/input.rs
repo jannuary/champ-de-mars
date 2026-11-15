@@ -471,9 +471,12 @@ impl Desktop {
             self.redraw_requested = true;
             return;
         }
-        if !self.capture_picker_open {
-            self.check_hot_spots(location);
-            self.follow_pointer_in_overview(location);
+        match self.capture_picker_open {
+            true => self.follow_pointer_in_capture_overlay(location),
+            false => {
+                self.check_hot_spots(location);
+                self.follow_pointer_in_overview(location);
+            }
         }
     }
 
@@ -544,11 +547,13 @@ impl Desktop {
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
 
+        let is_outside_capture_picker = self
+            .capture_picker_surface_under(pointer.current_location())
+            .is_none();
         if self.capture_picker_open
-            && self
-                .capture_picker_surface_under(pointer.current_location())
-                .is_none()
+            && (is_outside_capture_picker || self.is_dragging_in_capture_overlay())
         {
+            self.press_or_release_in_capture_overlay(button, button_state);
             return;
         }
         if self.is_selecting_region() {

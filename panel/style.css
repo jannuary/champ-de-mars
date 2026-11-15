@@ -311,10 +311,207 @@ window {
   color: @accent_color;
 }
 
-.capture-chooser {
-  background: #242424;
-  border-radius: 22px;
-  padding: 8px;
+.capture-toolbar {
+  min-width: 230px;
+  margin: 10px;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  background: #363636;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+  color: #f2f2f2;
+  font-size: 11px;
+}
+
+.capture-toolbar button,
+.capture-close,
+.capture-result button {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: #f2f2f2;
+}
+
+.capture-toolbar button.capture-mode {
+  min-width: 74px;
+  min-height: 56px;
+  border-radius: 10px;
+  font-weight: 400;
+}
+
+.capture-toolbar button.capture-mode:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.capture-toolbar button.capture-mode.active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.capture-expanded {
+  margin-top: 8px;
+}
+
+.capture-toolbar button.capture-option {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.capture-toolbar button.capture-option:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.capture-toolbar button.capture-option.active {
+  background: #1c71d8;
+}
+
+.capture-row {
+  min-height: 30px;
+}
+
+.capture-row-label {
+  color: #d9d9d9;
+  font-size: 11.5px;
+}
+
+.capture-segments {
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.capture-kinds {
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.capture-toolbar button.capture-segment {
+  min-width: 36px;
+  min-height: 30px;
+  border-radius: 8px;
+}
+
+.capture-toolbar button.capture-text-segment {
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.capture-toolbar button.capture-segment.active {
+  background: #ffffff;
+  color: #1e1e1e;
+}
+
+.capture-controls {
+  margin-top: 10px;
+}
+
+.capture-toolbar button.capture-preview {
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.capture-toolbar button.capture-preview:hover,
+.capture-toolbar button.capture-preview.active {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.capture-preview-icon {
+  margin: 7px 8px;
+}
+
+.capture-toolbar button.capture-shutter {
+  min-width: 44px;
+  min-height: 44px;
+  border: 3px solid rgba(255, 255, 255, 0.4);
+  border-radius: 25px;
+}
+
+.capture-shutter-disc {
+  min-width: 38px;
+  min-height: 38px;
+  margin: 3px;
+  border-radius: 19px;
+  background: #ffffff;
+}
+
+.capture-shutter:hover .capture-shutter-disc {
+  background: #e6e6e6;
+}
+
+.capture-shutter.recording .capture-shutter-disc {
+  background: #e01b24;
+}
+
+.capture-shutter.recording:hover .capture-shutter-disc {
+  background: #c01c28;
+}
+
+button.capture-close {
+  min-width: 20px;
+  min-height: 20px;
+  margin: 2px 2px 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 11px;
+  background: #4a4a4a;
+}
+
+button.capture-close:hover {
+  background: #5e5e5e;
+}
+
+.capture-result {
+  margin: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 12px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+}
+
+.capture-result-badge {
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: #1c71d8;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.capture-result button.capture-result-dismiss {
+  min-width: 22px;
+  min-height: 22px;
+  margin: 6px;
+  border-radius: 11px;
+  background: #363636;
+}
+
+.capture-result button.capture-result-action {
+  min-height: 26px;
+  margin: 8px;
+  padding: 0 12px;
+  border-radius: 13px;
+  background: #363636;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.capture-result button.capture-result-dismiss:hover,
+.capture-result button.capture-result-action:hover {
+  background: #505050;
 }
 
 

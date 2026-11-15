@@ -30,6 +30,7 @@ use smithay::{
 
 use crate::{
     app_grid::is_app_grid,
+    capture_overlay::{SELECTION_HANDLE_DIAMETER, overlay_shapes},
     closing::{ClosingWindow, remember_window_contents},
     cursor::CursorFrame,
     dash::is_dash,
@@ -41,10 +42,7 @@ use crate::{
     panel::{is_panel_piece, maximized_bar_element, style_for_piece},
     pointer_highlight::MAXIMUM_CURSOR_SCALE,
     rounded::{CORNER_RADIUS, RoundedElement, Rounding, compile_rounded_corners, texture_size},
-    screenshot::{
-        DIMMING_COLOR, dimming_rectangles, frozen_image_for, region_being_selected_on,
-        selection_element,
-    },
+    screenshot::{frozen_image_for, selection_element},
     state::Desktop,
     tiling::{
         SpawnAppearance, closing_appearance, miniature_region, rubber_band_frame,
@@ -1136,22 +1134,40 @@ fn frozen_screen_elements(
         .filter(|(layer, _)| layer.namespace() == crate::screenshot::CAPTURE_PICKER_NAMESPACE)
         .collect();
     let picker = layer_elements(desktop, output, renderer, picker_layers, None);
-    let selection = region_being_selected_on(desktop, output)
-        .map(|region| Rectangle::new(region.loc - output_geometry.loc, region.size));
-    let dimming = dimming_rectangles(output_geometry.size, selection)
-        .into_iter()
-        .map(|rectangle| {
-            let buffer = SolidColorBuffer::new(rectangle.size, DIMMING_COLOR);
-            DesktopElement::Solid(SolidColorRenderElement::from_buffer(
-                &buffer,
-                rectangle
-                    .loc
-                    .to_physical_precise_round(output_scale(output)),
-                output_scale(output),
-                FULLY_OPAQUE,
+    let scale = output_scale(output);
+    let shapes = overlay_shapes(desktop, output);
+    let handle_image = desktop.selection_handle_image();
+    let handle_radius = f64::from(SELECTION_HANDLE_DIAMETER) / 2.0;
+    let handles = shapes
+        .handle_centers
+        .iter()
+        .map(|center| {
+            let corner = Point::<f64, Logical>::from((
+                f64::from(center.x) - handle_radius,
+                f64::from(center.y) - handle_radius,
+            ));
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                corner.to_physical(scale),
+                &handle_image,
+                None,
+                None,
+                None,
                 Kind::Unspecified,
-            ))
-        });
+            )
+            .map(DesktopElement::Image)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let solids = shapes.solids.into_iter().map(|(rectangle, color)| {
+        let buffer = SolidColorBuffer::new(rectangle.size, color);
+        DesktopElement::Solid(SolidColorRenderElement::from_buffer(
+            &buffer,
+            rectangle.loc.to_physical_precise_round(scale),
+            scale,
+            FULLY_OPAQUE,
+            Kind::Unspecified,
+        ))
+    });
     let Some(output_size) = desktop.output_size(output) else {
         return Ok(Vec::new());
     };
@@ -1170,8 +1186,8 @@ fn frozen_screen_elements(
         .into_iter()
         .map(DesktopElement::from)
         .chain(picker)
-        .chain(selection_element(desktop, output).map(DesktopElement::Solid))
-        .chain(dimming)
+        .chain(handles)
+        .chain(solids)
         .chain(std::iter::once(DesktopElement::Image(image)))
         .collect())
 }

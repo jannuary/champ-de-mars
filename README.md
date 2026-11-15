@@ -48,7 +48,7 @@ GNOME's custom shortcuts (Settings › Keyboard › View and Customize Shortcuts
 | Mod+Left/Right | Tile it to that half, or a quarter if the half is taken, or back to the mosaic if it's already there |
 | Mod+Up/Down | Maximize it on its own workspace, or restore it. In a quarter, move to the other quarter |
 | Super+Alt+arrows | Swap it with its neighbour (Ctrl+Alt+arrows in a window) |
-| Mod+Shift+S | Freeze the screen and open capture controls: Screenshot copies a region to the clipboard, Record records one. Stop with the yellow panel indicator |
+| Mod+Shift+S | Freeze the screen and open the [capture toolbar](#screenshots-and-recordings) |
 | Mod+Shift+B | Turn the [replay buffer](#replay-buffer) on or off |
 | Mod+Shift+R | Save the replay buffer as a clip |
 | Mod+Shift+Space | Next keyboard layout |
@@ -145,9 +145,37 @@ Idle follows GNOME live:
 
 `idle-inhibit` holds off idle while the app's window is on a shown workspace, as does `org.freedesktop.ScreenSaver` inhibition over D-Bus (needs `gjs`). `org.gnome.SessionManager` requests are ignored. Suspend waits for the screen to blank via a logind delay inhibitor.
 
+## Screenshots and recordings
+
+Mod+Shift+S freezes the screen and opens a toolbar at the bottom (needs `gjs` and Astal, like the panel).
+
+| Control | Effect |
+| --- | --- |
+| Selection, Screen, Window (S, C, W) | What is captured: the dashed area, the display the toolbar is on, or the window you click, which gets a blue frame. Drag anywhere to draw a new area, drag inside it to move it, or drag a corner to resize it. The area is kept for next time |
+| Round button (Return or Space) | Takes the screenshot, or starts the recording when it is red |
+| Camera and video buttons (V) | Switch between screenshot and recording |
+| The three small icons | Show how the settings stand; click them to open the settings |
+| Close button (Escape) | Leaves without capturing |
+
+The settings:
+
+| Setting | Effect |
+| --- | --- |
+| Show Pointer | Screenshots include the pointer, and the frozen screen shows where it was. Recordings always include it |
+| Audio Output, Microphone | Recordings and the [replay buffer](#replay-buffer) get desktop audio, the microphone, or both, each as its own track |
+| Save to Disk | Screenshots go to `Pictures/Screenshots`. When off, they are only copied to the clipboard |
+| Replay Buffer, Replay Length | Turn the replay buffer on or off, and keep 30 seconds, 1 minute or 5 minutes. Changing a setting of a running buffer empties it |
+| Video Format | Recordings are MP4 (H.264 and AAC) or WEBM (VP9 and Opus) |
+
+A screenshot is always copied to the clipboard (`wl-copy`). Its thumbnail then shows in the bottom-right corner for a few seconds: click it to open the picture, or Open Folder to show it in the file manager.
+
+Recordings need `wf-recorder`, `ffmpeg` and, for sound, `pw-record`; they go to `Videos/Screencasts`. Stop one with the yellow indicator in the panel.
+
+The toolbar's own choices are kept in `~/.config/champ-de-mars/capture.json`.
+
 ## Replay buffer
 
-Mod+Shift+B starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went.
+Mod+Shift+B, or Replay Buffer in the capture toolbar's settings, starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went.
 
 - It records the display under the pointer when it starts, and starts again, empty, if that display changes size or goes away.
 - Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
@@ -157,7 +185,7 @@ Mod+Shift+B starts keeping the last minute of one display, with desktop audio, i
 - Audio comes from `pw-record` (`pipewire-utils`): desktop audio as the first track and, if enabled, the microphone as the second. Most players play only the first.
 - An executable `~/.config/champ-de-mars/replay-saved` is run with each saved clip's path.
 
-These are read when the buffer starts:
+These are read when the buffer starts. The length and the two sound settings chosen in the capture toolbar win over them:
 
 | Variable | Effect |
 | --- | --- |
@@ -196,8 +224,9 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - No per-workspace toggles from MosaicWM yet.
 - Miniatures restore on click only, not hover, and don't shrink below 256 px.
 - X11 windows get no title bar, so apps expecting one can only be moved and resized with Mod and the mouse, or the keyboard. On scaled displays they're stretched and blurry.
-- Recordings need `wf-recorder` and `ffmpeg`, go to `Videos/Screencasts` without audio, and use VA-API H.264 when available, otherwise OpenH264.
-- The replay buffer reads every recorded frame back from the GPU and converts it on the CPU before encoding; frames aren't handed to the encoder as dmabufs yet. The VA-API and NVENC encoders weren't tried on hardware, only `libx264`. It has no controls in the panel or capture overlay yet, and clips aren't re-encoded to a constant frame rate or a size limit.
+- MP4 recordings use VA-API H.264 when available, otherwise OpenH264. A recording's sound and picture are lined up by when they arrive, so they can be a fraction of a second apart.
+- The capture toolbar's Screen mode captures the display the toolbar is on, not one you pick. Window mode highlights windows where they are instead of laying them out as thumbnails, and captures what the screen shows there, including anything overlapping the window. There is no Edit button, as there is no editor.
+- The replay buffer reads every recorded frame back from the GPU and converts it on the CPU before encoding; frames aren't handed to the encoder as dmabufs yet. The VA-API and NVENC encoders weren't tried on hardware, only `libx264`. It has no indicator or menu in the panel yet, and clips aren't re-encoded to a constant frame rate or a size limit.
 - Input method candidate popups can't be clicked and aren't kept on screen.
 - In a window, a locked pointer reports motion but can't hold the host's cursor still, since the host only reports positions.
 
@@ -287,7 +316,9 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] Screen sharing through the portal
 - [x] Replay buffer of the last minute, saved as MP4 on a key press
 - [ ] Replay buffer without reading frames back from the GPU
-- [ ] Replay buffer controls in the capture overlay and the panel
+- [x] Capture toolbar with area, display and window modes, for screenshots and recordings with sound
+- [x] Replay buffer controls in the capture toolbar
+- [ ] Replay buffer indicator in the panel
 
 ## Test
 

@@ -69,6 +69,12 @@ const BYTES_PER_PIXEL: usize = 4;
 const BLACK: u8 = 0;
 
 const WAS_ON_FILE_NAME: &str = "replay-buffer-on";
+const STORED_SETTINGS_FILE_NAME: &str = "replay-settings";
+const LENGTH_SETTING: &str = "replay-length";
+const DESKTOP_AUDIO_SETTING: &str = "audio";
+const MICROPHONE_SETTING: &str = "microphone";
+const ON_WORD: &str = "on";
+const OFF_WORD: &str = "off";
 const CLIP_DIRECTORY_NAME: &str = "Replays";
 const FALLBACK_VIDEOS_DIRECTORY_BELOW_HOME: &str = "Videos";
 const USER_DIRECTORIES_FILE_BELOW_HOME: &str = ".config/user-dirs.dirs";
@@ -120,8 +126,61 @@ impl ReplaySettings {
         }
     }
 
+    // What the capture picker last chose wins over the environment.
+    fn load() -> Self {
+        let mut settings = Self::from_environment();
+        for (setting, value) in stored_settings() {
+            match setting.as_str() {
+                LENGTH_SETTING => {
+                    if let Some(seconds) = value.parse().ok().filter(|seconds| *seconds > 0) {
+                        settings.length = Duration::from_secs(seconds);
+                    }
+                }
+                DESKTOP_AUDIO_SETTING => settings.records_desktop_audio = value == ON_WORD,
+                MICROPHONE_SETTING => settings.records_microphone = value == ON_WORD,
+                _ => {}
+            }
+        }
+        settings
+    }
+
     fn frame_interval(&self) -> Duration {
         Duration::from_secs(1) / self.frames_per_second
+    }
+}
+
+fn stored_settings_file() -> PathBuf {
+    state_directory().join(STORED_SETTINGS_FILE_NAME)
+}
+
+fn stored_settings() -> Vec<(String, String)> {
+    std::fs::read_to_string(stored_settings_file())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(setting, value)| (setting.to_string(), value.to_string()))
+        .collect()
+}
+
+fn store_setting(setting: &str, value: &str) {
+    let mut settings = stored_settings();
+    settings.retain(|(stored_setting, _)| stored_setting != setting);
+    settings.push((setting.to_string(), value.to_string()));
+    let lines: String = settings
+        .iter()
+        .map(|(setting, value)| format!("{setting} {value}\n"))
+        .collect();
+    let stored = std::fs::create_dir_all(state_directory())
+        .and_then(|()| std::fs::write(stored_settings_file(), lines));
+    if let Err(error) = stored {
+        tracing::warn!("failed to keep the replay setting {setting}: {error}");
+    }
+}
+
+fn on_or_off(is_on: bool) -> &'static str {
+    match is_on {
+        true => ON_WORD,
+        false => OFF_WORD,
     }
 }
 
@@ -197,7 +256,7 @@ pub struct ReplayBuffer {
 
 impl ReplayBuffer {
     fn start(output: Output, output_size: Size<i32, Physical>) -> Self {
-        let settings = ReplaySettings::from_environment();
+        let settings = ReplaySettings::load();
         let shared = Arc::new(Shared {
             started_at: Instant::now(),
             ring: Mutex::new(PacketRing::new(settings.length.as_micros() as i64)),
@@ -611,6 +670,44 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    pub fn set_replay_buffer_on(&mut self, is_on: bool) {
+        if is_on != self.replay.is_some() {
+            self.toggle_replay_buffer();
+        }
+    }
+
+    // A changed setting starts the buffer again, empty, since its encoders are already set up.
+    pub fn change_replay_setting(&mut self, setting: &str, value: &str) {
+        let is_unchanged = stored_settings()
+            .iter()
+            .any(|(stored_setting, stored_value)| {
+                stored_setting == setting && stored_value == value
+            });
+        if is_unchanged {
+            return;
+        }
+        store_setting(setting, value);
+        if self.replay.take().is_some() {
+            self.start_replay_buffer();
+        }
+    }
+
+    pub fn replay_state_lines(&self) -> Vec<String> {
+        let settings = ReplaySettings::load();
+        vec![
+            format!("replay {}", on_or_off(self.replay.is_some())),
+            format!("{LENGTH_SETTING} {}", settings.length.as_secs()),
+            format!(
+                "{DESKTOP_AUDIO_SETTING} {}",
+                on_or_off(settings.records_desktop_audio)
+            ),
+            format!(
+                "{MICROPHONE_SETTING} {}",
+                on_or_off(settings.records_microphone)
+            ),
+        ]
     }
 
     pub fn save_replay(&mut self) {

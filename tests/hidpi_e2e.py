@@ -48,20 +48,13 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
         lambda screen: desktop.difference_ratio(screen.crop(desktop.LEFT_MONITOR), expected_frozen)
         <= FROZEN_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
     )
-    desktop.move_pointer(
-        (
-            desktop.RIGHT_MONITOR_CENTER[0] + desktop.CAPTURE_CONTROLS_SCREENSHOT_OFFSET * DISPLAY_SCALE,
-            desktop.HOST_HEIGHT - desktop.CAPTURE_CONTROLS_BOTTOM_OFFSET * DISPLAY_SCALE,
-        )
-    )
-    desktop.send_pointer_button("PRESSED")
-    desktop.send_pointer_button("RELEASED")
 
     region = REGION_ON_THE_CALCULATOR
     desktop.move_pointer((region[0], region[1]))
     desktop.send_pointer_button("PRESSED")
     desktop.move_pointer_in_steps((region[0], region[1]), (region[2], region[3]))
     desktop.send_pointer_button("RELEASED")
+    desktop.press_keys(desktop.KEY_RETURN)
     saved_path = desktop.wait_for_saved_screenshot(screenshot_directory)
     with Image.open(saved_path) as saved_capture:
         saved = saved_capture.convert("RGB")

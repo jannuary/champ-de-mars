@@ -187,7 +187,6 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
         starts_graphical_session: matches!(launch_options.backend_kind, BackendKind::Session),
     });
     desktop.start_xwayland();
-    desktop.start_dash();
     desktop.start_replay_buffer_if_it_was_on();
     let loop_handle = event_loop.handle();
     if let Some(open_apps_file) = launch_options.open_apps_file {

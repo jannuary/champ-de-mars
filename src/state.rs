@@ -380,6 +380,7 @@ impl Desktop {
         let Some(startup) = self.pending_startup.take() else {
             return;
         };
+        self.start_dash();
         if startup.starts_graphical_session {
             graphical_session::start(&self.socket_name, self.x_display, &self.cursor_theme);
         }

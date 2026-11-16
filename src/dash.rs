@@ -159,6 +159,9 @@ impl Desktop {
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
+        if let Some(display_number) = self.x_display {
+            dash_command.env("DISPLAY", format!(":{display_number}"));
+        }
         end_with_the_compositor(&mut dash_command);
         let mut dash_process = match dash_command.spawn() {
             Ok(dash_process) => dash_process,

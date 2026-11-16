@@ -4,8 +4,8 @@ use smithay::utils::{Logical, Point};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(10);
 const HISTORY_DURATION: Duration = Duration::from_millis(500);
-const MINIMUM_TURNING_DEGREES: f64 = 500.0;
-const MINIMUM_PEAK_SPEED_PIXELS_PER_SECOND: f64 = 1500.0;
+const MINIMUM_TURNING_DEGREES: f64 = 900.0;
+const MINIMUM_PEAK_SPEED_PIXELS_PER_SECOND: f64 = 2500.0;
 const GROW_DURATION: Duration = Duration::from_millis(350);
 const SHRINK_DURATION: Duration = Duration::from_millis(250);
 pub const MAXIMUM_CURSOR_SCALE: f64 = 3.0;

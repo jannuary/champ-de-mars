@@ -177,32 +177,23 @@ window {
   background: mix(@accent_bg_color, #ffffff, 0.22);
 }
 
-.quick-slider .icon-button {
-  padding: 6px;
-}
-
-.quick-slider .slider-bin {
-  padding: 6px;
-  border-radius: 999px;
-}
-
 .quick-slider scale {
-  min-height: 16px;
+  min-height: 40px;
   padding: 0;
   margin: 0;
 }
 
 .quick-slider scale trough {
-  min-height: 4px;
+  min-height: 40px;
   border: none;
   border-radius: 999px;
   outline: none;
-  background: rgba(255, 255, 255, 0.1);
+  background: #48484c;
   box-shadow: none;
 }
 
 .quick-slider scale highlight {
-  min-height: 4px;
+  min-height: 40px;
   margin: 0;
   border: none;
   border-radius: 999px;
@@ -211,17 +202,34 @@ window {
 }
 
 .quick-slider scale slider {
-  min-width: 16px;
-  min-height: 16px;
-  margin: -6px;
+  min-width: 2px;
+  min-height: 2px;
+  margin: 0;
+  opacity: 0;
+}
+
+.quick-slider scale:hover trough {
+  background: #525257;
+}
+
+.quick-slider scale:hover highlight {
+  background: mix(@accent_bg_color, #ffffff, 0.08);
+}
+
+.slider-icon {
+  min-width: 0;
+  min-height: 0;
+  margin-left: 4px;
+  padding: 8px;
   border: none;
   border-radius: 999px;
-  background: #e8e8e8;
+  background: transparent;
+  color: #ffffff;
   box-shadow: none;
 }
 
-.quick-slider scale:hover slider {
-  background: #ffffff;
+.slider-icon:hover {
+  background: rgba(255, 255, 255, 0.15);
 }
 
 .quick-toggle-menu {

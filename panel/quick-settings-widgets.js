@@ -8,7 +8,7 @@ const MENU_HEADER_ICON_SIZE_PIXELS = 24;
 const QUICK_SETTINGS_COLUMN_COUNT = 2;
 const GRID_SPACING_PIXELS = 12;
 const TOGGLE_CONTENT_SPACING_PIXELS = 9;
-const SLIDER_SPACING_PIXELS = 6;
+const SLIDER_HEIGHT_PIXELS = 40;
 const MENU_ITEM_SPACING_PIXELS = 12;
 
 function setChecked(widget, checked) {
@@ -281,21 +281,20 @@ export const QuickSlider = GObject.registerClass({
     Signals: {
         'icon-clicked': {},
     },
-}, class QuickSlider extends Gtk.Box {
+}, class QuickSlider extends Gtk.Overlay {
     constructor({ iconName, iconReactive = false, iconLabel = '', accessibleName }) {
-        super({ css_classes: ['quick-slider'], spacing: SLIDER_SPACING_PIXELS });
-        this._icon = new Gtk.Image({ icon_name: iconName, pixel_size: ICON_SIZE_PIXELS });
-        this._iconButton = new Gtk.Button({ child: this._icon, css_classes: ['icon-button', 'flat'], can_target: iconReactive, can_focus: iconReactive });
-        labelAccessibly(this._iconButton, iconLabel);
-        this._iconButton.connect('clicked', () => this.emit('icon-clicked'));
-        this.append(this._iconButton);
+        super({ css_classes: ['quick-slider'] });
         this.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.01);
         this.slider.set_draw_value(false);
         this.slider.set_hexpand(true);
+        this.slider.set_size_request(-1, SLIDER_HEIGHT_PIXELS);
         labelAccessibly(this.slider, accessibleName);
-        const sliderBin = new Gtk.Box({ css_classes: ['slider-bin'], hexpand: true, valign: Gtk.Align.CENTER });
-        sliderBin.append(this.slider);
-        this.append(sliderBin);
+        this.set_child(this.slider);
+        this._icon = new Gtk.Image({ icon_name: iconName, pixel_size: ICON_SIZE_PIXELS });
+        this._iconButton = new Gtk.Button({ child: this._icon, css_classes: ['slider-icon'], halign: Gtk.Align.START, valign: Gtk.Align.CENTER, can_target: iconReactive, can_focus: iconReactive });
+        labelAccessibly(this._iconButton, iconLabel);
+        this._iconButton.connect('clicked', () => this.emit('icon-clicked'));
+        this.add_overlay(this._iconButton);
     }
 
     set iconName(iconName) {

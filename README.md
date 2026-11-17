@@ -113,7 +113,7 @@ Layer surfaces with a namespace starting `champ-de-mars-panel` sit above windows
 - Over windows, the pieces have no background and pick white or black text from the backdrop brightness, sampled about twice a second.
 - With a maximized window, the monitor gets a 32 px black bar and the window starts below it.
 
-The left piece shows a dot per workspace, read through `ext-workspace` via `champ-de-mars-workspaces`, which prints one line per monitor and switches with `champ-de-mars-workspaces activate OUTPUT INDEX`. The right piece shows keyboard layout, Bluetooth, network, speaker, battery, notification count and clock; scroll it for volume, hover or click it for quick settings and notifications. Quick settings follow GNOME Shell's layout, widgets and dark style, in GNOME's accent colour: a top row with battery, Settings, lock and a power menu (Suspend, Restart, Power Off, Log Out), then volume, brightness with `brightnessctl`, and toggles for wired, Wi-Fi, Bluetooth, power mode, Night Light, Dark Style and Airplane Mode. The arrow on a toggle opens its menu below it and dims the rest. Media and notifications follow. Every notification is shown while they all fit on screen; otherwise one is shown with a button for the rest, which shrinks the settings to a row of icons and lets the list fill the screen until they fit again.
+The left piece shows a dot per workspace, read through `ext-workspace` via `champ-de-mars-workspaces`, which prints one line per monitor and switches with `champ-de-mars-workspaces activate OUTPUT INDEX`. The right piece shows a white replay icon while the [replay buffer](#replay-buffer) is on, keyboard layout, Bluetooth, network, speaker, battery, notification count and clock; scroll it for volume, hover or click it for quick settings and notifications. Quick settings follow GNOME Shell's layout, widgets and dark style, in GNOME's accent colour: a top row with battery, Settings, lock and a power menu (Suspend, Restart, Power Off, Log Out), then volume, brightness with `brightnessctl`, and toggles for wired, Wi-Fi, Bluetooth, power mode, Night Light, Dark Style and Airplane Mode. The arrow on a toggle opens its menu below it and dims the rest. Media and notifications follow. Every notification is shown while they all fit on screen; otherwise one is shown with a button for the rest, which shrinks the settings to a row of icons and lets the list fill the screen until they fit again.
 
 Build Astal into `~/.local` (or set `ASTAL_PREFIX`) and start the panel with `panel/run.sh`. It uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl`, and `ffmpeg` for album art from local files. It serves desktop notifications if no other daemon does, keeping them until dismissed. When a monitor is added or removed, the dash and app grid are rebuilt for the new set, and the panel exits so that its systemd unit (`panel/champ-de-mars-panel.service`) starts it again on every monitor; that restart forgets kept notifications.
 
@@ -318,7 +318,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [ ] Replay buffer without reading frames back from the GPU
 - [x] Capture toolbar with area, display and window modes, for screenshots and recordings with sound
 - [x] Replay buffer controls in the capture toolbar
-- [ ] Replay buffer indicator in the panel
+- [x] Replay buffer indicator in the panel
 
 ## Test
 
@@ -339,6 +339,7 @@ python3 tests/nested_e2e.py
 | `--pointer-jiggle` | Shaking the pointer enlarges the cursor and it shrinks back afterwards |
 | `--crash-recovery` | Restart with the open apps, and the logged reason |
 | `--popup-grab` | Killing an app with its menu open leaves the compositor working |
+| `--replay-indicator` | The panel's replay icon appearing and going with the replay buffer |
 | `--quick-settings` | Notifications beside the full settings while they fit, the collapse once they don't and the return when they fit again, a toggle menu dimming the rest |
 | `--app-grid` | Opening the grid from the dash and Mod+A, turning pages by scrolling, a folder, Escape, launching |
 | `--overview-windows` | Per-window icons, the close button, dragging to the empty workspace |

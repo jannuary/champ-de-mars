@@ -73,9 +73,9 @@ const BLACK: u8 = 0;
 const WAS_ON_FILE_NAME: &str = "replay-buffer-on";
 const REPLAY_BUFFER_STATE_SUFFIX: &str = "replay-buffer";
 const STORED_SETTINGS_FILE_NAME: &str = "replay-settings";
-const LENGTH_SETTING: &str = "replay-length";
-const DESKTOP_AUDIO_SETTING: &str = "audio";
-const MICROPHONE_SETTING: &str = "microphone";
+pub const LENGTH_SETTING: &str = "replay-length";
+pub const DESKTOP_AUDIO_SETTING: &str = "audio";
+pub const MICROPHONE_SETTING: &str = "microphone";
 const ON_WORD: &str = "on";
 const OFF_WORD: &str = "off";
 const CLIP_DIRECTORY_NAME: &str = "Replays";
@@ -129,7 +129,7 @@ impl ReplaySettings {
         }
     }
 
-    // What the capture picker last chose wins over the environment.
+    // What quick settings last chose wins over the environment.
     fn load() -> Self {
         let mut settings = Self::from_environment();
         for (setting, value) in stored_settings() {
@@ -780,8 +780,8 @@ impl Desktop {
         let Some(path) = self.runtime_state_path(REPLAY_BUFFER_STATE_SUFFIX) else {
             return;
         };
-        if let Err(write_error) = std::fs::write(&path, on_or_off(is_on)) {
-            tracing::warn!("failed to publish whether Instant Replay is on: {write_error}");
+        if let Err(write_error) = std::fs::write(&path, self.replay_state_text()) {
+            tracing::warn!("failed to publish how Instant Replay stands: {write_error}");
         }
     }
 
@@ -802,25 +802,21 @@ impl Desktop {
             return;
         }
         store_setting(setting, value);
+        self.published_replay_buffer_state = None;
         if self.replay.take().is_some() {
             self.start_replay_buffer();
         }
     }
 
-    pub fn replay_state_lines(&self) -> Vec<String> {
+    fn replay_state_text(&self) -> String {
         let settings = ReplaySettings::load();
-        vec![
-            format!("replay {}", on_or_off(self.replay.is_some())),
-            format!("{LENGTH_SETTING} {}", settings.length.as_secs()),
-            format!(
-                "{DESKTOP_AUDIO_SETTING} {}",
-                on_or_off(settings.records_desktop_audio)
-            ),
-            format!(
-                "{MICROPHONE_SETTING} {}",
-                on_or_off(settings.records_microphone)
-            ),
-        ]
+        format!(
+            "replay {}\n{LENGTH_SETTING} {}\n{DESKTOP_AUDIO_SETTING} {}\n{MICROPHONE_SETTING} {}\n",
+            on_or_off(self.replay.is_some()),
+            settings.length.as_secs(),
+            on_or_off(settings.records_desktop_audio),
+            on_or_off(settings.records_microphone),
+        )
     }
 
     pub fn save_replay(&mut self) {

@@ -226,7 +226,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - X11 windows get no title bar, so apps expecting one can only be moved and resized with Mod and the mouse, or the keyboard. On scaled displays they're stretched and blurry.
 - MP4 recordings use VA-API H.264 when available, otherwise OpenH264. A recording's sound and picture are lined up by when they arrive, so they can be a fraction of a second apart.
 - The capture toolbar's Screen mode captures the display the toolbar is on, not one you pick. Window mode highlights windows where they are instead of laying them out as thumbnails, and captures what the screen shows there, including anything overlapping the window. There is no Edit button, as there is no editor.
-- With `h264_vaapi` Instant Replay renders each frame into a dmabuf and converts it on the GPU, with no readback. The other encoders still read every frame back and convert it on the CPU. The VA-API path has run on an AMD RX 460; the NVENC one hasn't been run on hardware. VA-API uses the render node in `CHAMP_DE_MARS_VAAPI_DEVICE`, `/dev/dri/renderD128` by default, for both the buffers and the encoder. Clips aren't re-encoded to a constant frame rate or a size limit.
+- With `h264_vaapi` Instant Replay renders each frame into a dmabuf and converts it on the GPU, with no readback. `h264_nvenc` and the software encoders still read every frame back and convert it on the CPU. The VA-API path has run on an AMD RX 460. VA-API uses the render node in `CHAMP_DE_MARS_VAAPI_DEVICE`, `/dev/dri/renderD128` by default, for both the buffers and the encoder. Clips aren't re-encoded to a constant frame rate or a size limit.
 - Input method candidate popups can't be clicked and aren't kept on screen.
 - In a window, a locked pointer reports motion but can't hold the host's cursor still, since the host only reports positions.
 
@@ -315,7 +315,8 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] `ext-image-copy-capture` for displays and single windows into shared memory. The cursor can be painted in, but not captured alone
 - [x] Screen sharing through the portal
 - [x] Instant Replay of the last minute, saved as MP4 on a key press
-- [ ] Instant Replay without reading frames back from the GPU
+- [x] Instant Replay without reading frames back from the GPU, with VA-API
+- [ ] The same for NVENC
 - [x] Capture toolbar with area, display and window modes, for screenshots and recordings with sound
 - [x] Instant Replay controls in the capture toolbar
 - [x] Instant Replay toggle in quick settings

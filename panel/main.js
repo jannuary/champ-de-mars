@@ -41,6 +41,30 @@ const VOLUME_LOW_LEVEL = 0.33;
 const VOLUME_HIGH_LEVEL = 0.66;
 const WORKSPACE_HELPER = GLib.getenv('CHAMP_DE_MARS_WORKSPACES') ?? 'champ-de-mars-workspaces';
 const STYLE_PATH = GLib.build_filenamev([GLib.path_get_dirname(import.meta.url.replace('file://', '')), 'style.css']);
+const ACCENT_FOREGROUND = '#ffffff';
+const ACCENT_BACKGROUNDS = {
+    blue: '#3584e4',
+    teal: '#2190a4',
+    green: '#3a944a',
+    yellow: '#c88800',
+    orange: '#ed5b00',
+    red: '#e62d42',
+    pink: '#d56199',
+    purple: '#9141ac',
+    slate: '#6f8396',
+};
+
+function followAccentColor(display) {
+    const interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    const provider = new Gtk.CssProvider();
+    const load = () => {
+        const background = ACCENT_BACKGROUNDS[interfaceSettings.get_string('accent-color')] ?? ACCENT_BACKGROUNDS.blue;
+        provider.load_from_string(`@define-color accent_bg_color ${background};\n@define-color accent_fg_color ${ACCENT_FOREGROUND};\n`);
+    };
+    load();
+    interfaceSettings.connect('changed::accent-color', load);
+    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
 
 const application = new Gtk.Application({ application_id: APPLICATION_ID });
 const network = AstalNetwork.get_default();
@@ -355,6 +379,7 @@ application.connect('activate', () => {
     });
     watchWorkspaces();
     Gdk.Display.get_default().get_monitors().connect('items-changed', () => System.exit(EXIT_STATUS_SYSTEMD_RESTARTS_THE_PANEL_AFTER));
+    followAccentColor(Gdk.Display.get_default());
     const provider = new Gtk.CssProvider();
     provider.load_from_path(STYLE_PATH);
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);

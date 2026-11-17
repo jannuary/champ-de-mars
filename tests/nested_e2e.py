@@ -2073,6 +2073,8 @@ command='{EDITOR_COMMAND}'
                 from pointer_jiggle_e2e import run_scenario as scenario_runner
             if "--popup-grab" in sys.argv:
                 from popup_grab_e2e import run_scenario as scenario_runner
+            if "--quick-settings" in sys.argv:
+                from quick_settings_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)

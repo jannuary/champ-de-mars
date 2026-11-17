@@ -297,6 +297,14 @@ window {
   min-height: 0;
 }
 
+.quick-settings scrolledwindow undershoot.top {
+  background: linear-gradient(to bottom, #36363a, rgba(54, 54, 58, 0));
+}
+
+.quick-settings scrolledwindow undershoot.bottom {
+  background: linear-gradient(to top, #36363a, rgba(54, 54, 58, 0));
+}
+
 .message {
   padding: 6px;
   border-radius: 18px;

@@ -32,6 +32,7 @@ mod output_scale;
 mod overview;
 mod overview_drag;
 mod panel;
+mod panel_requests;
 mod pointer_constraints;
 mod pointer_highlight;
 mod presentation;
@@ -198,6 +199,7 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     wallpaper::load_wallpaper_in_background(&loop_handle);
     idle::watch_idle_settings(&loop_handle);
     dbus_idle_inhibit::listen_for_apps_inhibiting_idle_over_dbus(&loop_handle);
+    panel_requests::listen_for_panel_requests(&loop_handle, &desktop);
     gnome_display_settings::serve_gnome_display_settings(&loop_handle, &mut desktop);
     input_settings::watch_input_settings(&loop_handle);
     idle::watch_for_idle_and_dead_lockers(&loop_handle);

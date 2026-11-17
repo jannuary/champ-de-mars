@@ -17,6 +17,7 @@ const REQUESTS_SUFFIX: &str = "requests";
 const OWNER_ONLY_MODE: libc::mode_t = 0o600;
 const REPLAY_ON_REQUEST: &str = "replay on";
 const REPLAY_OFF_REQUEST: &str = "replay off";
+const SCREENSHOT_REQUEST: &str = "screenshot";
 
 fn make_fresh_fifo(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
@@ -82,6 +83,7 @@ impl Desktop {
         match request {
             REPLAY_ON_REQUEST => self.set_replay_buffer_on(true),
             REPLAY_OFF_REQUEST => self.set_replay_buffer_on(false),
+            SCREENSHOT_REQUEST => self.open_capture_controls(),
             _ => tracing::warn!("the panel asked for something unknown: {request}"),
         }
     }

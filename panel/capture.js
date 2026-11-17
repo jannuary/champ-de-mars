@@ -40,7 +40,6 @@ const ICON_SHAPES = {
     microphone: '<rect x="6" y="1.5" width="4" height="8" rx="2"/><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5v2"/>',
     microphoneOff: '<rect x="6" y="1.5" width="4" height="8" rx="2"/><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5v2M2.5 2.5l11 11"/>',
     saveToDisk: '<path d="M8 2.5v7M5 7l3 3 3-3M3 13h10"/>',
-    replay: '<path d="M2.5 8a5.5 5.5 0 1 0 1.7-4"/><path d="M2.5 2.5v3h3M8 5v3.2l2 1.3"/>',
     screenshot: '<path d="M2 5h2.6l1-1.5h4.8L11.4 5H14v7.5H2z"/><circle cx="8" cy="8.7" r="2.2"/>',
     recording: '<rect x="1.5" y="4" width="8.5" height="8" rx="1.5"/><path d="M10 7.2l4.5-2.2v6l-4.5-2.2z"/>',
     close: '<path d="M4 4l8 8M12 4l-8 8"/>',
@@ -53,13 +52,10 @@ const MODES = [
     { name: 'window', label: 'Window', key: Gdk.KEY_w },
 ];
 const VIDEO_FORMATS = [{ value: 'webm', label: 'WEBM' }, { value: 'mp4', label: 'MP4' }];
-const REPLAY_LENGTHS = [{ value: 30, label: '30 s' }, { value: 60, label: '1 min' }, { value: 300, label: '5 min' }];
-const DEFAULT_SETTINGS = { mode: 'selection', kind: 'screenshot', pointer: true, saveToDisk: true, videoFormat: 'mp4' };
+const DEFAULT_SETTINGS = { mode: 'selection', kind: 'screenshot', pointer: true, audio: true, microphone: false, saveToDisk: true, videoFormat: 'mp4' };
 
 const application = new Gtk.Application({ application_id: APPLICATION_ID, flags: Gio.ApplicationFlags.NON_UNIQUE });
 const settings = loadSettings();
-// Instant Replay and its sound belong to the compositor, which says how they stand when the picker opens.
-const replay = { on: false, length: 60, audio: true, microphone: false };
 const refreshers = [];
 let toolbar = null;
 let result = null;
@@ -157,8 +153,8 @@ function settingsPreview(revealer) {
     const content = new Gtk.Box({ spacing: 2 });
     [
         () => ['pointer', settings.pointer],
-        () => ['audio', replay.audio],
-        () => [replay.microphone ? 'microphone' : 'microphoneOff', replay.microphone],
+        () => ['audio', settings.audio],
+        () => [settings.microphone ? 'microphone' : 'microphoneOff', settings.microphone],
     ].forEach((describe) => {
         const slot = new Gtk.Image({ pixel_size: 16, css_classes: ['capture-preview-icon'], halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER });
         content.append(slot);
@@ -240,33 +236,25 @@ function expandedSettings() {
         saveSettings();
         tellCompositor(`pointer ${onOrOff(isOn)}`);
     }), 0, 0, 1, 1);
-    options.attach(optionButton('audio', 'Audio Output', () => replay.audio, (isOn) => {
-        replay.audio = isOn;
-        tellCompositor(`audio ${onOrOff(isOn)}`);
+    options.attach(optionButton('audio', 'Audio Output', () => settings.audio, (isOn) => {
+        settings.audio = isOn;
+        saveSettings();
     }), 1, 0, 1, 1);
-    options.attach(optionButton('microphoneOff', 'Microphone', () => replay.microphone, (isOn) => {
-        replay.microphone = isOn;
-        tellCompositor(`microphone ${onOrOff(isOn)}`);
+    options.attach(optionButton('microphoneOff', 'Microphone', () => settings.microphone, (isOn) => {
+        settings.microphone = isOn;
+        saveSettings();
     }), 0, 1, 1, 1);
     options.attach(optionButton('saveToDisk', 'Save to Disk', () => settings.saveToDisk, (isOn) => {
         settings.saveToDisk = isOn;
         saveSettings();
         tellCompositor(`save ${onOrOff(isOn)}`);
     }), 1, 1, 1, 1);
-    options.attach(optionButton('replay', 'Instant Replay', () => replay.on, (isOn) => {
-        replay.on = isOn;
-        tellCompositor(`replay ${onOrOff(isOn)}`);
-    }), 0, 2, 2, 1);
 
     const content = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ['capture-expanded'] });
     content.append(options);
     content.append(segmentedRow('Video Format', VIDEO_FORMATS, () => settings.videoFormat, (format) => {
         settings.videoFormat = format;
         saveSettings();
-    }));
-    content.append(segmentedRow('Replay Length', REPLAY_LENGTHS, () => replay.length, (seconds) => {
-        replay.length = seconds;
-        tellCompositor(`replay-length ${seconds}`);
     }));
     return new Gtk.Revealer({ child: content, transition_type: Gtk.RevealerTransitionType.SLIDE_UP, reveal_child: false });
 }
@@ -483,7 +471,7 @@ function startRecording(geometry) {
     }
     try {
         const recorderScript = GLib.build_filenamev([PANEL_DIRECTORY, 'record-screen.sh']);
-        recorder = Gio.Subprocess.new([recorderScript, geometry, recordingPath, program, onOrOff(replay.audio), onOrOff(replay.microphone)],
+        recorder = Gio.Subprocess.new([recorderScript, geometry, recordingPath, program, onOrOff(settings.audio), onOrOff(settings.microphone)],
             Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
     } catch (error) {
         notify('Screen recording failed', error.message);
@@ -512,11 +500,7 @@ function doWhatCompositorSaid(line) {
     const separator = line.indexOf(' ');
     const word = separator < 0 ? line : line.slice(0, separator);
     const rest = separator < 0 ? '' : line.slice(separator + 1);
-    if (word === 'replay') replay.on = rest === 'on';
-    else if (word === 'replay-length') replay.length = Number(rest);
-    else if (word === 'audio') replay.audio = rest === 'on';
-    else if (word === 'microphone') replay.microphone = rest === 'on';
-    else if (word === 'saved') showResult(rest, false);
+    if (word === 'saved') showResult(rest, false);
     else if (word === 'copied') showResult(rest, true);
     else if (word === 'record') startRecording(rest);
     else if (word === 'failed') application.quit();

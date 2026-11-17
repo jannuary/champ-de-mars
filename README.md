@@ -162,9 +162,8 @@ The settings:
 | Setting | Effect |
 | --- | --- |
 | Show Pointer | Screenshots include the pointer, and the frozen screen shows where it was. Recordings always include it |
-| Audio Output, Microphone | Recordings and [Instant Replay](#instant-replay) get desktop audio, the microphone, or both, each as its own track |
+| Audio Output, Microphone | Recordings get desktop audio, the microphone, or both, each as its own track. [Instant Replay](#instant-replay) has its own, in quick settings |
 | Save to Disk | Screenshots go to `Pictures/Screenshots`. When off, they are only copied to the clipboard |
-| Instant Replay, Replay Length | Turn Instant Replay on or off, and keep 30 seconds, 1 minute or 5 minutes. Changing a setting while Instant Replay is on empties it |
 | Video Format | Recordings are MP4 (H.264 and AAC) or WEBM (VP9 and Opus) |
 
 A screenshot is always copied to the clipboard (`wl-copy`). Its thumbnail then shows in the bottom-right corner for a few seconds: click it to open the picture, or Open Folder to show it in the file manager.

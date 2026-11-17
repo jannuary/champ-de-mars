@@ -390,10 +390,6 @@ impl Desktop {
             ("save", _) => self.capture.saves_to_disk = is_switched_on,
             ("shoot", SCREENSHOT_WORD) => self.take_screenshot_of_captured_area(),
             ("shoot", RECORDING_WORD) => self.record_captured_area(),
-            ("replay", _) => self.set_replay_buffer_on(is_switched_on),
-            ("replay-length" | "audio" | "microphone", _) => {
-                self.change_replay_setting(request, argument)
-            }
             _ => tracing::warn!("the capture picker asked for something unknown: {line}"),
         }
         self.redraw_requested = true;

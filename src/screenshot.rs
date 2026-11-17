@@ -320,9 +320,6 @@ impl Desktop {
             }
             let _ = child.wait();
         });
-        for line in self.replay_state_lines() {
-            self.tell_capture_picker(&line);
-        }
     }
 
     pub fn is_selecting_region(&self) -> bool {

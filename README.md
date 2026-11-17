@@ -113,7 +113,7 @@ Layer surfaces with a namespace starting `champ-de-mars-panel` sit above windows
 - Over windows, the pieces have no background and pick white or black text from the backdrop brightness, sampled about twice a second.
 - With a maximized window, the monitor gets a 32 px black bar and the window starts below it.
 
-The left piece shows a dot per workspace, read through `ext-workspace` via `champ-de-mars-workspaces`, which prints one line per monitor and switches with `champ-de-mars-workspaces activate OUTPUT INDEX`. The right piece shows keyboard layout, Bluetooth, network, speaker, battery, notification count and clock; scroll it for volume, hover or click it for quick settings and notifications. Quick settings follow GNOME Shell's layout, widgets and dark style, in GNOME's accent colour: a top row with battery, Settings, lock and a power menu (Suspend, Restart, Power Off, Log Out), then volume, brightness with `brightnessctl`, and toggles for wired, Wi-Fi, Bluetooth, power mode, Night Light, Dark Style, Airplane Mode and [Instant Replay](#instant-replay). The arrow on a toggle opens its menu below it and dims the rest. Media and notifications follow. Every notification is shown while they all fit on screen; otherwise one is shown with a button for the rest, which shrinks the settings to a row of icons and lets the list fill the screen until they fit again.
+The left piece shows a dot per workspace, read through `ext-workspace` via `champ-de-mars-workspaces`, which prints one line per monitor and switches with `champ-de-mars-workspaces activate OUTPUT INDEX`. The right piece shows keyboard layout, Bluetooth, network, speaker, battery, notification count and clock; scroll it for volume, hover or click it for quick settings and notifications. Quick settings follow GNOME Shell's layout, widgets and dark style, in GNOME's accent colour: a top row with battery, a screenshot button that opens the [capture toolbar](#screenshots-and-recordings), Settings, lock and a power menu (Suspend, Restart, Power Off, Log Out), then volume, brightness with `brightnessctl`, and toggles for wired, Wi-Fi, Bluetooth, power mode, Night Light, Dark Style, Airplane Mode and [Instant Replay](#instant-replay). The arrow on a toggle opens its menu below it and dims the rest. Media and notifications follow. Every notification is shown while they all fit on screen; otherwise one is shown with a button for the rest, which shrinks the settings to a row of icons and lets the list fill the screen until they fit again.
 
 Build Astal into `~/.local` (or set `ASTAL_PREFIX`) and start the panel with `panel/run.sh`. It uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl`, and `ffmpeg` for album art from local files. It serves desktop notifications if no other daemon does, keeping them until dismissed. When a monitor is added or removed, the dash and app grid are rebuilt for the new set, and the panel exits so that its systemd unit (`panel/champ-de-mars-panel.service`) starts it again on every monitor; that restart forgets kept notifications.
 
@@ -147,7 +147,7 @@ Idle follows GNOME live:
 
 ## Screenshots and recordings
 
-Mod+Shift+S freezes the screen and opens a toolbar at the bottom (needs `gjs` and Astal, like the panel).
+Mod+Shift+S, the screenshot button in quick settings, or a `screenshot` line written to the [requests pipe](#instant-replay) freezes the screen and opens a toolbar at the bottom (needs `gjs` and Astal, like the panel).
 
 | Control | Effect |
 | --- | --- |
@@ -175,7 +175,7 @@ The toolbar's own choices are kept in `~/.config/champ-de-mars/capture.json`.
 
 ## Instant Replay
 
-Mod+Shift+B, the Instant Replay toggle in quick settings, or Instant Replay in the capture toolbar's settings starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went. Writing `replay on` or `replay off` as a line to the pipe `$XDG_RUNTIME_DIR/champ-de-mars-$WAYLAND_DISPLAY.requests` switches it too, and `champ-de-mars-$WAYLAND_DISPLAY.replay-buffer` beside it says `on` or `off`.
+Mod+Shift+B, the Instant Replay toggle in quick settings, or Instant Replay in the capture toolbar's settings starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went. Writing `replay on` or `replay off` as a line to the requests pipe `$XDG_RUNTIME_DIR/champ-de-mars-$WAYLAND_DISPLAY.requests` switches it too, and `champ-de-mars-$WAYLAND_DISPLAY.replay-buffer` beside it says `on` or `off`.
 
 - It records the display under the pointer when it starts, and starts again, empty, if that display changes size or goes away.
 - Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
@@ -340,7 +340,7 @@ python3 tests/nested_e2e.py
 | `--crash-recovery` | Restart with the open apps, and the logged reason |
 | `--popup-grab` | Killing an app with its menu open leaves the compositor working |
 | `--replay-toggle` | The quick settings toggle turning Instant Replay on, and following the shortcut turning it off |
-| `--quick-settings` | Notifications beside the full settings while they fit, the collapse once they don't and the return when they fit again, a toggle menu dimming the rest |
+| `--quick-settings` | Notifications beside the full settings while they fit, the collapse once they don't and the return when they fit again, a toggle menu dimming the rest, the screenshot button closing quick settings before the screen freezes |
 | `--app-grid` | Opening the grid from the dash and Mod+A, turning pages by scrolling, a folder, Escape, launching |
 | `--overview-windows` | Per-window icons, the close button, dragging to the empty workspace |
 | `--hidpi` | At scale 2: centred overview icons, a correctly sized frozen screen, full screenshot regions |

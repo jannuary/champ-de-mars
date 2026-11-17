@@ -19,6 +19,14 @@ LIST_BUTTON_BACKGROUND = (0x48, 0x48, 0x4C)
 TOGGLE_MENU_BACKGROUND = (0x47, 0x47, 0x4C)
 QUICK_SETTINGS_CHROME = 19
 SYSTEM_BUTTON_SIZE = 36
+SCREENSHOT_BUTTON = (QUICK_SETTINGS_LEFT + QUICK_SETTINGS_CHROME + SYSTEM_BUTTON_SIZE // 2, QUICK_SETTINGS_TOP + QUICK_SETTINGS_CHROME + SYSTEM_BUTTON_SIZE // 2)
+WHERE_QUICK_SETTINGS_WAS = (CARD_PROBE_X, desktop.HOST_HEIGHT // 2)
+CAPTURE_CONTROLS_MARKER = (
+    desktop.RIGHT_MONITOR_CENTER[0] + desktop.CAPTURE_CONTROLS_MARKER_HORIZONTAL_OFFSET,
+    desktop.HOST_HEIGHT - desktop.CAPTURE_CONTROLS_MARKER_BOTTOM_OFFSET,
+)
+CAPTURE_CONTROLS_MAXIMUM_CHANNEL = 100
+WALLPAPER_GREEN_LEAD = 15
 POWER_OFF_MENU_BUTTON = (
     desktop.HOST_WIDTH - QUICK_SETTINGS_SIDE_MARGIN - QUICK_SETTINGS_CHROME - SYSTEM_BUTTON_SIZE // 2,
     QUICK_SETTINGS_TOP + QUICK_SETTINGS_CHROME + SYSTEM_BUTTON_SIZE // 2,
@@ -69,6 +77,19 @@ def start_panel_on_its_own_bus(scenario: desktop.Scenario) -> tuple[subprocess.P
 
 def column_colors(screen: Image.Image) -> set[tuple[int, int, int]]:
     return {screen.getpixel((CARD_PROBE_X, y)) for y in range(QUICK_SETTINGS_TOP, desktop.HOST_HEIGHT)}
+
+
+def shows_capture_controls_over_the_wallpaper(screen: Image.Image) -> bool:
+    red, green, blue = screen.getpixel(CAPTURE_CONTROLS_MARKER)
+    controls_shown = max(red, green, blue) - min(red, green, blue) <= desktop.SELECTION_COLOR_TOLERANCE and red < CAPTURE_CONTROLS_MAXIMUM_CHANNEL
+    red, green, _ = screen.getpixel(WHERE_QUICK_SETTINGS_WAS)
+    return controls_shown and green > red + WALLPAPER_GREEN_LEAD
+
+
+def click(position: tuple[int, int]) -> None:
+    desktop.move_pointer(position)
+    desktop.send_pointer_button("PRESSED")
+    desktop.send_pointer_button("RELEASED")
 
 
 def card_spans(screen: Image.Image) -> list[tuple[int, int]]:
@@ -158,6 +179,18 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
             "the power button opens its menu below the top row and dims everything else, as in GNOME",
             lambda screen: TOGGLE_MENU_BACKGROUND in column_colors(screen) and NOTIFICATION_BACKGROUND not in column_colors(screen),
         )
+
+        click(SCREENSHOT_BUTTON)
+        scenario.wait_for_settled(
+            "clicking outside the open menu closes it, as in GNOME",
+            lambda screen: TOGGLE_MENU_BACKGROUND not in column_colors(screen) and NOTIFICATION_BACKGROUND in column_colors(screen),
+        )
+        click(SCREENSHOT_BUTTON)
+        scenario.wait_until(
+            "the screenshot button closes quick settings before the screen freezes and opens the capture controls",
+            shows_capture_controls_over_the_wallpaper,
+        )
+        desktop.press_keys(desktop.KEY_ESCAPE)
     finally:
         os.killpg(panel.pid, signal.SIGTERM)
         panel.wait(timeout=desktop.STEP_TIMEOUT_SECONDS)

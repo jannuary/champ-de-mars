@@ -278,6 +278,17 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         activeMenu?.close();
         if (menuIsOpening) animateMenu(false);
     }
+    function hideMenuAtOnce() {
+        cancelClose();
+        activeMenu?.close();
+        if (animationTick !== null) {
+            animationContainer.remove_tick_callback(animationTick);
+            animationTick = null;
+        }
+        menuIsOpening = false;
+        animationProgress = 0;
+        menu.set_visible(false);
+    }
     function scheduleClose() {
         if (closeTimer !== null) return;
         closeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MENU_CLOSE_DELAY_MILLISECONDS, () => {
@@ -323,7 +334,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
     root.add_controller(outsideToggleMenuClick);
 
     const systemGrid = new QuickSettingsGrid();
-    const systemItem = new SystemItem(battery, closeMenu);
+    const systemItem = new SystemItem(battery, closeMenu, hideMenuAtOnce);
     systemGrid.addItem(systemItem, QUICK_SETTINGS_COLUMN_COUNT);
     root.append(systemGrid);
 

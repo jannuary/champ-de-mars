@@ -56,6 +56,22 @@ export function output(argumentsList) {
     });
 }
 
+function compositorFile(suffix) {
+    return Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), `champ-de-mars-${GLib.getenv('WAYLAND_DISPLAY')}.${suffix}`]));
+}
+
+function askCompositor(request) {
+    compositorFile('requests').append_to_async(Gio.FileCreateFlags.NONE, GLib.PRIORITY_DEFAULT, null, (file, opened) => {
+        try {
+            const stream = file.append_to_finish(opened);
+            stream.write_all(new TextEncoder().encode(`${request}\n`), null);
+            stream.close(null);
+        } catch (error) {
+            logError(error);
+        }
+    });
+}
+
 function clear(box) {
     for (let child = box.get_first_child(); child; child = box.get_first_child()) box.remove(child);
 }
@@ -117,13 +133,19 @@ function shutdownItem(closeQuickSettings) {
 }
 
 export const SystemItem = GObject.registerClass(class SystemItem extends Gtk.Box {
-    constructor(battery, closeQuickSettings) {
+    constructor(battery, closeQuickSettings, hideQuickSettingsAtOnce) {
         super({ css_classes: ['quick-settings-system-item'], spacing: SYSTEM_ITEM_SPACING_PIXELS });
         this._powerToggle = new PowerToggle(battery, closeQuickSettings);
         this.append(this._powerToggle);
         const laptopSpacer = new Gtk.Box({ hexpand: true });
         this._powerToggle.bind_property('visible', laptopSpacer, 'visible', GObject.BindingFlags.SYNC_CREATE);
         this.append(laptopSpacer);
+        if (compositorFile('requests').query_exists(null)) {
+            this.append(iconButton('applets-screenshooter-symbolic', 'Take Screenshot', () => {
+                hideQuickSettingsAtOnce();
+                askCompositor('screenshot');
+            }));
+        }
         const settingsApplication = GioUnix.DesktopAppInfo.new('org.gnome.Settings.desktop');
         if (settingsApplication) {
             const settingsItem = new Gtk.Button({ child: Gtk.Image.new_from_gicon(settingsApplication.get_icon()), css_classes: ['icon-button'] });
@@ -471,18 +493,13 @@ export const RfkillToggle = GObject.registerClass(class RfkillToggle extends Qui
     }
 });
 
-function compositorFile(suffix) {
-    return Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), `champ-de-mars-${GLib.getenv('WAYLAND_DISPLAY')}.${suffix}`]));
-}
-
 export const ReplayBufferToggle = GObject.registerClass(class ReplayBufferToggle extends QuickToggle {
     constructor() {
         super({ title: 'Instant Replay', iconName: 'document-open-recent-symbolic' });
         this._stateFile = compositorFile('replay-buffer');
-        this._requestsFile = compositorFile('requests');
         this._stateMonitor = this._stateFile.monitor_file(Gio.FileMonitorFlags.NONE, null);
         this._stateMonitor.connect('changed', () => this.sync());
-        this.connect('clicked', () => this._ask(`replay ${this.checked ? 'off' : 'on'}\n`));
+        this.connect('clicked', () => askCompositor(`replay ${this.checked ? 'off' : 'on'}`));
     }
 
     sync() {
@@ -492,17 +509,6 @@ export const ReplayBufferToggle = GObject.registerClass(class ReplayBufferToggle
         this.checked = new TextDecoder().decode(contents) === REPLAY_BUFFER_ON;
     }
 
-    _ask(request) {
-        this._requestsFile.append_to_async(Gio.FileCreateFlags.NONE, GLib.PRIORITY_DEFAULT, null, (file, opened) => {
-            try {
-                const stream = file.append_to_finish(opened);
-                stream.write_all(new TextEncoder().encode(request), null);
-                stream.close(null);
-            } catch (error) {
-                logError(error);
-            }
-        });
-    }
 });
 
 export function compactToggle(toggle) {

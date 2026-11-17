@@ -205,6 +205,7 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
 
     event_loop.run(None, &mut desktop, |desktop| {
         after_dispatch(desktop);
+        desktop.publish_replay_buffer_state();
         desktop.space.refresh();
         desktop.popups.cleanup();
         if let Err(flush_error) = desktop.display_handle.flush_clients() {

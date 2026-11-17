@@ -135,6 +135,7 @@ pub struct Desktop {
     pub rounded_corners: Option<Option<GlesTexProgram>>,
     pub foreground_program: Option<Option<GlesTexProgram>>,
     pub published_keyboard_layout: Option<u32>,
+    pub published_replay_buffer_state: Option<bool>,
     pub last_absolute_pointer_location: Option<Point<f64, Logical>>,
     pub workspace_protocol: WorkspaceProtocolState,
     pub panel_styles: HashMap<String, PanelStyle>,
@@ -293,6 +294,7 @@ impl Desktop {
             rounded_corners: None,
             foreground_program: None,
             published_keyboard_layout: None,
+            published_replay_buffer_state: None,
             last_absolute_pointer_location: None,
             workspace_protocol: WorkspaceProtocolState::default(),
             panel_styles: HashMap::new(),
@@ -373,6 +375,12 @@ impl Desktop {
             is_preparing_for_sleep: false,
             display_handle,
         })
+    }
+
+    pub fn runtime_state_path(&self, suffix: &str) -> Option<PathBuf> {
+        let runtime_directory = std::env::var_os("XDG_RUNTIME_DIR")?;
+        let socket_name = self.socket_name.to_string_lossy();
+        Some(PathBuf::from(runtime_directory).join(format!("champ-de-mars-{socket_name}.{suffix}")))
     }
 
     pub fn finish_startup(&mut self) {

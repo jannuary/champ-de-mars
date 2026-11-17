@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use smithay::{
     input::keyboard::{KeyboardTarget, XkbConfig},
     utils::SERIAL_COUNTER,
@@ -8,6 +6,7 @@ use smithay::{
 use crate::state::Desktop;
 
 const SYSTEM_KEYBOARD_CONFIG_PATH: &str = "/etc/X11/xorg.conf.d/00-keyboard.conf";
+const KEYBOARD_LAYOUT_STATE_SUFFIX: &str = "keyboard-layout";
 
 #[derive(Default)]
 pub struct SystemKeymap {
@@ -49,15 +48,6 @@ fn read_xorg_option(config_text: &str, option_name: &str) -> Option<String> {
     })
 }
 
-fn keyboard_layout_state_path(desktop: &Desktop) -> Option<PathBuf> {
-    let runtime_directory = std::env::var_os("XDG_RUNTIME_DIR")?;
-    let socket_name = desktop.socket_name.to_string_lossy();
-    Some(
-        PathBuf::from(runtime_directory)
-            .join(format!("champ-de-mars-{socket_name}.keyboard-layout")),
-    )
-}
-
 impl Desktop {
     // Smithay sends modifiers only along with a forwarded key, so a modifier whose
     // key the compositor keeps, such as Super, would otherwise leave clients stale.
@@ -89,7 +79,7 @@ impl Desktop {
             return;
         }
         self.published_keyboard_layout = Some(active_layout);
-        let Some(path) = keyboard_layout_state_path(self) else {
+        let Some(path) = self.runtime_state_path(KEYBOARD_LAYOUT_STATE_SUFFIX) else {
             return;
         };
         if let Err(write_error) = std::fs::write(&path, active_layout.to_string()) {

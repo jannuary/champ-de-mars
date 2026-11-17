@@ -71,6 +71,7 @@ const BYTES_PER_PIXEL: usize = 4;
 const BLACK: u8 = 0;
 
 const WAS_ON_FILE_NAME: &str = "replay-buffer-on";
+const REPLAY_BUFFER_STATE_SUFFIX: &str = "replay-buffer";
 const STORED_SETTINGS_FILE_NAME: &str = "replay-settings";
 const LENGTH_SETTING: &str = "replay-length";
 const DESKTOP_AUDIO_SETTING: &str = "audio";
@@ -767,6 +768,20 @@ impl Desktop {
                     );
                 }
             }
+        }
+    }
+
+    pub fn publish_replay_buffer_state(&mut self) {
+        let is_on = self.replay.is_some();
+        if self.published_replay_buffer_state == Some(is_on) {
+            return;
+        }
+        self.published_replay_buffer_state = Some(is_on);
+        let Some(path) = self.runtime_state_path(REPLAY_BUFFER_STATE_SUFFIX) else {
+            return;
+        };
+        if let Err(write_error) = std::fs::write(&path, on_or_off(is_on)) {
+            tracing::warn!("failed to publish whether the replay buffer is on: {write_error}");
         }
     }
 

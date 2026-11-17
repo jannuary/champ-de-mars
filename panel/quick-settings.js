@@ -352,7 +352,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         new DarkModeToggle(),
     ];
     const rfkillToggle = new RfkillToggle();
-    const replayBufferToggle = new ReplayBufferToggle();
+    const replayBufferToggle = new ReplayBufferToggle(closeMenu);
     const toggles = [...syncedToggles, rfkillToggle, replayBufferToggle];
     toggles.forEach((toggle) => settingsGrid.addItem(toggle));
     const settingsReveal = sectionRevealer(settingsGrid, true);

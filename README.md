@@ -175,7 +175,7 @@ The toolbar's own choices are kept in `~/.config/champ-de-mars/capture.json`.
 
 ## Instant Replay
 
-Mod+Shift+B, the Instant Replay toggle in quick settings, or Instant Replay in the capture toolbar's settings starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went. Lines written to the requests pipe `$XDG_RUNTIME_DIR/champ-de-mars-$WAYLAND_DISPLAY.requests` work too: `replay on` or `replay off`, `replay-length` and a number of seconds, and `audio` or `microphone` followed by `on` or `off`. `champ-de-mars-$WAYLAND_DISPLAY.replay-buffer` beside it says how they stand, one `setting value` line each, starting with `replay on` or `replay off`.
+Mod+Shift+B or the Instant Replay toggle in quick settings starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went. Lines written to the requests pipe `$XDG_RUNTIME_DIR/champ-de-mars-$WAYLAND_DISPLAY.requests` work too: `replay on` or `replay off`, `replay-length` and a number of seconds, and `audio` or `microphone` followed by `on` or `off`. `champ-de-mars-$WAYLAND_DISPLAY.replay-buffer` beside it says how they stand, one `setting value` line each, starting with `replay on` or `replay off`.
 
 - It records the display under the pointer when it starts, and starts again, empty, if that display changes size or goes away.
 - Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
@@ -184,8 +184,9 @@ Mod+Shift+B, the Instant Replay toggle in quick settings, or Instant Replay in t
 - The video encoder is the first of `h264_vaapi`, `h264_nvenc`, `libx264` and `libopenh264` that opens, at a constant bitrate. The log names the one in use. `h264_vaapi` takes each frame as a dmabuf and converts it on the GPU; the others read frames back to the CPU.
 - Audio comes from `pw-record` (`pipewire-utils`): desktop audio as the first track and, if enabled, the microphone as the second. Most players play only the first.
 - An executable `~/.config/champ-de-mars/replay-saved` is run with each saved clip's path.
+- The arrow on its toggle opens its settings: Desktop Audio, Microphone, and whether to keep 30 seconds, 1 minute or 5 minutes. Changing one while Instant Replay is on empties it.
 
-These are read when the buffer starts. The length and the two sound settings chosen in the capture toolbar win over them:
+These are read when the buffer starts. The settings chosen in quick settings win over them:
 
 | Variable | Effect |
 | --- | --- |
@@ -318,7 +319,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] Instant Replay without reading frames back from the GPU, with VA-API
 - [ ] The same for NVENC
 - [x] Capture toolbar with area, display and window modes, for screenshots and recordings with sound
-- [x] Instant Replay controls in the capture toolbar
+- [x] Instant Replay settings in quick settings
 - [x] Instant Replay toggle in quick settings
 
 ## Test
@@ -340,7 +341,7 @@ python3 tests/nested_e2e.py
 | `--pointer-jiggle` | Shaking the pointer enlarges the cursor and it shrinks back afterwards |
 | `--crash-recovery` | Restart with the open apps, and the logged reason |
 | `--popup-grab` | Killing an app with its menu open leaves the compositor working |
-| `--replay-toggle` | The quick settings toggle turning Instant Replay on, and following the shortcut turning it off |
+| `--replay-toggle` | The quick settings toggle turning Instant Replay on, following the shortcut turning it off, and its menu turning the microphone on |
 | `--quick-settings` | Notifications beside the full settings while they fit, the collapse once they don't and the return when they fit again, a toggle menu dimming the rest, the screenshot button closing quick settings before the screen freezes |
 | `--app-grid` | Opening the grid from the dash and Mod+A, turning pages by scrolling, a folder, Escape, launching |
 | `--overview-windows` | Per-window icons, the close button, dragging to the empty workspace |

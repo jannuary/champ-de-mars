@@ -28,7 +28,16 @@ const POWER_PROFILES = {
     'power-saver': { name: 'Power Saver', iconName: 'power-profile-power-saver-symbolic' },
 };
 const CUSTOM_POWER_PROFILE = { name: 'Custom', iconName: 'power-profile-balanced-symbolic' };
-const REPLAY_BUFFER_ON = 'on';
+const ON = 'on';
+const OFF = 'off';
+const INSTANT_REPLAY_ICON = 'document-open-recent-symbolic';
+const INSTANT_REPLAY_LENGTH_SETTING = 'replay-length';
+const INSTANT_REPLAY_SOUNDS = [{ setting: 'audio', name: 'Desktop Audio' }, { setting: 'microphone', name: 'Microphone' }];
+const INSTANT_REPLAY_LENGTHS = [
+    { seconds: 30, name: '30 Seconds', subtitle: 'Last 30 Seconds' },
+    { seconds: 60, name: '1 Minute', subtitle: 'Last Minute' },
+    { seconds: 300, name: '5 Minutes', subtitle: 'Last 5 Minutes' },
+];
 
 export function run(argumentsList) {
     try {
@@ -493,22 +502,37 @@ export const RfkillToggle = GObject.registerClass(class RfkillToggle extends Qui
     }
 });
 
-export const ReplayBufferToggle = GObject.registerClass(class ReplayBufferToggle extends QuickToggle {
-    constructor() {
-        super({ title: 'Instant Replay', iconName: 'document-open-recent-symbolic' });
+export const ReplayBufferToggle = GObject.registerClass(class ReplayBufferToggle extends QuickMenuToggle {
+    constructor(closeQuickSettings) {
+        super({ title: 'Instant Replay', iconName: INSTANT_REPLAY_ICON, menuButtonAccessibleName: 'Open Instant Replay menu', closeQuickSettings });
+        this._state = {};
+        this.menu.setHeader(INSTANT_REPLAY_ICON, 'Instant Replay');
+        this._soundItems = INSTANT_REPLAY_SOUNDS.map(({ setting, name }) => {
+            const item = this.menu.addAction(name, () => askCompositor(`${setting} ${this._state[setting] === ON ? OFF : ON}`));
+            return { setting, item };
+        });
+        this.menu.addMenuItem(popupSeparatorMenuItem());
+        this._lengthItems = INSTANT_REPLAY_LENGTHS.map(({ seconds, name }) => {
+            const item = this.menu.addAction(name, () => askCompositor(`${INSTANT_REPLAY_LENGTH_SETTING} ${seconds}`));
+            return { seconds, item };
+        });
         this._stateFile = compositorFile('replay-buffer');
         this._stateMonitor = this._stateFile.monitor_file(Gio.FileMonitorFlags.NONE, null);
         this._stateMonitor.connect('changed', () => this.sync());
-        this.connect('clicked', () => askCompositor(`replay ${this.checked ? 'off' : 'on'}`));
+        this.connect('clicked', () => askCompositor(`replay ${this.checked ? OFF : ON}`));
     }
 
     sync() {
         this.visible = this._stateFile.query_exists(null);
         if (!this.visible) return;
         const [, contents] = this._stateFile.load_contents(null);
-        this.checked = new TextDecoder().decode(contents) === REPLAY_BUFFER_ON;
+        this._state = Object.fromEntries(new TextDecoder().decode(contents).split('\n').filter(Boolean).map((line) => line.split(' ')));
+        this.checked = this._state.replay === ON;
+        for (const { setting, item } of this._soundItems) item.setOrnamentChecked(this._state[setting] === ON);
+        const length = INSTANT_REPLAY_LENGTHS.find(({ seconds }) => String(seconds) === this._state[INSTANT_REPLAY_LENGTH_SETTING]);
+        for (const { seconds, item } of this._lengthItems) item.setOrnamentChecked(seconds === length?.seconds);
+        this.subtitle = length?.subtitle ?? '';
     }
-
 });
 
 export function compactToggle(toggle) {

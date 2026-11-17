@@ -113,7 +113,7 @@ Layer surfaces with a namespace starting `champ-de-mars-panel` sit above windows
 - Over windows, the pieces have no background and pick white or black text from the backdrop brightness, sampled about twice a second.
 - With a maximized window, the monitor gets a 32 px black bar and the window starts below it.
 
-The left piece shows a dot per workspace, read through `ext-workspace` via `champ-de-mars-workspaces`, which prints one line per monitor and switches with `champ-de-mars-workspaces activate OUTPUT INDEX`. The right piece shows a white replay icon while the [replay buffer](#replay-buffer) is on, keyboard layout, Bluetooth, network, speaker, battery, notification count and clock; scroll it for volume, hover or click it for quick settings and notifications. Quick settings follow GNOME Shell's layout, widgets and dark style, in GNOME's accent colour: a top row with battery, Settings, lock and a power menu (Suspend, Restart, Power Off, Log Out), then volume, brightness with `brightnessctl`, and toggles for wired, Wi-Fi, Bluetooth, power mode, Night Light, Dark Style and Airplane Mode. The arrow on a toggle opens its menu below it and dims the rest. Media and notifications follow. Every notification is shown while they all fit on screen; otherwise one is shown with a button for the rest, which shrinks the settings to a row of icons and lets the list fill the screen until they fit again.
+The left piece shows a dot per workspace, read through `ext-workspace` via `champ-de-mars-workspaces`, which prints one line per monitor and switches with `champ-de-mars-workspaces activate OUTPUT INDEX`. The right piece shows keyboard layout, Bluetooth, network, speaker, battery, notification count and clock; scroll it for volume, hover or click it for quick settings and notifications. Quick settings follow GNOME Shell's layout, widgets and dark style, in GNOME's accent colour: a top row with battery, Settings, lock and a power menu (Suspend, Restart, Power Off, Log Out), then volume, brightness with `brightnessctl`, and toggles for wired, Wi-Fi, Bluetooth, power mode, Night Light, Dark Style, Airplane Mode and the [replay buffer](#replay-buffer). The arrow on a toggle opens its menu below it and dims the rest. Media and notifications follow. Every notification is shown while they all fit on screen; otherwise one is shown with a button for the rest, which shrinks the settings to a row of icons and lets the list fill the screen until they fit again.
 
 Build Astal into `~/.local` (or set `ASTAL_PREFIX`) and start the panel with `panel/run.sh`. It uses `wpctl`, `nmcli`, `bluetoothctl`, `rfkill` and `playerctl`, and `ffmpeg` for album art from local files. It serves desktop notifications if no other daemon does, keeping them until dismissed. When a monitor is added or removed, the dash and app grid are rebuilt for the new set, and the panel exits so that its systemd unit (`panel/champ-de-mars-panel.service`) starts it again on every monitor; that restart forgets kept notifications.
 
@@ -175,7 +175,7 @@ The toolbar's own choices are kept in `~/.config/champ-de-mars/capture.json`.
 
 ## Replay buffer
 
-Mod+Shift+B, or Replay Buffer in the capture toolbar's settings, starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went.
+Mod+Shift+B, the Replay Buffer toggle in quick settings, or Replay Buffer in the capture toolbar's settings starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went. Writing `replay on` or `replay off` as a line to the pipe `$XDG_RUNTIME_DIR/champ-de-mars-$WAYLAND_DISPLAY.requests` switches it too, and `champ-de-mars-$WAYLAND_DISPLAY.replay-buffer` beside it says `on` or `off`.
 
 - It records the display under the pointer when it starts, and starts again, empty, if that display changes size or goes away.
 - Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
@@ -226,7 +226,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - X11 windows get no title bar, so apps expecting one can only be moved and resized with Mod and the mouse, or the keyboard. On scaled displays they're stretched and blurry.
 - MP4 recordings use VA-API H.264 when available, otherwise OpenH264. A recording's sound and picture are lined up by when they arrive, so they can be a fraction of a second apart.
 - The capture toolbar's Screen mode captures the display the toolbar is on, not one you pick. Window mode highlights windows where they are instead of laying them out as thumbnails, and captures what the screen shows there, including anything overlapping the window. There is no Edit button, as there is no editor.
-- With `h264_vaapi` the replay buffer renders each frame into a dmabuf and converts it on the GPU, with no readback. The other encoders still read every frame back and convert it on the CPU. The VA-API path has run on an AMD RX 460; the NVENC one hasn't been run on hardware. VA-API uses the render node in `CHAMP_DE_MARS_VAAPI_DEVICE`, `/dev/dri/renderD128` by default, for both the buffers and the encoder. It has no indicator or menu in the panel yet, and clips aren't re-encoded to a constant frame rate or a size limit.
+- With `h264_vaapi` the replay buffer renders each frame into a dmabuf and converts it on the GPU, with no readback. The other encoders still read every frame back and convert it on the CPU. The VA-API path has run on an AMD RX 460; the NVENC one hasn't been run on hardware. VA-API uses the render node in `CHAMP_DE_MARS_VAAPI_DEVICE`, `/dev/dri/renderD128` by default, for both the buffers and the encoder. Clips aren't re-encoded to a constant frame rate or a size limit.
 - Input method candidate popups can't be clicked and aren't kept on screen.
 - In a window, a locked pointer reports motion but can't hold the host's cursor still, since the host only reports positions.
 
@@ -318,7 +318,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [ ] Replay buffer without reading frames back from the GPU
 - [x] Capture toolbar with area, display and window modes, for screenshots and recordings with sound
 - [x] Replay buffer controls in the capture toolbar
-- [x] Replay buffer indicator in the panel
+- [x] Replay buffer toggle in quick settings
 
 ## Test
 
@@ -339,7 +339,7 @@ python3 tests/nested_e2e.py
 | `--pointer-jiggle` | Shaking the pointer enlarges the cursor and it shrinks back afterwards |
 | `--crash-recovery` | Restart with the open apps, and the logged reason |
 | `--popup-grab` | Killing an app with its menu open leaves the compositor working |
-| `--replay-indicator` | The panel's replay icon appearing and going with the replay buffer |
+| `--replay-toggle` | The quick settings toggle turning the replay buffer on, and following the shortcut turning it off |
 | `--quick-settings` | Notifications beside the full settings while they fit, the collapse once they don't and the return when they fit again, a toggle menu dimming the rest |
 | `--app-grid` | Opening the grid from the dash and Mod+A, turning pages by scrolling, a folder, Escape, launching |
 | `--overview-windows` | Per-window icons, the close button, dragging to the empty workspace |

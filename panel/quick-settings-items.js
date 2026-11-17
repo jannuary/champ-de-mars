@@ -28,6 +28,7 @@ const POWER_PROFILES = {
     'power-saver': { name: 'Power Saver', iconName: 'power-profile-power-saver-symbolic' },
 };
 const CUSTOM_POWER_PROFILE = { name: 'Custom', iconName: 'power-profile-balanced-symbolic' };
+const REPLAY_BUFFER_ON = 'on';
 
 export function run(argumentsList) {
     try {
@@ -467,6 +468,40 @@ export const RfkillToggle = GObject.registerClass(class RfkillToggle extends Qui
 
     async syncFromCommands() {
         this.checked = airplaneModeIsOn(await output(['rfkill', '--noheadings', '--output', 'SOFT']));
+    }
+});
+
+function compositorFile(suffix) {
+    return Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), `champ-de-mars-${GLib.getenv('WAYLAND_DISPLAY')}.${suffix}`]));
+}
+
+export const ReplayBufferToggle = GObject.registerClass(class ReplayBufferToggle extends QuickToggle {
+    constructor() {
+        super({ title: 'Replay Buffer', iconName: 'document-open-recent-symbolic' });
+        this._stateFile = compositorFile('replay-buffer');
+        this._requestsFile = compositorFile('requests');
+        this._stateMonitor = this._stateFile.monitor_file(Gio.FileMonitorFlags.NONE, null);
+        this._stateMonitor.connect('changed', () => this.sync());
+        this.connect('clicked', () => this._ask(`replay ${this.checked ? 'off' : 'on'}\n`));
+    }
+
+    sync() {
+        this.visible = this._stateFile.query_exists(null);
+        if (!this.visible) return;
+        const [, contents] = this._stateFile.load_contents(null);
+        this.checked = new TextDecoder().decode(contents) === REPLAY_BUFFER_ON;
+    }
+
+    _ask(request) {
+        this._requestsFile.append_to_async(Gio.FileCreateFlags.NONE, GLib.PRIORITY_DEFAULT, null, (file, opened) => {
+            try {
+                const stream = file.append_to_finish(opened);
+                stream.write_all(new TextEncoder().encode(request), null);
+                stream.close(null);
+            } catch (error) {
+                logError(error);
+            }
+        });
     }
 });
 

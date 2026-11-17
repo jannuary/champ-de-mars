@@ -12,7 +12,7 @@ import Pango from 'gi://Pango?version=1.0';
 import { POPUP_ANIMATION_MILLISECONDS, QuickSettingsGrid } from './quick-settings-widgets.js';
 import {
     BluetoothToggle, BrightnessSlider, DarkModeToggle, NightLightToggle, NMWiredToggle, NMWirelessToggle,
-    OutputStreamSlider, PowerProfilesToggle, RfkillToggle, SystemItem, compactToggle, output, run,
+    OutputStreamSlider, PowerProfilesToggle, ReplayBufferToggle, RfkillToggle, SystemItem, compactToggle, output, run,
 } from './quick-settings-items.js';
 
 const QUICK_SETTINGS_COLUMN_COUNT = 2;
@@ -341,7 +341,8 @@ export function createQuickSettings(application, monitor, index, anchor, notific
         new DarkModeToggle(),
     ];
     const rfkillToggle = new RfkillToggle();
-    const toggles = [...syncedToggles, rfkillToggle];
+    const replayBufferToggle = new ReplayBufferToggle();
+    const toggles = [...syncedToggles, rfkillToggle, replayBufferToggle];
     toggles.forEach((toggle) => settingsGrid.addItem(toggle));
     const settingsReveal = sectionRevealer(settingsGrid, true);
     root.append(settingsReveal);
@@ -460,7 +461,7 @@ export function createQuickSettings(application, monitor, index, anchor, notific
             commandStateBeingRead = false;
         }
     }
-    const syncedItems = [systemItem, ...syncedToggles];
+    const syncedItems = [systemItem, ...syncedToggles, replayBufferToggle];
     const refresh = () => {
         if (!menu.get_visible()) return GLib.SOURCE_CONTINUE;
         syncedItems.forEach((item) => item.sync());

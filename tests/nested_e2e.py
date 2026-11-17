@@ -2075,8 +2075,8 @@ command='{EDITOR_COMMAND}'
                 from popup_grab_e2e import run_scenario as scenario_runner
             if "--quick-settings" in sys.argv:
                 from quick_settings_e2e import run_scenario as scenario_runner
-            if "--replay-indicator" in sys.argv:
-                from replay_indicator_e2e import run_scenario as scenario_runner
+            if "--replay-toggle" in sys.argv:
+                from replay_toggle_e2e import run_scenario as scenario_runner
             scenario_runner(Scenario(work_directory), compositor)
         except (TimeoutError, RuntimeError, subprocess.TimeoutExpired) as failure:
             print(f"FAILED: {failure}", file=sys.stderr)

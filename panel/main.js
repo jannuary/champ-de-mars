@@ -30,11 +30,6 @@ const KEYBOARD_LAYOUT_STATE_PATH = GLib.build_filenamev([
     GLib.get_user_runtime_dir(),
     `champ-de-mars-${GLib.getenv('WAYLAND_DISPLAY')}.keyboard-layout`,
 ]);
-const REPLAY_BUFFER_STATE_PATH = GLib.build_filenamev([
-    GLib.get_user_runtime_dir(),
-    `champ-de-mars-${GLib.getenv('WAYLAND_DISPLAY')}.replay-buffer`,
-]);
-const REPLAY_BUFFER_ON = 'on';
 const ENGLISH_LAYOUT = 'us';
 const WORKSPACE_DOT_CLASS = 'workspace-dot';
 const WORKSPACE_DOT_DIAMETER_PIXELS = 6;
@@ -76,7 +71,7 @@ const network = AstalNetwork.get_default();
 const battery = AstalBattery.get_default();
 const bluetooth = AstalBluetooth.get_default();
 const workspaceBoxesByConnector = new Map();
-const fileMonitors = [];
+const keyboardLayoutMonitors = [];
 
 function recordingIndicator(monitor, index, statusButton) {
     const label = new Gtk.Label({ label: '●  00:00' });
@@ -147,22 +142,8 @@ function keyboardLayoutLabel() {
     refresh();
     const monitor = Gio.File.new_for_path(KEYBOARD_LAYOUT_STATE_PATH).monitor_file(Gio.FileMonitorFlags.NONE, null);
     monitor.connect('changed', refresh);
-    fileMonitors.push(monitor);
+    keyboardLayoutMonitors.push(monitor);
     return label;
-}
-
-function replayBufferIcon() {
-    const icon = new Gtk.Image({ icon_name: 'document-open-recent-symbolic', css_classes: ['panel-icon'], tooltip_text: 'Replay buffer is on' });
-    const refresh = () => {
-        icon.set_visible(fileText(REPLAY_BUFFER_STATE_PATH) === REPLAY_BUFFER_ON);
-        // A layer-shell window grows with its content but never shrinks back on its own.
-        icon.get_root()?.set_default_size(1, 1);
-    };
-    refresh();
-    const monitor = Gio.File.new_for_path(REPLAY_BUFFER_STATE_PATH).monitor_file(Gio.FileMonitorFlags.NONE, null);
-    monitor.connect('changed', refresh);
-    fileMonitors.push(monitor);
-    return icon;
 }
 
 function commandOutput(argumentsList, callback) {
@@ -375,7 +356,7 @@ application.connect('activate', () => {
         const connector = gdkMonitor.get_connector();
         pieceWindow(gdkMonitor, `left-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.LEFT, [workspaceBox(connector)]);
         const status = new Gtk.Box({ spacing: 12, css_classes: ['panel-status'] });
-        [replayBufferIcon(), keyboardLayoutLabel(), bluetoothIcon(), networkIcon(), volumeIcon(), batteryIcon()].forEach((item) => status.append(item));
+        [keyboardLayoutLabel(), bluetoothIcon(), networkIcon(), volumeIcon(), batteryIcon()].forEach((item) => status.append(item));
         const notificationCount = new Gtk.Label({ css_classes: ['notification-count'] });
         notifications.subscribe(() => {
             notificationCount.set_visible(notifications.items.length > 0);

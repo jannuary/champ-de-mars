@@ -4,26 +4,39 @@ import subprocess
 
 import nested_e2e as desktop
 from PIL import Image
-from quick_settings_e2e import start_panel_on_its_own_bus
+from quick_settings_e2e import QUICK_SETTINGS_CHROME, QUICK_SETTINGS_LEFT, QUICK_SETTINGS_TOP, STATUS_BUTTON, start_panel_on_its_own_bus
 
 KEY_B = 48
-STATUS_AREA = (desktop.MONITOR_WIDTH + desktop.MONITOR_WIDTH // 2, 0, desktop.HOST_WIDTH, desktop.PANEL_BAR_HEIGHT_PIXELS)
-WHITE_MINIMUM_CHANNEL = 230
-MINIMUM_ICON_WIDTH_PIXELS = 12
+TOGGLE_WIDTH = 176
+GRID_SPACING = 12
+TOGGLE_CAP_INSET = 24
+MINIMUM_TOGGLE_HEIGHT = 40
+UNCHECKED_TOGGLE = (0x48, 0x48, 0x4C)
+CHECKED_TOGGLE = (0x35, 0x84, 0xE4)
+EMPTY_SPOT_IN_THE_TOP_ROW = (QUICK_SETTINGS_LEFT + 200, QUICK_SETTINGS_TOP + 38)
+TOGGLE_PROBE_XS = (
+    QUICK_SETTINGS_LEFT + QUICK_SETTINGS_CHROME + TOGGLE_WIDTH - TOGGLE_CAP_INSET,
+    QUICK_SETTINGS_LEFT + QUICK_SETTINGS_CHROME + 2 * TOGGLE_WIDTH + GRID_SPACING - TOGGLE_CAP_INSET,
+)
 
 
-def left_edge_of_status(screen: Image.Image) -> int:
-    left, top, right, bottom = STATUS_AREA
-    return min(
-        x
-        for x in range(left, right)
-        for y in range(top, bottom)
-        if min(screen.getpixel((x, y))) >= WHITE_MINIMUM_CHANNEL
-    )
+def last_toggle(screen: Image.Image) -> tuple[int, int] | None:
+    toggles = []
+    for column, x in enumerate(TOGGLE_PROBE_XS):
+        start = None
+        for y in range(QUICK_SETTINGS_TOP, desktop.HOST_HEIGHT):
+            inside = screen.getpixel((x, y)) in (UNCHECKED_TOGGLE, CHECKED_TOGGLE)
+            if inside and start is None:
+                start = y
+            if not inside and start is not None:
+                if y - start >= MINIMUM_TOGGLE_HEIGHT:
+                    toggles.append((start, column, (x, (start + y) // 2)))
+                start = None
+    return max(toggles)[2] if toggles else None
 
 
-def toggle_replay_buffer() -> None:
-    desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_LEFT_SHIFT, KEY_B)
+def compositor_log() -> str:
+    return (desktop.ARTIFACTS_DIRECTORY / "compositor.log").read_text()
 
 
 def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> None:
@@ -32,16 +45,24 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
     scenario.wait_for_settled("the calculator opens", lambda screen: desktop.shows_window(screen, desktop.LEFT_MONITOR))
     panel, _ = start_panel_on_its_own_bus(scenario)
     try:
-        without_icon = left_edge_of_status(scenario.wait_for_settled("the panel shows its status icons", lambda screen: True))
-        toggle_replay_buffer()
-        with_icon = scenario.wait_for_settled(
-            "turning the replay buffer on adds a white icon to the panel",
-            lambda screen: left_edge_of_status(screen) <= without_icon - MINIMUM_ICON_WIDTH_PIXELS,
+        desktop.move_pointer(STATUS_BUTTON)
+        screen = scenario.wait_for_settled(
+            "quick settings ends with an unchecked Replay Buffer toggle",
+            lambda screen: (toggle := last_toggle(screen)) is not None and screen.getpixel(toggle) == UNCHECKED_TOGGLE,
         )
-        toggle_replay_buffer()
+        toggle = last_toggle(screen)
+        desktop.move_pointer(toggle)
+        desktop.send_pointer_button("PRESSED")
+        desktop.send_pointer_button("RELEASED")
+        desktop.move_pointer(EMPTY_SPOT_IN_THE_TOP_ROW)
         scenario.wait_for_settled(
-            "turning it off removes the icon",
-            lambda screen: left_edge_of_status(screen) > left_edge_of_status(with_icon) + MINIMUM_ICON_WIDTH_PIXELS,
+            "clicking it turns the replay buffer on and checks the toggle",
+            lambda screen: "the replay buffer records" in compositor_log() and screen.getpixel(toggle) == CHECKED_TOGGLE,
+        )
+        desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_LEFT_SHIFT, KEY_B)
+        scenario.wait_for_settled(
+            "turning it off with the shortcut unchecks the toggle",
+            lambda screen: "the replay buffer is off" in compositor_log() and screen.getpixel(toggle) == UNCHECKED_TOGGLE,
         )
     finally:
         os.killpg(panel.pid, signal.SIGTERM)

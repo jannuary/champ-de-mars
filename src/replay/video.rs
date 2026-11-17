@@ -85,7 +85,7 @@ impl VideoEncoder {
             if let Err(encode_error) =
                 encode_frames(&settings, &shared, frames_to_encode, buffers_done)
             {
-                tracing::warn!("the replay buffer stopped recording video: {encode_error}");
+                tracing::warn!("Instant Replay stopped recording video: {encode_error}");
                 shared.note_failure();
             }
         });
@@ -331,7 +331,7 @@ fn encode_frames(
     libav::quieten_library_log();
     let mut encoder = open_first_working_encoder(settings, &buffers_done.dmabufs)?;
     tracing::info!(
-        "the replay buffer records {}x{} video with {} at {} kbit/s",
+        "Instant Replay records {}x{} video with {} at {} kbit/s",
         settings.width,
         settings.height,
         encoder.name,

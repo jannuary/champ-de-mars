@@ -58,7 +58,7 @@ const DEFAULT_SETTINGS = { mode: 'selection', kind: 'screenshot', pointer: true,
 
 const application = new Gtk.Application({ application_id: APPLICATION_ID, flags: Gio.ApplicationFlags.NON_UNIQUE });
 const settings = loadSettings();
-// The replay buffer and its sound belong to the compositor, which says how they stand when the picker opens.
+// Instant Replay and its sound belong to the compositor, which says how they stand when the picker opens.
 const replay = { on: false, length: 60, audio: true, microphone: false };
 const refreshers = [];
 let toolbar = null;
@@ -253,7 +253,7 @@ function expandedSettings() {
         saveSettings();
         tellCompositor(`save ${onOrOff(isOn)}`);
     }), 1, 1, 1, 1);
-    options.attach(optionButton('replay', 'Replay Buffer', () => replay.on, (isOn) => {
+    options.attach(optionButton('replay', 'Instant Replay', () => replay.on, (isOn) => {
         replay.on = isOn;
         tellCompositor(`replay ${onOrOff(isOn)}`);
     }), 0, 2, 2, 1);

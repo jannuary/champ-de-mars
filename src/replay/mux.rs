@@ -49,7 +49,7 @@ pub fn write_clip(
         .map(|packet| packet.presented_at_microseconds)
         .min()
     else {
-        return Err("there is nothing in the replay buffer yet".to_string());
+        return Err("there is nothing in Instant Replay yet".to_string());
     };
     if streams.get(VIDEO_STREAM).is_none_or(Option::is_none) {
         return Err("the video encoder hasn't started".to_string());

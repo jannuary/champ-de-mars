@@ -79,7 +79,7 @@ impl AudioCapture {
                 capture_and_encode(source, stream, &shared, &process_id_for_thread)
             {
                 tracing::warn!(
-                    "the replay buffer isn't recording {}: {capture_error}",
+                    "Instant Replay isn't recording {}: {capture_error}",
                     source.name()
                 );
             }

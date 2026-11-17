@@ -477,7 +477,7 @@ function compositorFile(suffix) {
 
 export const ReplayBufferToggle = GObject.registerClass(class ReplayBufferToggle extends QuickToggle {
     constructor() {
-        super({ title: 'Replay Buffer', iconName: 'document-open-recent-symbolic' });
+        super({ title: 'Instant Replay', iconName: 'document-open-recent-symbolic' });
         this._stateFile = compositorFile('replay-buffer');
         this._requestsFile = compositorFile('requests');
         this._stateMonitor = this._stateFile.monitor_file(Gio.FileMonitorFlags.NONE, null);

@@ -47,7 +47,7 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
     try:
         desktop.move_pointer(STATUS_BUTTON)
         screen = scenario.wait_for_settled(
-            "quick settings ends with an unchecked Replay Buffer toggle",
+            "quick settings ends with an unchecked Instant Replay toggle",
             lambda screen: (toggle := last_toggle(screen)) is not None and screen.getpixel(toggle) == UNCHECKED_TOGGLE,
         )
         toggle = last_toggle(screen)
@@ -56,13 +56,13 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
         desktop.send_pointer_button("RELEASED")
         desktop.move_pointer(EMPTY_SPOT_IN_THE_TOP_ROW)
         scenario.wait_for_settled(
-            "clicking it turns the replay buffer on and checks the toggle",
-            lambda screen: "the replay buffer records" in compositor_log() and screen.getpixel(toggle) == CHECKED_TOGGLE,
+            "clicking it turns Instant Replay on and checks the toggle",
+            lambda screen: "Instant Replay records" in compositor_log() and screen.getpixel(toggle) == CHECKED_TOGGLE,
         )
         desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_LEFT_SHIFT, KEY_B)
         scenario.wait_for_settled(
             "turning it off with the shortcut unchecks the toggle",
-            lambda screen: "the replay buffer is off" in compositor_log() and screen.getpixel(toggle) == UNCHECKED_TOGGLE,
+            lambda screen: "Instant Replay is off" in compositor_log() and screen.getpixel(toggle) == UNCHECKED_TOGGLE,
         )
     finally:
         os.killpg(panel.pid, signal.SIGTERM)

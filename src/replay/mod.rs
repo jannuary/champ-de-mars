@@ -582,15 +582,15 @@ pub fn record_replay_frame(
     match replay.record_frame_if_due(desktop, renderer, desktop_changed) {
         Ok(AfterCapture::KeepRecording) => desktop.replay = Some(replay),
         Ok(AfterCapture::StartAgain) => {
-            tracing::info!("the recorded display changed, so the replay buffer starts again");
+            tracing::info!("the recorded display changed, so Instant Replay starts again");
             drop(replay);
             desktop.start_replay_buffer();
         }
         Err(capture_error) => {
-            tracing::warn!("the replay buffer stopped: {capture_error}");
+            tracing::warn!("Instant Replay stopped: {capture_error}");
             remember_whether_buffer_is_on(false);
             notify(
-                "Replay buffer stopped",
+                "Instant Replay stopped",
                 "Recording failed. The log has the reason.",
             );
         }
@@ -611,7 +611,7 @@ fn remember_whether_buffer_is_on(is_on: bool) {
         },
     };
     if let Err(error) = remembered {
-        tracing::warn!("failed to remember whether the replay buffer is on: {error}");
+        tracing::warn!("failed to remember whether Instant Replay is on: {error}");
     }
 }
 
@@ -731,10 +731,10 @@ impl Desktop {
         let Some((output, output_size)) =
             output.and_then(|output| Some((output.clone(), self.output_size(&output)?)))
         else {
-            tracing::warn!("there is no display for the replay buffer to record");
+            tracing::warn!("there is no display for Instant Replay to record");
             return;
         };
-        tracing::info!("the replay buffer records {}", output.name());
+        tracing::info!("Instant Replay records {}", output.name());
         self.replay = Some(ReplayBuffer::start(output, output_size));
         self.redraw_requested = true;
     }
@@ -752,14 +752,14 @@ impl Desktop {
         match self.replay.take() {
             Some(_stopped) => {
                 remember_whether_buffer_is_on(false);
-                tracing::info!("the replay buffer is off");
-                notify("Replay buffer off", "The recorded video was discarded.");
+                tracing::info!("Instant Replay is off");
+                notify("Instant Replay off", "The recorded video was discarded.");
             }
             None => {
                 self.start_replay_buffer();
                 if let Some(replay) = &self.replay {
                     notify(
-                        "Replay buffer on",
+                        "Instant Replay on",
                         &format!(
                             "Keeping the last {} seconds of {}.",
                             replay.settings.length.as_secs(),
@@ -781,7 +781,7 @@ impl Desktop {
             return;
         };
         if let Err(write_error) = std::fs::write(&path, on_or_off(is_on)) {
-            tracing::warn!("failed to publish whether the replay buffer is on: {write_error}");
+            tracing::warn!("failed to publish whether Instant Replay is on: {write_error}");
         }
     }
 
@@ -825,7 +825,7 @@ impl Desktop {
 
     pub fn save_replay(&mut self) {
         let Some(replay) = &self.replay else {
-            notify("Replay buffer is off", "Turn it on to save replays.");
+            notify("Instant Replay is off", "Turn it on to save replays.");
             return;
         };
         let shared = replay.shared.clone();

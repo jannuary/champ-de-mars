@@ -302,7 +302,14 @@ function updateWorkspaces(connector, count, activeIndex) {
 }
 
 function watchWorkspaces() {
-    const subprocess = Gio.Subprocess.new([WORKSPACE_HELPER], Gio.SubprocessFlags.STDOUT_PIPE);
+    let subprocess;
+    try {
+        subprocess = Gio.Subprocess.new([WORKSPACE_HELPER], Gio.SubprocessFlags.STDOUT_PIPE);
+    } catch (error) {
+        // The dots are optional; a missing helper must not take the rest of the panel with it.
+        logError(error);
+        return;
+    }
     const lines = new Gio.DataInputStream({ base_stream: subprocess.get_stdout_pipe() });
     let pending = [];
     const readNextLine = () => {
@@ -349,6 +356,13 @@ function monitorsOfDisplay() {
 }
 
 application.connect('activate', () => {
+    const display = Gdk.Display.get_default();
+    // Load the theme before anything that can fail, so a missing helper doesn't leave the
+    // whole panel looking like plain GTK windows.
+    followAccentColor(display);
+    const provider = new Gtk.CssProvider();
+    provider.load_from_path(STYLE_PATH);
+    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
     const notifications = new Notifications();
     const monitors = monitorsOfDisplay();
     if (monitors.length > 0) createNotificationPopups(application, monitors[0], notifications);
@@ -378,11 +392,7 @@ application.connect('activate', () => {
         recordingIndicator(gdkMonitor, index, statusButton);
     });
     watchWorkspaces();
-    Gdk.Display.get_default().get_monitors().connect('items-changed', () => System.exit(EXIT_STATUS_SYSTEMD_RESTARTS_THE_PANEL_AFTER));
-    followAccentColor(Gdk.Display.get_default());
-    const provider = new Gtk.CssProvider();
-    provider.load_from_path(STYLE_PATH);
-    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+    display.get_monitors().connect('items-changed', () => System.exit(EXIT_STATUS_SYSTEMD_RESTARTS_THE_PANEL_AFTER));
 });
 
 application.run([]);

@@ -20,6 +20,7 @@ const APP_GRID_OPENED_LINE = 'app grid opened';
 const APP_GRID_CLOSED_LINE = 'app grid closed';
 const CLOSE_APP_FOLDER_LINE = 'close app folder';
 const APP_LIBRARY_NAME = 'Show Apps';
+const PANEL_ONLY_ENVIRONMENT = ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'GI_TYPELIB_PATH'];
 const STYLE_PATH = GLib.build_filenamev([GLib.path_get_dirname(import.meta.url.replace('file://', '')), 'style.css']);
 
 const application = new Gtk.Application({ application_id: APPLICATION_ID, flags: Gio.ApplicationFlags.NON_UNIQUE });
@@ -43,12 +44,20 @@ function runningApplicationIdOf(desktopFile) {
     return runningApplicationIds.find((applicationId) => desktopFileOf(applicationId) === desktopFile) ?? null;
 }
 
+function appLaunchContext() {
+    const context = Gdk.Display.get_default().get_app_launch_context();
+    // gjs needs these to load Astal and gtk4-layer-shell, but apps it starts
+    // should inherit the session's own environment, not the panel's.
+    PANEL_ONLY_ENVIRONMENT.forEach((variable) => context.unsetenv(variable));
+    return context;
+}
+
 function activateOrLaunch(desktopFile, applicationIdIfRunning) {
     if (applicationIdIfRunning !== null) {
         print(['activate', applicationIdIfRunning].join(FIELD_SEPARATOR));
         return;
     }
-    GioUnix.DesktopAppInfo.new(desktopFile).launch([], Gdk.Display.get_default().get_app_launch_context());
+    GioUnix.DesktopAppInfo.new(desktopFile).launch([], appLaunchContext());
     print('launched');
 }
 

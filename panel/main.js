@@ -6,6 +6,7 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio?version=2.0';
 import GLib from 'gi://GLib?version=2.0';
 import Gtk from 'gi://Gtk?version=4.0';
+import NM from 'gi://NM?version=1.0';
 import Pango from 'gi://Pango?version=1.0';
 import System from 'system';
 
@@ -40,6 +41,8 @@ const ACTIVE_WORKSPACE_DOT_CLASS = 'workspace-dot-active';
 const VOLUME_LOW_LEVEL = 0.33;
 const VOLUME_HIGH_LEVEL = 0.66;
 const WORKSPACE_HELPER = GLib.getenv('CHAMP_DE_MARS_WORKSPACES') ?? 'champ-de-mars-workspaces';
+const VPN_CONNECTION_TYPES = ['vpn', 'wireguard', 'tun'];
+const VPN_ICON_GAP_PIXELS = 4;
 const STYLE_PATH = GLib.build_filenamev([GLib.path_get_dirname(import.meta.url.replace('file://', '')), 'style.css']);
 const ACCENT_FOREGROUND = '#ffffff';
 const ACCENT_BACKGROUNDS = {
@@ -187,14 +190,44 @@ function volumeIcon() {
     return icon;
 }
 
+function vpnIsUp(activeConnections) {
+    return activeConnections.some((active) => (
+        active.get_state() === NM.ActiveConnectionState.ACTIVATED
+        && VPN_CONNECTION_TYPES.includes(active.get_connection()?.get_connection_type())
+    ));
+}
+
 function networkIcon() {
-    const icon = new Gtk.Image({ css_classes: ['panel-icon'] });
+    const connectionIcon = new Gtk.Image({ css_classes: ['panel-icon'] });
+    const vpnIcon = new Gtk.Image({
+        icon_name: 'network-vpn-symbolic',
+        css_classes: ['panel-icon'],
+        tooltip_text: 'VPN',
+        visible: false,
+    });
+    const icon = new Gtk.Box({ spacing: VPN_ICON_GAP_PIXELS });
+    icon.append(connectionIcon);
+    icon.append(vpnIcon);
+
+    const stateHandlers = new Map();
     const refresh = () => {
         const connection = network.wifi?.enabled ? network.wifi : network.wired;
-        icon.set_from_icon_name(connection?.icon_name ?? 'network-offline-symbolic');
+        connectionIcon.set_from_icon_name(connection?.icon_name ?? 'network-offline-symbolic');
+        const activeConnections = network.client.get_active_connections();
+        vpnIcon.set_visible(vpnIsUp(activeConnections));
+        for (const active of activeConnections) {
+            if (stateHandlers.has(active.get_path())) continue;
+            stateHandlers.set(active.get_path(), { active, handler: active.connect('notify::state', refresh) });
+        }
+        for (const [path, watched] of stateHandlers) {
+            if (activeConnections.some((active) => active.get_path() === path)) continue;
+            watched.active.disconnect(watched.handler);
+            stateHandlers.delete(path);
+        }
     };
     refresh();
     network.connect('notify', refresh);
+    network.client.connect('notify::active-connections', refresh);
     return icon;
 }
 

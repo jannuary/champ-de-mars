@@ -19,7 +19,7 @@ use smithay::{
     wayland::seat::WaylandFocus,
 };
 
-use crate::{state::Desktop, tiling::SPAWN_ANIMATION_DURATION};
+use crate::{state::Desktop, tiling::CLOSING_ANIMATION_DURATION};
 
 const CAPTURE_SCALE: f64 = 1.0;
 const LOGICAL_BUFFER_SCALE: i32 = 1;
@@ -47,7 +47,7 @@ pub struct ClosingWindow {
 
 impl ClosingWindow {
     pub fn is_finished(&self) -> bool {
-        self.started_at.elapsed() >= SPAWN_ANIMATION_DURATION
+        self.started_at.elapsed() >= CLOSING_ANIMATION_DURATION
     }
 }
 

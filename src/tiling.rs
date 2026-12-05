@@ -374,6 +374,8 @@ const SPAWN_SPRING_FREQUENCY_PER_SECOND: f64 = 3.5;
 const SPAWN_SPRING_DAMPING_RATIO: f64 = 0.75;
 const SPAWN_FADE_DURATION: Duration = Duration::from_millis(150);
 pub const SPAWN_ANIMATION_DURATION: Duration = Duration::from_millis(380);
+pub const CLOSING_ANIMATION_DURATION: Duration = Duration::from_millis(150);
+const CLOSING_SCALE_AT_END: f64 = 0.8;
 
 pub struct SpawnAppearance {
     pub scale: f64,
@@ -415,11 +417,11 @@ fn spawn_appearance_at(elapsed: Duration) -> SpawnAppearance {
 }
 
 pub fn closing_appearance(elapsed: Duration) -> SpawnAppearance {
-    let progress = (elapsed.as_secs_f64() / SPAWN_ANIMATION_DURATION.as_secs_f64()).min(1.0);
-    let remaining = 1.0 - progress * progress;
+    let progress = (elapsed.as_secs_f64() / CLOSING_ANIMATION_DURATION.as_secs_f64()).min(1.0);
+    let eased = 1.0 - (1.0 - progress).powi(2);
     SpawnAppearance {
-        scale: remaining,
-        alpha: remaining as f32,
+        scale: 1.0 - (1.0 - CLOSING_SCALE_AT_END) * eased,
+        alpha: (1.0 - eased) as f32,
     }
 }
 

@@ -82,7 +82,7 @@ Past that, the least recently used window becomes a miniature: a live thumbnail 
 - Quarters split evenly unless a window needs more height. If both need more than the side has, the split doesn't happen. When one quarter leaves, the other takes the half.
 - Maximizing or fullscreen moves a window to its own workspace; restoring returns it to its mosaic slot, half or quarter.
 - Windows have 12 px squircle corners (x⁴ + y⁴ = r⁴), except maximized or fullscreen.
-- Opening scales a window in with a gentle spring and a 150 ms fade, under 400 ms in all. Closing shrinks and fades it without bounce, then the rest glide into the gap. Dropped, swapped and displaced windows spring into place, dropped ones bouncing more the further they were dragged.
+- Opening scales a window in with a gentle spring and a 150 ms fade, under 400 ms in all. Closing shrinks it to four fifths and fades it out over 150 ms, easing out, then the rest glide into the gap. Dropped, swapped and displaced windows spring into place, dropped ones bouncing more the further they were dragged.
 
 ## GNOME integration
 

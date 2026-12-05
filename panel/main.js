@@ -42,7 +42,7 @@ const VOLUME_LOW_LEVEL = 0.33;
 const VOLUME_HIGH_LEVEL = 0.66;
 const WORKSPACE_HELPER = GLib.getenv('CHAMP_DE_MARS_WORKSPACES') ?? 'champ-de-mars-workspaces';
 const VPN_CONNECTION_TYPES = ['vpn', 'wireguard', 'tun'];
-const VPN_ICON_GAP_PIXELS = 4;
+const STATUS_ICON_SPACING_PIXELS = 12;
 const STYLE_PATH = GLib.build_filenamev([GLib.path_get_dirname(import.meta.url.replace('file://', '')), 'style.css']);
 const ACCENT_FOREGROUND = '#ffffff';
 const ACCENT_BACKGROUNDS = {
@@ -205,7 +205,7 @@ function networkIcon() {
         tooltip_text: 'VPN',
         visible: false,
     });
-    const icon = new Gtk.Box({ spacing: VPN_ICON_GAP_PIXELS });
+    const icon = new Gtk.Box({ spacing: STATUS_ICON_SPACING_PIXELS });
     icon.append(connectionIcon);
     icon.append(vpnIcon);
 
@@ -402,7 +402,7 @@ application.connect('activate', () => {
     monitors.forEach((gdkMonitor, index) => {
         const connector = gdkMonitor.get_connector();
         pieceWindow(gdkMonitor, `left-${index}`, Astal.WindowAnchor.TOP | Astal.WindowAnchor.LEFT, [workspaceBox(connector)]);
-        const status = new Gtk.Box({ spacing: 12, css_classes: ['panel-status'] });
+        const status = new Gtk.Box({ spacing: STATUS_ICON_SPACING_PIXELS, css_classes: ['panel-status'] });
         [keyboardLayoutLabel(), bluetoothIcon(), networkIcon(), volumeIcon(), batteryIcon()].forEach((item) => status.append(item));
         const notificationCount = new Gtk.Label({ css_classes: ['notification-count'] });
         notifications.subscribe(() => {

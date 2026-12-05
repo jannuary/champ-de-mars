@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use smithay::{
     desktop::{Window, WindowSurfaceType},
     input::pointer::MotionEvent,
@@ -15,8 +17,8 @@ use crate::{
     output_scale::tell_window_its_scale,
     state::Desktop,
     tiling::{
-        SPAWN_ANIMATION_DURATION, dialog_parent, is_dialog, make_dialog, mark_recently_used,
-        miniature_region, remember_preferred_size, start_spawn_animation,
+        dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
+        remember_preferred_size, start_spawn_animation,
     },
 };
 
@@ -118,11 +120,7 @@ impl Desktop {
         }
         if let Some((monitor_index, shown_before)) = shown_before {
             self.retile_monitor(monitor_index);
-            self.glide_aside_from_shown_positions(
-                monitor_index,
-                shown_before,
-                SPAWN_ANIMATION_DURATION,
-            );
+            self.glide_aside_from_shown_positions(monitor_index, shown_before, Duration::ZERO);
         }
 
         if self.focused_window.as_ref() != Some(&closed_window) {

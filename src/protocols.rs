@@ -557,6 +557,10 @@ pub fn advertise_input_method_protocols(display_handle: &DisplayHandle) {
 }
 
 impl InputMethodHandler for Desktop {
+    fn input_method_keyboard_grab_allowed(&self) -> bool {
+        !self.session_is_locked()
+    }
+
     fn new_popup(&mut self, surface: InputMethodPopupSurface) {
         place_below_the_text_cursor(&surface);
         if let Err(track_error) = self.popups.track_popup(PopupKind::InputMethod(surface)) {

@@ -82,7 +82,9 @@ where
         &KeyboardGrabStartData { focus: None }
     }
 
-    fn unset(&mut self, _data: &mut D) {}
+    fn unset(&mut self, _data: &mut D) {
+        self.inner.lock().unwrap().grab = None;
+    }
 }
 
 /// User data of ZwpInputKeyboardGrabV2 object
@@ -106,11 +108,13 @@ impl<D: SeatHandler + 'static> Dispatch<ZwpInputMethodKeyboardGrabV2, InputMetho
     fn destroyed(
         state: &mut D,
         _client: ClientId,
-        _object: &ZwpInputMethodKeyboardGrabV2,
+        object: &ZwpInputMethodKeyboardGrabV2,
         data: &InputMethodKeyboardUserData<D>,
     ) {
-        data.handle.inner.lock().unwrap().grab = None;
-        data.keyboard_handle.unset_grab(state);
+        let owns_grab = data.handle.inner.lock().unwrap().grab.as_ref() == Some(object);
+        if owns_grab {
+            data.keyboard_handle.unset_grab(state);
+        }
     }
 
     fn request(

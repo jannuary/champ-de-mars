@@ -24,7 +24,7 @@ use std::{
 
 use smithay::reexports::calloop;
 
-use crate::state::Desktop;
+use crate::{logind::end_with_the_compositor, state::Desktop};
 
 const SATELLITE_PROGRAM: &str = "xwayland-satellite";
 const SATELLITE_PROGRAM_VARIABLE: &str = "CHAMP_DE_MARS_XWAYLAND_SATELLITE";
@@ -200,6 +200,7 @@ fn spawn_xwayland_satellite(
         command.arg("-listenfd").arg(fd.to_string());
     }
 
+    end_with_the_compositor(&mut command);
     unsafe {
         command.pre_exec(move || {
             for fd in &listener_fds {

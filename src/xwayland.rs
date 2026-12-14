@@ -169,7 +169,7 @@ fn satellite_program() -> OsString {
 
 fn satellite_accepts_listenfds(program: &OsStr) -> bool {
     Command::new(program)
-        .arg("--test-listenfd-support")
+        .args([":0", "--test-listenfd-support"])
         .env_remove("DISPLAY")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

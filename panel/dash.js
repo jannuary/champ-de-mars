@@ -16,6 +16,7 @@ const SHELL_SCHEMA = 'org.gnome.shell';
 const FAVORITES_KEY = 'favorite-apps';
 const FIELD_SEPARATOR = '\t';
 const RUNNING_APPS_LINE_START = 'running';
+const RUNNING_APPS_REFRESH_MILLISECONDS = 100;
 const APP_GRID_OPENED_LINE = 'app grid opened';
 const APP_GRID_CLOSED_LINE = 'app grid closed';
 const CLOSE_APP_FOLDER_LINE = 'close app folder';
@@ -54,7 +55,7 @@ function appLaunchContext() {
 
 function activateOrLaunch(desktopFile, applicationIdIfRunning) {
     if (applicationIdIfRunning !== null) {
-        print(['activate', applicationIdIfRunning].join(FIELD_SEPARATOR));
+        print(['activate', encodeURIComponent(applicationIdIfRunning)].join(FIELD_SEPARATOR));
         return;
     }
     GioUnix.DesktopAppInfo.new(desktopFile).launch([], appLaunchContext());
@@ -119,6 +120,19 @@ function refillDashes() {
 
 function followCompositor() {
     const reader = new Gio.DataInputStream({ base_stream: new GioUnix.InputStream({ fd: 0, close_fd: false }) });
+    let pendingApplicationIds = null;
+    const queueRunningApps = (applicationIds) => {
+        if (pendingApplicationIds === null) {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, RUNNING_APPS_REFRESH_MILLISECONDS, () => {
+                runningApplicationIds = pendingApplicationIds.map(decodeURIComponent);
+                pendingApplicationIds = null;
+                refillDashes();
+                forEachAppGrid((appGrid) => appGrid.showRunning());
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        pendingApplicationIds = applicationIds;
+    };
     const readNextLine = () => {
         reader.read_line_async(GLib.PRIORITY_DEFAULT, null, (stream, result) => {
             const [line] = stream.read_line_finish_utf8(result);
@@ -128,9 +142,7 @@ function followCompositor() {
             }
             const [lineStart, ...applicationIds] = line.split(FIELD_SEPARATOR);
             if (lineStart === RUNNING_APPS_LINE_START) {
-                runningApplicationIds = applicationIds;
-                refillDashes();
-                forEachAppGrid((appGrid) => appGrid.showRunning());
+                queueRunningApps(applicationIds);
             }
             if (line === APP_GRID_OPENED_LINE) forEachAppGrid((appGrid) => appGrid.opened());
             if (line === APP_GRID_CLOSED_LINE) forEachAppGrid((appGrid) => appGrid.closed());

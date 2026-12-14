@@ -1,9 +1,15 @@
 use std::{
+    collections::VecDeque,
     io::{BufRead, BufReader, Write},
     path::Path,
-    process::{ChildStdin, Command, Stdio},
+    process::{Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, SyncSender, TrySendError},
+    },
 };
 
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use smithay::{
     desktop::{LayerSurface, Window},
     reexports::{
@@ -29,14 +35,49 @@ const FIELD_SEPARATOR: char = '\t';
 const RUNNING_APPS_LINE_START: &str = "running";
 const ACTIVATE_LINE_START: &str = "activate";
 const LAUNCHED_LINE: &str = "launched";
+const MAX_PENDING_CONTROLS: usize = 16;
 
 pub fn is_dash(layer: &LayerSurface) -> bool {
     layer.namespace() == DASH_NAMESPACE
 }
 
+// Control messages are ordered; running apps are a snapshot and only the latest matters.
+#[derive(Default)]
+struct DashUpdates {
+    controls: VecDeque<String>,
+    running_apps: Option<String>,
+}
+
+impl DashUpdates {
+    fn next_line(&mut self) -> Option<String> {
+        self.controls
+            .pop_front()
+            .or_else(|| self.running_apps.take())
+    }
+}
+
 pub struct Dash {
-    input: ChildStdin,
-    running_apps_it_knows: Option<String>,
+    updates: Arc<Mutex<DashUpdates>>,
+    writer_wake: SyncSender<()>,
+    last_running_apps: Option<Vec<String>>,
+}
+
+impl Dash {
+    fn wake_writer(&self) -> bool {
+        match self.writer_wake.try_send(()) {
+            Ok(()) | Err(TrySendError::Full(())) => true,
+            Err(TrySendError::Disconnected(())) => false,
+        }
+    }
+}
+
+fn running_apps_line(app_ids: &[String]) -> String {
+    let mut line = RUNNING_APPS_LINE_START.to_owned();
+    for id in app_ids {
+        line.push(FIELD_SEPARATOR);
+        line.extend(utf8_percent_encode(id, NON_ALPHANUMERIC));
+    }
+    line
 }
 
 impl Desktop {
@@ -55,7 +96,17 @@ impl Desktop {
         let Some(dash) = self.dash.as_mut() else {
             return;
         };
-        if writeln!(dash.input, "{line}").is_err() {
+        {
+            let mut updates = dash.updates.lock().unwrap();
+            if updates.controls.len() == MAX_PENDING_CONTROLS {
+                tracing::warn!("dash stopped accepting control messages");
+                drop(updates);
+                self.dash = None;
+                return;
+            }
+            updates.controls.push_back(line.to_owned());
+        }
+        if !dash.wake_writer() {
             self.dash = None;
         }
     }
@@ -77,21 +128,21 @@ impl Desktop {
     }
 
     pub fn tell_dash_which_apps_run(&mut self) {
-        let running_apps = self
-            .running_application_ids()
-            .join(&FIELD_SEPARATOR.to_string());
-        let dash_already_knows = self
-            .dash
-            .as_ref()
-            .is_none_or(|dash| dash.running_apps_it_knows.as_ref() == Some(&running_apps));
-        if dash_already_knows {
+        if self.dash.is_none() {
             return;
         }
-        self.tell_dash(&format!(
-            "{RUNNING_APPS_LINE_START}{FIELD_SEPARATOR}{running_apps}"
-        ));
-        if let Some(dash) = self.dash.as_mut() {
-            dash.running_apps_it_knows = Some(running_apps);
+        let running_apps = self.running_application_ids();
+        let Some(dash) = self.dash.as_mut() else {
+            return;
+        };
+        if dash.last_running_apps.as_ref() == Some(&running_apps) {
+            return;
+        }
+        let line = running_apps_line(&running_apps);
+        dash.updates.lock().unwrap().running_apps = Some(line);
+        dash.last_running_apps = Some(running_apps);
+        if !dash.wake_writer() {
+            self.dash = None;
         }
     }
 
@@ -132,11 +183,10 @@ impl Desktop {
             self.app_folder_is_open = line == APP_FOLDER_OPENED_LINE;
             return;
         }
-        let mut fields = line.split(FIELD_SEPARATOR);
-        if let (Some(ACTIVATE_LINE_START), Some(chosen_application_id)) =
-            (fields.next(), fields.next())
-        {
-            self.activate_app_chosen_in_dash(chosen_application_id);
+        if let Some((ACTIVATE_LINE_START, application_id)) = line.split_once(FIELD_SEPARATOR) {
+            if let Ok(application_id) = percent_decode_str(application_id).decode_utf8() {
+                self.activate_app_chosen_in_dash(&application_id);
+            }
         }
     }
 
@@ -170,14 +220,32 @@ impl Desktop {
                 return;
             }
         };
-        let (Some(input), Some(output)) = (dash_process.stdin.take(), dash_process.stdout.take())
+        let (Some(mut input), Some(output)) =
+            (dash_process.stdin.take(), dash_process.stdout.take())
         else {
             return;
         };
+        let updates = Arc::new(Mutex::new(DashUpdates::default()));
+        let (writer_wake, wake_receiver) = mpsc::sync_channel(1);
         self.app_folder_is_open = false;
         self.dash = Some(Dash {
-            input,
-            running_apps_it_knows: None,
+            updates: updates.clone(),
+            writer_wake,
+            last_running_apps: None,
+        });
+        std::thread::spawn(move || {
+            while wake_receiver.recv().is_ok() {
+                loop {
+                    // Never hold the mailbox lock while writing to the pipe.
+                    let line = updates.lock().unwrap().next_line();
+                    let Some(line) = line else {
+                        break;
+                    };
+                    if writeln!(input, "{line}").is_err() {
+                        return;
+                    }
+                }
+            }
         });
         std::thread::spawn(move || {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
@@ -187,5 +255,24 @@ impl Desktop {
             }
             let _ = dash_process.wait();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_ids_round_trip_as_single_fields() {
+        let ids = ["org.example.Editor", "line\nbreak\twith% café", ""].map(str::to_owned);
+        let line = running_apps_line(&ids);
+        assert_eq!(line.lines().count(), 1);
+        let mut fields = line.split(FIELD_SEPARATOR);
+        assert_eq!(fields.next(), Some(RUNNING_APPS_LINE_START));
+        let decoded: Vec<_> = fields
+            .map(|field| percent_decode_str(field).decode_utf8().unwrap())
+            .collect();
+        assert_eq!(decoded, ids);
+        assert_eq!(running_apps_line(&[]), RUNNING_APPS_LINE_START);
     }
 }

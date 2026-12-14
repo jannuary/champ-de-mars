@@ -245,13 +245,18 @@ fn check_socket_directory_permissions() -> io::Result<()> {
     // SAFETY: getuid has no preconditions.
     let our_uid = unsafe { libc::getuid() };
 
+    if !directory.is_dir() {
+        return Err(io::Error::other(format!(
+            "{X11_SOCKET_DIRECTORY} is not a directory"
+        )));
+    }
     if directory.uid() != temporary.uid() && directory.uid() != our_uid {
         return Err(io::Error::other(format!(
             "{X11_SOCKET_DIRECTORY} is owned by another user"
         )));
     }
-    let is_world_writable = directory.mode() & 0o022 == 0o022;
-    let has_the_sticky_bit = directory.mode() & 0o1000 == 0o1000;
+    let is_world_writable = directory.mode() & 0o002 != 0;
+    let has_the_sticky_bit = directory.mode() & 0o1000 != 0;
     if !is_world_writable || !has_the_sticky_bit {
         return Err(io::Error::other(format!(
             "{X11_SOCKET_DIRECTORY} is not a sticky world-writable directory"

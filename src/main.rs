@@ -206,6 +206,7 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     logind::watch_logind(&loop_handle, &mut desktop);
 
     event_loop.run(None, &mut desktop, |desktop| {
+        desktop.reap_acquire_waits();
         after_dispatch(desktop);
         desktop.publish_replay_buffer_state();
         desktop.space.refresh();

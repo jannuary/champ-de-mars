@@ -184,13 +184,9 @@ impl Desktop {
             return true;
         };
         if window_is_served_by_x11(self, window) {
-            // Xwayland puts every X11 app on satellite's single Wayland
-            // connection, so a shared client no longer means a shared app.
-            // Compare application IDs, which satellite fills from WM_CLASS.
-            return window_is_served_by_x11(self, focused)
-                && crate::overview::application_id(window).is_some()
-                && crate::overview::application_id(window)
-                    == crate::overview::application_id(focused);
+            // Every X11 window shares satellite's Wayland connection, so only
+            // an explicit activation may focus one while another window has focus.
+            return false;
         }
         match (focused.wl_surface(), window.wl_surface()) {
             (Some(focused), Some(opened)) => focused.id().same_client_as(&opened.id()),

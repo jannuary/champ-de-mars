@@ -1,4 +1,4 @@
-use std::{os::fd::OwnedFd, sync::Arc};
+use std::sync::Arc;
 
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
@@ -48,7 +48,7 @@ use smithay::{
             SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
         },
         selection::{
-            SelectionHandler, SelectionSource, SelectionTarget,
+            SelectionHandler,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
@@ -382,24 +382,6 @@ impl SeatHandler for Desktop {
 
 impl SelectionHandler for Desktop {
     type SelectionUserData = ();
-
-    fn new_selection(
-        &mut self,
-        _target: SelectionTarget,
-        _source: Option<SelectionSource>,
-        _seat: Seat<Self>,
-    ) {
-    }
-
-    fn send_selection(
-        &mut self,
-        _target: SelectionTarget,
-        _mime_type: String,
-        _fd: OwnedFd,
-        _seat: Seat<Self>,
-        _user_data: &(),
-    ) {
-    }
 }
 
 impl DataDeviceHandler for Desktop {

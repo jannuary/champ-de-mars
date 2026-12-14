@@ -304,7 +304,7 @@ fn create_lock_file(lock_path: &Path) -> io::Result<()> {
         Err(open_error) => return Err(open_error),
     };
     let written =
-        write!(lock_file, "{:>10}\n", std::process::id()).and_then(|()| lock_file.flush());
+        writeln!(lock_file, "{:>10}", std::process::id()).and_then(|()| lock_file.flush());
     if let Err(write_error) = written {
         drop(lock_file);
         let _ = fs::remove_file(lock_path);
@@ -317,10 +317,15 @@ fn bind_display_sockets(display_number: u32) -> io::Result<(Vec<OwnedFd>, PathBu
     let socket_path = PathBuf::from(format!("{X11_SOCKET_DIRECTORY}/X{display_number}"));
     let _ = fs::remove_file(&socket_path);
 
-    let mut listeners = Vec::new();
     #[cfg(target_os = "linux")]
-    listeners.push(OwnedFd::from(bind_abstract_socket(display_number)?));
-    listeners.push(OwnedFd::from(bind_unix_socket(&socket_path)?));
+    let abstract_listener = Some(OwnedFd::from(bind_abstract_socket(display_number)?));
+    #[cfg(not(target_os = "linux"))]
+    let abstract_listener = None;
+    let path_listener = OwnedFd::from(bind_unix_socket(&socket_path)?);
+    let listeners = abstract_listener
+        .into_iter()
+        .chain([path_listener])
+        .collect();
 
     Ok((listeners, socket_path))
 }

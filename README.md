@@ -6,6 +6,8 @@ A Wayland compositor built on [Smithay](https://github.com/Smithay/smithay). Win
 
 Build with `cargo build --release`. Instant Replay links FFmpeg, so the build needs its development files and `clang` (on Fedora: `libavcodec-free-devel`, `libavformat-free-devel`, `libswscale-free-devel` and `clang`). Without a flag it runs in a window inside another desktop, and as a session otherwise.
 
+X11 apps need [`xwayland-satellite`](https://github.com/Supreeeme/xwayland-satellite) 0.8 or newer on `PATH`, which runs `Xwayland` itself (`xorg-x11-server-Xwayland` on Fedora). Without it only Wayland apps run, and the log says so.
+
 In a window:
 
 ```sh
@@ -102,7 +104,7 @@ Mouse and touchpad settings apply only in a session; trackpoints use the mouse o
 
 ### Activation
 
-`xdg-activation` tokens need a real key press or click delivered to the requesting client. They're single-use, expire after 5 seconds, and die on focus change or lock. An optional target app ID must match. Activation is rechecked if the window maps later, and still works after the launcher closes. Compositor launches get `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`; X11 startup IDs work too. Unauthorized windows open in the background, even on another workspace. External window-management requests need recent input too.
+`xdg-activation` tokens need a real key press or click delivered to the requesting client. They're single-use, expire after 5 seconds, and die on focus change or lock. An optional target app ID must match. Activation is rechecked if the window maps later, and still works after the launcher closes. Compositor launches get `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`; X11 apps activate through the token, which satellite forwards, not X11 startup IDs. Unauthorized windows open in the background, even on another workspace. External window-management requests need recent input too.
 
 ## Panels and launchers
 
@@ -201,13 +203,13 @@ Memory use is the bitrate times the length: about 60 MB for a minute at 8000 kbi
 
 ## Sandboxed apps
 
-Apps connected through `security-context`, as Flatpak does, can't see screen capture, layer shell, session lock, workspaces, display arrangement, foreign toplevel management, window lists, `input-method`, `virtual-keyboard`, `virtual-pointer`, `ext-data-control` or `security-context`.
+Apps connected through `security-context`, as Flatpak does, can't see screen capture, layer shell, session lock, workspaces, display arrangement, foreign toplevel management, window lists, `input-method`, `virtual-keyboard`, `virtual-pointer`, `ext-data-control` or `security-context`. X11 apps aren't connected through `security-context`: they talk to `xwayland-satellite`, which isn't sandboxed, so those restrictions don't apply to them.
 
 ## X11 apps
 
-Xwayland starts with the compositor (`xorg-x11-server-Xwayland` on Fedora). Launched apps get `DISPLAY`, and a session passes it to systemd and D-Bus too. Without Xwayland only Wayland apps run, and the log says so.
+The compositor opens an X11 socket at startup and runs `xwayland-satellite` against it. Launched apps get `DISPLAY`, and a session passes it to systemd and D-Bus too. Without satellite only Wayland apps run, and the log says so. Set `CHAMP_DE_MARS_XWAYLAND_SATELLITE` to use a satellite binary outside `PATH`.
 
-X11 windows tile like any other, and their popups stay where the app puts them. Clipboard works both ways, via a patched Smithay in `vendor/` ([why](vendor/README.md)).
+X11 windows tile like any other, and their menus open as normal popups. Satellite draws a title bar for each one, handles their clipboard both ways and picks their scale from Xsettings, so they stay sharp on scaled displays.
 
 ## Crashes and logs
 
@@ -223,7 +225,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - Touchscreens, tablets, gamma control, direct scanout, the hardware cursor plane, VRR, explicit sync and DRM leasing weren't tried on hardware. The session test only shows the rest still works with them in place.
 - No per-workspace toggles from MosaicWM yet.
 - Miniatures restore on click only, not hover, and don't shrink below 256 px.
-- X11 windows get no title bar, so apps expecting one can only be moved and resized with Mod and the mouse, or the keyboard. On scaled displays they're stretched and blurry.
+- X11 windows get a title bar drawn by xwayland-satellite, which doesn't match GNOME's, and satellite picks the smallest monitor's scale when monitors differ. Apps that place windows at screen coordinates, such as Steam's notifications, won't land where they expect. If satellite exits, the compositor keeps running but X11 apps won't start until the session is restarted.
 - MP4 recordings use VA-API H.264 when available, otherwise OpenH264. A recording's sound and picture are lined up by when they arrive, so they can be a fraction of a second apart.
 - The capture toolbar's Screen mode captures the display the toolbar is on, not one you pick. Window mode highlights windows where they are instead of laying them out as thumbnails, and captures what the screen shows there, including anything overlapping the window. There is no Edit button, as there is no editor.
 - With `h264_vaapi` Instant Replay renders each frame into a dmabuf and converts it on the GPU, with no readback. `h264_nvenc` and the software encoders still read every frame back and convert it on the CPU. The VA-API path has run on an AMD RX 460. VA-API uses the render node in `CHAMP_DE_MARS_VAAPI_DEVICE`, `/dev/dri/renderD128` by default, for both the buffers and the encoder. Clips aren't re-encoded to a constant frame rate or a size limit.
@@ -294,7 +296,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] A dash with `org.gnome.shell favorite-apps` and other running apps, part of the panel (needs `gjs` and Astal). It can't be rearranged
 - [x] Open, close and swap animations
 - [x] `wlr-layer-shell`
-- [x] Xwayland
+- [x] Xwayland, through `xwayland-satellite`
 - [x] `ext-foreign-toplevel-list`
 - Minimizing is left out on purpose.
 

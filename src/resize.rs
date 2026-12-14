@@ -2,9 +2,8 @@ use smithay::{
     desktop::Window,
     input::pointer::{CursorIcon, Focus, GrabStartData, PointerHandle},
     reexports::{wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::Resource},
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size},
+    utils::{Logical, Point, Rectangle, Serial, Size},
     wayland::{seat::WaylandFocus, shell::xdg::ToplevelSurface},
-    xwayland::xwm::ResizeEdge as X11ResizeEdge,
 };
 
 use crate::{
@@ -50,26 +49,6 @@ impl From<xdg_toplevel::ResizeEdge> for ResizeEdges {
             Edge::Top | Edge::TopLeft | Edge::TopRight => Some(Half::Top),
             Edge::Bottom | Edge::BottomLeft | Edge::BottomRight => Some(Half::Bottom),
             _ => None,
-        };
-        Self {
-            horizontal,
-            vertical,
-        }
-    }
-}
-
-impl From<X11ResizeEdge> for ResizeEdges {
-    fn from(edge: X11ResizeEdge) -> Self {
-        use X11ResizeEdge as Edge;
-        let horizontal = match edge {
-            Edge::Left | Edge::TopLeft | Edge::BottomLeft => Some(Side::Left),
-            Edge::Right | Edge::TopRight | Edge::BottomRight => Some(Side::Right),
-            Edge::Top | Edge::Bottom => None,
-        };
-        let vertical = match edge {
-            Edge::Top | Edge::TopLeft | Edge::TopRight => Some(Half::Top),
-            Edge::Bottom | Edge::BottomLeft | Edge::BottomRight => Some(Half::Bottom),
-            Edge::Left | Edge::Right => None,
         };
         Self {
             horizontal,
@@ -246,11 +225,6 @@ impl Desktop {
         if let Some(window) = self.window_for_toplevel(toplevel) {
             self.begin_client_window_resize(&window, &pointer, serial, edges);
         }
-    }
-
-    pub fn start_x11_window_resize(&mut self, window: &Window, edges: ResizeEdges) {
-        let pointer = self.pointer.clone();
-        self.begin_client_window_resize(window, &pointer, SERIAL_COUNTER.next_serial(), edges);
     }
 
     fn begin_client_window_resize(

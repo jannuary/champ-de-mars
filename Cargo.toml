@@ -15,7 +15,7 @@ percent-encoding = "2.3.2"
 roxmltree = "0.21"
 wayland-protocols = { version = "0.32", features = ["client", "server", "staging"] }
 wayland-client = "0.31"
-smithay = { version = "0.7", default-features = false, features = ["backend_winit", "backend_drm", "backend_gbm", "backend_egl", "backend_libinput", "backend_udev", "backend_session_libseat", "renderer_gl", "use_system_lib", "wayland_frontend", "desktop", "xwayland"] }
+smithay = { version = "0.7", default-features = false, features = ["backend_winit", "backend_drm", "backend_gbm", "backend_egl", "backend_libinput", "backend_udev", "backend_session_libseat", "renderer_gl", "use_system_lib", "wayland_frontend", "desktop"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 xcursor = "0.3"

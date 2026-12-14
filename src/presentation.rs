@@ -36,7 +36,7 @@ pub fn take_feedback(
             .then(|| output.clone())
     };
     let flags = |_: &WlSurface, _: &SurfaceData| wp_presentation_feedback::Kind::empty();
-    for window in desktop.placed_windows().chain(&desktop.unmanaged_windows) {
+    for window in desktop.placed_windows() {
         window.take_presentation_feedback(&mut feedback, shown_on_output, flags);
     }
     for layer in layer_map_for_output(output).layers() {

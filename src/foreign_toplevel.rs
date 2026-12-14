@@ -52,19 +52,15 @@ pub fn advertise_foreign_toplevel_protocol(display_handle: &DisplayHandle) {
 }
 
 fn title(window: &Window) -> String {
-    if let Some(toplevel) = window.toplevel() {
-        return with_states(toplevel.wl_surface(), |states| {
+    window.toplevel().map_or_else(String::new, |toplevel| {
+        with_states(toplevel.wl_surface(), |states| {
             states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
                 .and_then(|data| data.lock().ok()?.title.clone())
                 .unwrap_or_default()
-        });
-    }
-    window
-        .x11_surface()
-        .map(|surface| surface.title())
-        .unwrap_or_default()
+        })
+    })
 }
 
 fn snapshots(desktop: &Desktop) -> Vec<WindowSnapshot> {
@@ -304,11 +300,6 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, Window> for Desktop {
             Request::Close => {
                 if let Some(toplevel) = window.toplevel() {
                     toplevel.send_close();
-                }
-                if let Some(surface) = window.x11_surface()
-                    && let Err(error) = surface.close()
-                {
-                    tracing::warn!("failed to close a foreign window: {error}");
                 }
             }
             Request::SetMaximized => {

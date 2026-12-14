@@ -45,9 +45,7 @@ use smithay::{
         shm::ShmState,
         socket::ListeningSocketSource,
         xdg_foreign::XdgForeignState,
-        xwayland_shell::XWaylandShellState,
     },
-    xwayland::{X11Wm, XWaylandClientData},
 };
 
 use crate::{
@@ -71,6 +69,7 @@ use crate::{
     windows::WindowAwaitingFirstBuffer,
     workspace_protocol::{WorkspaceProtocolState, advertise_workspace_protocol},
     workspaces::Monitor,
+    xwayland::X11Display,
 };
 
 const SEAT_NAME: &str = "seat0";
@@ -95,7 +94,6 @@ pub struct Desktop {
     pub loop_handle: LoopHandle<'static, Desktop>,
     pub space: Space<Window>,
     pub monitors: Vec<Monitor>,
-    pub unmanaged_windows: Vec<Window>,
     pub focused_window: Option<Window>,
     pub overview_is_open: bool,
     pub foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState,
@@ -127,10 +125,10 @@ pub struct Desktop {
     pub xdg_shell_state: XdgShellState,
     pub xdg_foreign_state: XdgForeignState,
     pub xdg_dialog_state: XdgDialogState,
-    pub xwayland_shell_state: XWaylandShellState,
     pub layer_shell_state: WlrLayerShellState,
-    pub xwm: Option<X11Wm>,
-    pub x_display: Option<u32>,
+    pub x11_display: Option<String>,
+    pub x11_client_pid: Option<u32>,
+    pub x11_sockets: Option<X11Display>,
     pub pending_startup: Option<PendingStartup>,
     pub rounded_corners: Option<Option<GlesTexProgram>>,
     pub foreground_program: Option<Option<GlesTexProgram>>,
@@ -246,7 +244,6 @@ impl Desktop {
             loop_handle: event_loop.handle(),
             space: Space::default(),
             monitors: Vec::new(),
-            unmanaged_windows: Vec::new(),
             focused_window: None,
             overview_is_open: false,
             foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState::default(),
@@ -283,13 +280,13 @@ impl Desktop {
             xdg_shell_state: XdgShellState::new::<Desktop>(&display_handle),
             xdg_foreign_state: XdgForeignState::new::<Desktop>(&display_handle),
             xdg_dialog_state: XdgDialogState::new::<Desktop>(&display_handle),
-            xwayland_shell_state: XWaylandShellState::new::<Desktop>(&display_handle),
             layer_shell_state: WlrLayerShellState::new_with_filter::<Desktop, _>(
                 &display_handle,
                 client_is_outside_any_sandbox,
             ),
-            xwm: None,
-            x_display: None,
+            x11_display: None,
+            x11_client_pid: None,
+            x11_sockets: None,
             pending_startup: None,
             rounded_corners: None,
             foreground_program: None,
@@ -390,7 +387,11 @@ impl Desktop {
         };
         self.start_dash();
         if startup.starts_graphical_session {
-            graphical_session::start(&self.socket_name, self.x_display, &self.cursor_theme);
+            graphical_session::start(
+                &self.socket_name,
+                self.x11_display.as_deref(),
+                &self.cursor_theme,
+            );
         }
         self.spawn_command(&startup.command);
         if let Some(open_apps_file) = startup.open_apps_file {
@@ -428,8 +429,8 @@ impl Desktop {
             .env("XDG_SESSION_TYPE", CLIENT_SESSION_TYPE)
             .env("XCURSOR_THEME", &self.cursor_theme.name)
             .env("XCURSOR_SIZE", self.cursor_theme.size.to_string());
-        match self.x_display {
-            Some(display_number) => command.env("DISPLAY", format!(":{display_number}")),
+        match self.x11_display.as_deref() {
+            Some(display) => command.env("DISPLAY", display),
             None => command.env_remove("DISPLAY"),
         };
         let spawn_result = command.spawn();
@@ -490,9 +491,6 @@ pub fn client_is_outside_any_sandbox(client: &Client) -> bool {
 }
 
 pub fn client_compositor_state(client: &Client) -> &CompositorClientState {
-    if let Some(xwayland) = client.get_data::<XWaylandClientData>() {
-        return &xwayland.compositor_state;
-    }
     &client.get_data::<ClientState>().unwrap().compositor_state
 }
 

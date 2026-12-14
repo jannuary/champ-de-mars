@@ -11,14 +11,21 @@ use crate::{
     state::Desktop,
     tiling::{
         EdgeSplits, Half, Side, TilingMode, clear_rubber_band, client_maximum_size,
-        client_minimum_size, inset_by_spacing, set_preferred_size, set_rubber_frame,
-        start_rubber_spring, take_rubber_frame, tiling_mode, workspace_fits,
+        client_minimum_size, inset_by_spacing, miniature_region, set_preferred_size,
+        set_rubber_frame, start_rubber_spring, take_rubber_frame, tiling_mode, workspace_fits,
     },
     window_grab::{WindowGrab, WindowGrabKind},
+    xwayland::window_is_served_by_x11,
 };
 
 const MINIMUM_LENGTH_WITHOUT_CLIENT_LIMIT: i32 = 1;
 const OUTER_THIRD: f64 = 1.0 / 3.0;
+const X11_EDGE_OUTSIDE_REACH: f64 = 4.0;
+const X11_EDGE_INSIDE_REACH: f64 = 2.0;
+
+fn within_edge_reach(distance: f64) -> bool {
+    (-X11_EDGE_OUTSIDE_REACH..=X11_EDGE_INSIDE_REACH).contains(&distance)
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct ResizeEdges {
@@ -60,6 +67,32 @@ impl From<xdg_toplevel::ResizeEdge> for ResizeEdges {
 impl ResizeEdges {
     fn is_empty(self) -> bool {
         self.horizontal.is_none() && self.vertical.is_none()
+    }
+
+    fn near_pointer(
+        location: Point<f64, Logical>,
+        geometry: Rectangle<i32, Logical>,
+    ) -> Option<Self> {
+        let geometry = geometry.to_f64();
+        let left = location.x - geometry.loc.x;
+        let right = geometry.loc.x + geometry.size.w - location.x;
+        let top = location.y - geometry.loc.y;
+        let bottom = geometry.loc.y + geometry.size.h - location.y;
+        let horizontal = match (left, right) {
+            (left, _) if within_edge_reach(left) => Some(Side::Left),
+            (_, right) if within_edge_reach(right) => Some(Side::Right),
+            _ => None,
+        };
+        let vertical = match (top, bottom) {
+            (top, _) if within_edge_reach(top) => Some(Half::Top),
+            (_, bottom) if within_edge_reach(bottom) => Some(Half::Bottom),
+            _ => None,
+        };
+        let edges = Self {
+            horizontal,
+            vertical,
+        };
+        (!edges.is_empty()).then_some(edges)
     }
 
     fn nearest_to_pointer(
@@ -275,6 +308,59 @@ impl Desktop {
         self.begin_window_resize(window, start_data, &pointer, serial, edges);
     }
 
+    pub fn start_x11_edge_window_resize(
+        &mut self,
+        button: u32,
+        location: Point<f64, Logical>,
+        serial: Serial,
+    ) -> bool {
+        let Some((window, edges)) = self.x11_window_near_edge(location) else {
+            return false;
+        };
+        let start_data = GrabStartData {
+            focus: None,
+            button,
+            location,
+        };
+        let pointer = self.pointer.clone();
+        if !self.begin_window_resize(&window, start_data, &pointer, serial, edges) {
+            return false;
+        }
+        self.focus_window(Some(&window));
+        true
+    }
+
+    fn x11_window_near_edge(&self, location: Point<f64, Logical>) -> Option<(Window, ResizeEdges)> {
+        let monitor_index = self.monitor_index_under_pointer();
+        let monitor = self.monitors.get(monitor_index)?;
+        let mut outside_candidate = None;
+        for window in monitor
+            .active_workspace()
+            .windows_bottom_to_top
+            .iter()
+            .rev()
+        {
+            let Some(geometry) = self.space.element_geometry(window) else {
+                continue;
+            };
+            if geometry.to_f64().contains(location) {
+                if !window_is_served_by_x11(self, window) || miniature_region(window).is_some() {
+                    return None;
+                }
+                return ResizeEdges::near_pointer(location, geometry)
+                    .map(|edges| (window.clone(), edges));
+            }
+            if outside_candidate.is_none()
+                && window_is_served_by_x11(self, window)
+                && miniature_region(window).is_none()
+                && let Some(edges) = ResizeEdges::near_pointer(location, geometry)
+            {
+                outside_candidate = Some((window.clone(), edges));
+            }
+        }
+        outside_candidate
+    }
+
     fn begin_window_resize(
         &mut self,
         window: &Window,
@@ -282,17 +368,17 @@ impl Desktop {
         pointer: &PointerHandle<Desktop>,
         serial: Serial,
         requested_edges: ResizeEdges,
-    ) {
+    ) -> bool {
         let mode = tiling_mode(window);
         let edges = requested_edges.allowed_in(mode);
         if mode.needs_whole_workspace() || edges.is_empty() {
-            return;
+            return false;
         }
         let Some(geometry_start) = self.space.element_geometry(window) else {
-            return;
+            return false;
         };
         let Some(monitor_index) = self.monitor_index_holding(window) else {
-            return;
+            return false;
         };
 
         self.window_resize = Some(WindowResize {
@@ -314,6 +400,7 @@ impl Desktop {
             kind: WindowGrabKind::Resize,
         };
         pointer.set_grab(self, grab, serial, Focus::Clear);
+        true
     }
 
     pub fn apply_window_resize(&mut self) {

@@ -602,8 +602,18 @@ impl Desktop {
                 return;
             }
             if !self.focus_layer_under_pointer() {
-                self.focus_window_under_pointer();
-                self.start_modifier_window_grab(button, serial);
+                let modifiers = self.keyboard.modifier_state();
+                let started_resize = button == EVDEV_LEFT_BUTTON
+                    && !self.compositor_modifier.is_held(&modifiers)
+                    && self.start_x11_edge_window_resize(
+                        button,
+                        pointer.current_location(),
+                        serial,
+                    );
+                if !started_resize {
+                    self.focus_window_under_pointer();
+                    self.start_modifier_window_grab(button, serial);
+                }
             }
         }
 

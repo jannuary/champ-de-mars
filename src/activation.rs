@@ -17,7 +17,7 @@ use smithay::{
     },
 };
 
-use crate::state::Desktop;
+use crate::{state::Desktop, xwayland::window_is_served_by_x11};
 
 const MAXIMUM_RECENT_INPUT_EVENTS: usize = 32;
 const ACTIVATION_LIFETIME: Duration = Duration::from_secs(5);
@@ -193,17 +193,6 @@ impl Desktop {
             _ => false,
         }
     }
-}
-
-fn window_is_served_by_x11(desktop: &Desktop, window: &Window) -> bool {
-    let Some(x11_client_pid) = desktop.x11_client_pid else {
-        return false;
-    };
-    window
-        .wl_surface()
-        .and_then(|surface| surface.client())
-        .and_then(|client| client.get_credentials(&desktop.display_handle).ok())
-        .is_some_and(|credentials| credentials.pid as u32 == x11_client_pid)
 }
 
 impl XdgActivationHandler for Desktop {

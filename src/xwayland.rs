@@ -23,7 +23,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::reexports::calloop;
+use smithay::{
+    desktop::Window,
+    reexports::{calloop, wayland_server::Resource},
+    wayland::seat::WaylandFocus,
+};
 
 use crate::{logind::end_with_the_compositor, state::Desktop};
 
@@ -165,6 +169,17 @@ impl Desktop {
             self.x11_client_pid = None;
         }
     }
+}
+
+pub fn window_is_served_by_x11(desktop: &Desktop, window: &Window) -> bool {
+    let Some(x11_client_pid) = desktop.x11_client_pid else {
+        return false;
+    };
+    window
+        .wl_surface()
+        .and_then(|surface| surface.client())
+        .and_then(|client| client.get_credentials(&desktop.display_handle).ok())
+        .is_some_and(|credentials| credentials.pid as u32 == x11_client_pid)
 }
 
 fn satellite_program() -> OsString {

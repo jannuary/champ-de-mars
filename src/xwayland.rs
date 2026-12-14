@@ -10,7 +10,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     fs::{self, DirBuilder, OpenOptions},
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, Read, Write},
     os::{
         fd::{AsRawFd, OwnedFd, RawFd},
         unix::{
@@ -32,6 +32,7 @@ const X11_SOCKET_DIRECTORY: &str = "/tmp/.X11-unix";
 const TMP_DIRECTORY: &str = "/tmp";
 const FIRST_DISPLAY_NUMBER: u32 = 0;
 const DISPLAY_NUMBERS_TO_TRY: u32 = 50;
+const LOCK_FILE_READ_LIMIT: u64 = 16;
 
 /// The X11 sockets this compositor listens on, removed when it stops.
 pub struct X11Display {
@@ -266,9 +267,24 @@ fn check_socket_directory_permissions() -> io::Result<()> {
 }
 
 fn take_over_stale_lock(lock_path: &Path, display_number: u32) -> bool {
-    let Ok(contents) = fs::read_to_string(lock_path) else {
+    let Ok(lock_file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(lock_path)
+    else {
         return false;
     };
+    let Ok(metadata) = lock_file.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    let mut contents = String::new();
+    let mut limited_lock_file = lock_file.take(LOCK_FILE_READ_LIMIT);
+    if limited_lock_file.read_to_string(&mut contents).is_err() {
+        return false;
+    }
     let Ok(pid) = contents.trim().parse::<i32>() else {
         return false;
     };
@@ -286,7 +302,6 @@ fn take_over_stale_lock(lock_path: &Path, display_number: u32) -> bool {
 
     tracing::debug!("taking over stale X11 display :{display_number} from process {pid}");
     let _ = fs::remove_file(lock_path);
-    let _ = fs::remove_file(format!("{X11_SOCKET_DIRECTORY}/X{display_number}"));
     true
 }
 

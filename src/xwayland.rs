@@ -20,6 +20,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 use smithay::reexports::calloop;
@@ -33,6 +34,8 @@ const TMP_DIRECTORY: &str = "/tmp";
 const FIRST_DISPLAY_NUMBER: u32 = 0;
 const DISPLAY_NUMBERS_TO_TRY: u32 = 50;
 const LOCK_FILE_READ_LIMIT: u64 = 16;
+const SATELLITE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const SATELLITE_PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// The X11 sockets this compositor listens on, removed when it stops.
 pub struct X11Display {
@@ -169,14 +172,44 @@ fn satellite_program() -> OsString {
 }
 
 fn satellite_accepts_listenfds(program: &OsStr) -> bool {
-    Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args([":0", "--test-listenfd-support"])
         .env_remove("DISPLAY")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .stderr(Stdio::null());
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + SATELLITE_PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(SATELLITE_PROBE_POLL_INTERVAL);
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    "{} did not answer the -listenfd check within {} seconds",
+                    program.to_string_lossy(),
+                    SATELLITE_PROBE_TIMEOUT.as_secs()
+                );
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            Err(probe_error) => {
+                tracing::warn!(
+                    "failed to check whether {} supports -listenfd: {probe_error}",
+                    program.to_string_lossy()
+                );
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 fn spawn_xwayland_satellite(

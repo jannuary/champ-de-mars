@@ -1579,7 +1579,7 @@ pub fn send_frame_callbacks(desktop: &Desktop, output: &Output) {
         .iter()
         .filter(|monitor| monitor.output == *output)
         .flat_map(|monitor| &monitor.active_workspace().windows_bottom_to_top);
-    for window in visible_windows.chain(&desktop.unmanaged_windows) {
+    for window in visible_windows {
         window.send_frame(output, elapsed, Some(NO_FRAME_CALLBACK_THROTTLE), |_, _| {
             Some(output.clone())
         });

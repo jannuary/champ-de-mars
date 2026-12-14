@@ -235,11 +235,6 @@ impl Desktop {
 
     fn raise_window(&mut self, window: &Window) {
         self.space.raise_element(window, true);
-        if let (Some(xwm), Some(surface)) = (self.xwm.as_mut(), window.x11_surface())
-            && let Err(raise_error) = xwm.raise_window(surface)
-        {
-            tracing::warn!("failed to raise an X11 window: {raise_error}");
-        }
         self.move_window_to_top_of_its_workspace(window);
     }
 
@@ -364,10 +359,5 @@ impl Desktop {
 pub fn close_window(window: &Window) {
     if let Some(toplevel) = window.toplevel() {
         toplevel.send_close();
-    }
-    if let Some(surface) = window.x11_surface()
-        && let Err(close_error) = surface.close()
-    {
-        tracing::warn!("failed to close an X11 window: {close_error}");
     }
 }

@@ -120,7 +120,6 @@ impl CompositorHandler for Desktop {
 impl Desktop {
     fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {
         self.placed_windows()
-            .chain(&self.unmanaged_windows)
             .find(|window| {
                 window
                     .wl_surface()
@@ -386,35 +385,20 @@ impl SelectionHandler for Desktop {
 
     fn new_selection(
         &mut self,
-        target: SelectionTarget,
-        source: Option<SelectionSource>,
+        _target: SelectionTarget,
+        _source: Option<SelectionSource>,
         _seat: Seat<Self>,
     ) {
-        let Some(xwm) = self.xwm.as_mut() else {
-            return;
-        };
-        let mime_types = source.map(|source| source.mime_types());
-        if let Err(selection_error) = xwm.new_selection(target, mime_types) {
-            tracing::warn!("failed to offer the clipboard to X11 apps: {selection_error}");
-        }
     }
 
     fn send_selection(
         &mut self,
-        target: SelectionTarget,
-        mime_type: String,
-        fd: OwnedFd,
+        _target: SelectionTarget,
+        _mime_type: String,
+        _fd: OwnedFd,
         _seat: Seat<Self>,
         _user_data: &(),
     ) {
-        let Some(xwm) = self.xwm.as_mut() else {
-            return;
-        };
-        if let Err(selection_error) =
-            xwm.send_selection(target, mime_type, fd, self.loop_handle.clone())
-        {
-            tracing::warn!("failed to pass an X11 app's clipboard on: {selection_error}");
-        }
     }
 }
 

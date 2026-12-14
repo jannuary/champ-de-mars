@@ -75,7 +75,6 @@ impl Desktop {
     fn every_surface_tree_root(&self) -> Vec<WlSurface> {
         let window_surfaces = self
             .placed_windows()
-            .chain(&self.unmanaged_windows)
             .chain(
                 self.windows_awaiting_first_buffer
                     .iter()

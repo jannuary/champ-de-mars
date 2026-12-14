@@ -393,18 +393,13 @@ if (file) GdkPixbuf.Pixbuf.new_from_file_at_scale(file.get_path(), 48, 48, true)
 "#;
 
 pub fn application_id(window: &Window) -> Option<String> {
-    if let Some(surface) = window.toplevel() {
-        return smithay::wayland::compositor::with_states(surface.wl_surface(), |states| {
-            states
-                .data_map
-                .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
-                .and_then(|data| data.lock().ok()?.app_id.clone())
-        });
-    }
-    window
-        .x11_surface()
-        .map(|surface| surface.class())
-        .filter(|id| !id.is_empty())
+    let surface = window.toplevel()?;
+    smithay::wayland::compositor::with_states(surface.wl_surface(), |states| {
+        states
+            .data_map
+            .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+            .and_then(|data| data.lock().ok()?.app_id.clone())
+    })
 }
 
 pub type IconPixels = (Vec<u8>, i32, i32);

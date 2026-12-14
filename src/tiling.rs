@@ -470,9 +470,6 @@ fn is_carried(window: &Window) -> bool {
 }
 
 pub fn client_maximum_size(window: &Window) -> Size<i32, Logical> {
-    if let Some(surface) = window.x11_surface() {
-        return surface.max_size().unwrap_or_default();
-    }
     window.toplevel().map_or_else(Size::default, |toplevel| {
         with_states(toplevel.wl_surface(), |states| {
             states
@@ -485,9 +482,6 @@ pub fn client_maximum_size(window: &Window) -> Size<i32, Logical> {
 }
 
 pub fn client_minimum_size(window: &Window) -> Size<i32, Logical> {
-    if let Some(surface) = window.x11_surface() {
-        return surface.min_size().unwrap_or_default();
-    }
     window.toplevel().map_or_else(Size::default, |toplevel| {
         with_states(toplevel.wl_surface(), |states| {
             states
@@ -733,22 +727,6 @@ fn apply_region_to_window(window: &Window, mode: TilingMode, region: Rectangle<i
         let client_keeps_its_size =
             mode == TilingMode::Dialog && window.geometry().size == region.size;
         apply_region_to_toplevel(toplevel, mode, region, client_keeps_its_size);
-    }
-    let Some(surface) = window.x11_surface() else {
-        return;
-    };
-    let is_maximized = mode == TilingMode::Maximized;
-    if surface.is_maximized() != is_maximized {
-        let _ = surface.set_maximized(is_maximized);
-    }
-    let is_fullscreen = mode == TilingMode::Fullscreen;
-    if surface.is_fullscreen() != is_fullscreen {
-        let _ = surface.set_fullscreen(is_fullscreen);
-    }
-    if surface.geometry() != region
-        && let Err(configure_error) = surface.configure(region)
-    {
-        tracing::warn!("failed to place an X11 window: {configure_error}");
     }
 }
 

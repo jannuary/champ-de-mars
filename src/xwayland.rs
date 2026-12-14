@@ -1,350 +1,335 @@
-use std::{os::fd::OwnedFd, process::Stdio};
+//! Rootless X11 support, delegated to xwayland-satellite.
+//!
+//! champ-de-mars owns the X11 sockets, so `DISPLAY` is valid before the first
+//! X11 app starts, and spawns `xwayland-satellite` against them. Everything
+//! else — the X11 window manager, clipboard synchronisation, scaling and title
+//! bars — lives in satellite, and X11 windows reach the compositor as ordinary
+//! xdg_toplevels.
 
-use smithay::{
-    delegate_xwayland_shell,
-    desktop::Window,
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Rectangle, Size},
-    wayland::{
-        selection::{
-            SelectionTarget,
-            data_device::{
-                clear_data_device_selection, current_data_device_selection_userdata,
-                request_data_device_client_selection, set_data_device_selection,
-            },
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    fs::{self, DirBuilder, OpenOptions},
+    io::{self, ErrorKind, Write},
+    os::{
+        fd::{AsRawFd, OwnedFd, RawFd},
+        unix::{
+            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+            process::CommandExt,
         },
-        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
     },
-    xwayland::{
-        X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
-        xwm::{Reorder, ResizeEdge, WmWindowType, XwmId},
-    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
-use crate::{
-    focus::KeyboardFocusTarget,
-    state::Desktop,
-    tiling::{TilingMode, mark_recently_used, remember_preferred_size, set_tiling_mode},
-};
+use smithay::reexports::calloop;
+
+use crate::state::Desktop;
+
+const SATELLITE_PROGRAM: &str = "xwayland-satellite";
+const SATELLITE_PROGRAM_VARIABLE: &str = "CHAMP_DE_MARS_XWAYLAND_SATELLITE";
+const X11_SOCKET_DIRECTORY: &str = "/tmp/.X11-unix";
+const TMP_DIRECTORY: &str = "/tmp";
+const FIRST_DISPLAY_NUMBER: u32 = 0;
+const DISPLAY_NUMBERS_TO_TRY: u32 = 50;
+
+/// The X11 sockets this compositor listens on, removed when it stops.
+pub struct X11Display {
+    /// The display name, including the leading colon, as in `:0`.
+    pub name: String,
+    listeners: Vec<OwnedFd>,
+    socket_path: PathBuf,
+    lock_path: PathBuf,
+}
+
+impl X11Display {
+    pub fn open() -> io::Result<Self> {
+        ensure_socket_directory()?;
+
+        let last_display_number = FIRST_DISPLAY_NUMBER + DISPLAY_NUMBERS_TO_TRY - 1;
+        let mut last_error = None;
+        for display_number in FIRST_DISPLAY_NUMBER..=last_display_number {
+            let lock_path = PathBuf::from(format!("{TMP_DIRECTORY}/.X{display_number}-lock"));
+            match create_lock_file(&lock_path) {
+                Ok(()) => {}
+                Err(lock_error) if lock_error.kind() == ErrorKind::AlreadyExists => {
+                    if !take_over_stale_lock(&lock_path, display_number) {
+                        continue;
+                    }
+                    match create_lock_file(&lock_path) {
+                        Ok(()) => {}
+                        Err(_) => continue,
+                    }
+                }
+                Err(lock_error) => return Err(lock_error),
+            }
+
+            match bind_display_sockets(display_number) {
+                Ok((listeners, socket_path)) => {
+                    return Ok(Self {
+                        name: format!(":{display_number}"),
+                        listeners,
+                        socket_path,
+                        lock_path,
+                    });
+                }
+                Err(bind_error) => {
+                    let _ = fs::remove_file(&lock_path);
+                    last_error = Some(bind_error);
+                }
+            }
+        }
+
+        Err(last_error
+            .unwrap_or_else(|| io::Error::other("no free X11 display after trying 50 of them")))
+    }
+
+    fn listener_fds(&self) -> impl Iterator<Item = RawFd> + '_ {
+        self.listeners.iter().map(AsRawFd::as_raw_fd)
+    }
+}
+
+impl Drop for X11Display {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.socket_path);
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}
 
 impl Desktop {
     pub fn start_xwayland(&mut self) {
-        let spawned = XWayland::spawn(
-            &self.display_handle,
-            None,
-            std::iter::empty::<(String, String)>(),
-            true,
-            Stdio::null(),
-            Stdio::null(),
-            |_| (),
-        );
-        let (xwayland, client) = match spawned {
-            Ok(spawned) => spawned,
-            Err(spawn_error) => {
-                tracing::warn!("X11 apps won't run: failed to start Xwayland: {spawn_error}");
-                self.finish_startup();
-                return;
-            }
-        };
+        let satellite_program = satellite_program();
+        if !satellite_accepts_listenfds(&satellite_program) {
+            tracing::warn!(
+                "X11 apps won't run: {} is missing or doesn't support -listenfd; install xwayland-satellite 0.7 or newer",
+                satellite_program.to_string_lossy()
+            );
+            self.finish_startup();
+            return;
+        }
 
+        let (exit_sender, exit_channel) = calloop::channel::channel();
         let inserted = self
             .loop_handle
-            .insert_source(xwayland, move |event, _, desktop| {
-                match event {
-                    XWaylandEvent::Ready {
-                        x11_socket,
-                        display_number,
-                    } => {
-                        let wm = X11Wm::start_wm(
-                            desktop.loop_handle.clone(),
-                            x11_socket,
-                            client.clone(),
-                        );
-                        match wm {
-                            Ok(mut wm) => {
-                                desktop.set_x11_root_cursor(&mut wm);
-                                desktop.xwm = Some(wm);
-                                desktop.x_display = Some(display_number);
-                                tracing::info!("Xwayland is ready on DISPLAY=:{display_number}");
-                            }
-                            Err(wm_error) => {
-                                tracing::warn!("failed to start the X11 window manager: {wm_error}")
-                            }
-                        }
-                    }
-                    XWaylandEvent::Error => tracing::warn!("Xwayland exited during startup"),
+            .insert_source(exit_channel, |event, _, desktop| {
+                if let calloop::channel::Event::Msg(()) = event {
+                    desktop.stop_xwayland("xwayland-satellite exited");
                 }
-                desktop.finish_startup();
             });
         if let Err(insert_error) = inserted {
-            tracing::warn!("X11 apps won't run: failed to watch Xwayland: {insert_error}");
+            tracing::warn!(
+                "X11 apps won't run: failed to watch xwayland-satellite: {insert_error}"
+            );
             self.finish_startup();
-        }
-    }
-
-    fn set_x11_root_cursor(&self, wm: &mut X11Wm) {
-        let Some(image) = self.cursor_theme.default_image() else {
             return;
-        };
-        let set_cursor = wm.set_cursor(
-            &image.pixels_rgba,
-            Size::from((image.width as u16, image.height as u16)),
-            Point::from((image.xhot as u16, image.yhot as u16)),
-        );
-        if let Err(cursor_error) = set_cursor {
-            tracing::warn!("failed to set the X11 cursor: {cursor_error}");
         }
-    }
 
-    fn managed_x11_window(&self, surface: &X11Surface) -> Option<Window> {
-        self.placed_windows()
-            .find(|window| window.x11_surface() == Some(surface))
-            .cloned()
-    }
-
-    fn unmanaged_x11_window(&self, surface: &X11Surface) -> Option<Window> {
-        self.unmanaged_windows
-            .iter()
-            .find(|window| window.x11_surface() == Some(surface))
-            .cloned()
-    }
-
-    fn manage_x11_window(&mut self, surface: X11Surface) {
-        let mode = if surface.is_fullscreen() {
-            TilingMode::Fullscreen
-        } else if surface.is_maximized() {
-            TilingMode::Maximized
-        } else {
-            TilingMode::Mosaic
-        };
-        let transient_parent_id = surface.is_transient_for();
-        let is_x11_dialog =
-            transient_parent_id.is_some() || surface.window_type() == Some(WmWindowType::Dialog);
-        let window = Window::new_x11_window(surface);
-        set_tiling_mode(&window, mode);
-        remember_preferred_size(&window);
-        mark_recently_used(&window);
-        let mut monitor_index = self.monitor_index_under_pointer();
-        if is_x11_dialog {
-            let parent = transient_parent_id.and_then(|parent_id| {
-                self.placed_windows()
-                    .find(|candidate| {
-                        candidate
-                            .x11_surface()
-                            .is_some_and(|surface| surface.window_id() == parent_id)
-                    })
-                    .cloned()
-            });
-            monitor_index = self.adopt_dialog(&window, parent, monitor_index);
-        }
-        let activate = self.should_focus_new_window(&window);
-        self.place_window_with_activation(window.clone(), monitor_index, activate);
-        if activate {
-            if self.overview_is_open {
-                self.set_overview_open(false);
+        match X11Display::open() {
+            Ok(x11_display) => {
+                match spawn_xwayland_satellite(
+                    &satellite_program,
+                    &self.socket_name,
+                    &x11_display,
+                    exit_sender,
+                ) {
+                    Ok(satellite_pid) => {
+                        tracing::info!(
+                            "X11 apps run on DISPLAY={} through xwayland-satellite",
+                            x11_display.name
+                        );
+                        self.x11_client_pid = Some(satellite_pid);
+                        self.x11_display = Some(x11_display.name.clone());
+                        self.x11_sockets = Some(x11_display);
+                    }
+                    Err(spawn_error) => tracing::warn!(
+                        "X11 apps won't run: failed to start {}: {spawn_error}",
+                        satellite_program.to_string_lossy()
+                    ),
+                }
             }
-            self.focus_window(Some(&window));
+            Err(socket_error) => {
+                tracing::warn!("X11 apps won't run: failed to open the X11 sockets: {socket_error}")
+            }
         }
+        self.finish_startup();
     }
 
-    fn show_unmanaged_x11_window(&mut self, surface: X11Surface) {
-        let location = surface.geometry().loc;
-        let window = Window::new_x11_window(surface);
-        self.space.map_element(window.clone(), location, false);
-        self.unmanaged_windows.push(window);
-        self.redraw_requested = true;
-    }
-
-    fn forget_x11_window(&mut self, surface: &X11Surface) {
-        if let Some(window) = self.unmanaged_x11_window(surface) {
-            self.space.unmap_elem(&window);
-            self.unmanaged_windows
-                .retain(|unmanaged| *unmanaged != window);
-            self.redraw_requested = true;
-        }
-        if let Some(window) = self.managed_x11_window(surface) {
-            self.remove_placed_window(&window);
-        }
-    }
-
-    fn x11_window_is_focused(&self, xwm: XwmId) -> bool {
-        let focus = self.keyboard.current_focus();
-        matches!(focus, Some(KeyboardFocusTarget::X11(surface)) if surface.xwm_id() == Some(xwm))
-    }
-}
-
-impl XWaylandShellHandler for Desktop {
-    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
-        &mut self.xwayland_shell_state
-    }
-
-    fn surface_associated(&mut self, _xwm: XwmId, _wl_surface: WlSurface, surface: X11Surface) {
-        let Some(window) = self.managed_x11_window(&surface) else {
-            return;
-        };
-        if self.focused_window.as_ref() == Some(&window) {
-            let keyboard = self.keyboard.clone();
-            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-            keyboard.set_focus(self, None, serial);
-            self.focus_window(Some(&window));
+    fn stop_xwayland(&mut self, reason: &str) {
+        if self.x11_sockets.take().is_some() {
+            tracing::warn!("X11 apps won't run any more: {reason}");
+            self.x11_display = None;
+            self.x11_client_pid = None;
         }
     }
 }
 
-impl XwmHandler for Desktop {
-    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
-        self.xwm
-            .as_mut()
-            .expect("X11 events only arrive while the window manager runs")
+fn satellite_program() -> OsString {
+    env::var_os(SATELLITE_PROGRAM_VARIABLE).unwrap_or_else(|| OsString::from(SATELLITE_PROGRAM))
+}
+
+fn satellite_accepts_listenfds(program: &OsStr) -> bool {
+    Command::new(program)
+        .arg("--test-listenfd-support")
+        .env_remove("DISPLAY")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn spawn_xwayland_satellite(
+    program: &OsStr,
+    wayland_display: &OsStr,
+    x11_display: &X11Display,
+    exit_sender: calloop::channel::Sender<()>,
+) -> io::Result<u32> {
+    let mut command = Command::new(program);
+    command
+        .arg(&x11_display.name)
+        .env("WAYLAND_DISPLAY", wayland_display)
+        .env_remove("DISPLAY")
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
+
+    let listener_fds: Vec<RawFd> = x11_display.listener_fds().collect();
+    for fd in &listener_fds {
+        command.arg("-listenfd").arg(fd.to_string());
     }
 
-    fn new_window(&mut self, _xwm: XwmId, _surface: X11Surface) {}
-
-    fn new_override_redirect_window(&mut self, _xwm: XwmId, _surface: X11Surface) {}
-
-    fn map_window_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        if let Err(map_error) = surface.set_mapped(true) {
-            tracing::warn!("failed to map an X11 window: {map_error}");
-            return;
-        }
-        match surface.is_popup() {
-            true => self.show_unmanaged_x11_window(surface),
-            false => self.manage_x11_window(surface),
-        }
+    unsafe {
+        command.pre_exec(move || {
+            for fd in &listener_fds {
+                // SAFETY: the descriptors belong to the listeners, which outlive the spawn.
+                if libc::fcntl(*fd, libc::F_SETFD, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
     }
 
-    fn mapped_override_redirect_window(&mut self, _xwm: XwmId, surface: X11Surface) {
-        self.show_unmanaged_x11_window(surface);
-    }
-
-    fn unmapped_window(&mut self, _xwm: XwmId, surface: X11Surface) {
-        self.forget_x11_window(&surface);
-        if !surface.is_override_redirect() {
-            let _ = surface.set_mapped(false);
+    let mut child = command.spawn()?;
+    let satellite_pid = child.id();
+    std::thread::spawn(move || {
+        match child.wait() {
+            Ok(status) => tracing::warn!("xwayland-satellite exited with {status}"),
+            Err(wait_error) => tracing::warn!("failed to watch xwayland-satellite: {wait_error}"),
         }
-    }
+        let _ = exit_sender.send(());
+    });
+    Ok(satellite_pid)
+}
 
-    fn destroyed_window(&mut self, _xwm: XwmId, surface: X11Surface) {
-        self.forget_x11_window(&surface);
-    }
-
-    fn configure_request(
-        &mut self,
-        _xwm: XwmId,
-        surface: X11Surface,
-        _x: Option<i32>,
-        _y: Option<i32>,
-        width: Option<u32>,
-        height: Option<u32>,
-        _reorder: Option<Reorder>,
-    ) {
-        if self.managed_x11_window(&surface).is_some() {
-            let _ = surface.configure(None);
-            return;
+fn ensure_socket_directory() -> io::Result<()> {
+    match DirBuilder::new().mode(0o1777).create(X11_SOCKET_DIRECTORY) {
+        Ok(()) => {
+            // The mode given to mkdir is masked by the umask, and other X
+            // clients must be able to connect to the sockets inside.
+            fs::set_permissions(X11_SOCKET_DIRECTORY, fs::Permissions::from_mode(0o1777))
         }
-        let mut geometry = surface.geometry();
-        if let Some(width) = width {
-            geometry.size.w = width as i32;
+        Err(create_error) if create_error.kind() == ErrorKind::AlreadyExists => {
+            check_socket_directory_permissions()
         }
-        if let Some(height) = height {
-            geometry.size.h = height as i32;
-        }
-        let _ = surface.configure(geometry);
-    }
-
-    fn configure_notify(
-        &mut self,
-        _xwm: XwmId,
-        surface: X11Surface,
-        geometry: Rectangle<i32, Logical>,
-        _above: Option<u32>,
-    ) {
-        if let Some(window) = self.unmanaged_x11_window(&surface) {
-            self.space.map_element(window, geometry.loc, false);
-            self.redraw_requested = true;
-        }
-    }
-
-    fn maximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        if let Some(window) = self.managed_x11_window(&surface) {
-            self.give_window_whole_workspace(&window, TilingMode::Maximized);
-        }
-    }
-
-    fn unmaximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        if let Some(window) = self.managed_x11_window(&surface) {
-            self.return_window_to_mosaic(&window);
-        }
-    }
-
-    fn fullscreen_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        if let Some(window) = self.managed_x11_window(&surface) {
-            self.give_window_whole_workspace(&window, TilingMode::Fullscreen);
-        }
-    }
-
-    fn unfullscreen_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        if let Some(window) = self.managed_x11_window(&surface) {
-            self.return_window_to_mosaic(&window);
-        }
-    }
-
-    fn resize_request(
-        &mut self,
-        _xwm: XwmId,
-        surface: X11Surface,
-        _button: u32,
-        resize_edge: ResizeEdge,
-    ) {
-        if let Some(window) = self.managed_x11_window(&surface) {
-            self.start_x11_window_resize(&window, resize_edge.into());
-        }
-    }
-
-    fn move_request(&mut self, _xwm: XwmId, surface: X11Surface, _button: u32) {
-        if let Some(window) = self.managed_x11_window(&surface) {
-            self.start_x11_window_move(&window);
-        }
-    }
-
-    fn allow_selection_access(&mut self, xwm: XwmId, _selection: SelectionTarget) -> bool {
-        self.x11_window_is_focused(xwm)
-    }
-
-    fn send_selection(
-        &mut self,
-        _xwm: XwmId,
-        selection: SelectionTarget,
-        mime_type: String,
-        fd: OwnedFd,
-    ) {
-        if selection != SelectionTarget::Clipboard {
-            return;
-        }
-        if let Err(request_error) = request_data_device_client_selection(&self.seat, mime_type, fd)
-        {
-            tracing::warn!("failed to hand the clipboard to an X11 app: {request_error}");
-        }
-    }
-
-    fn new_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
-        if selection == SelectionTarget::Clipboard {
-            set_data_device_selection(&self.display_handle, &self.seat, mime_types, ());
-        }
-    }
-
-    fn cleared_selection(&mut self, _xwm: XwmId, selection: SelectionTarget) {
-        let clipboard_came_from_x11 = current_data_device_selection_userdata(&self.seat).is_some();
-        if selection == SelectionTarget::Clipboard && clipboard_came_from_x11 {
-            clear_data_device_selection(&self.display_handle, &self.seat);
-        }
-    }
-
-    fn disconnected(&mut self, _xwm: XwmId) {
-        tracing::warn!("Xwayland disconnected, so X11 apps won't run any more");
-        self.xwm = None;
-        self.x_display = None;
+        Err(create_error) => Err(create_error),
     }
 }
 
-delegate_xwayland_shell!(Desktop);
+fn check_socket_directory_permissions() -> io::Result<()> {
+    let directory = fs::symlink_metadata(X11_SOCKET_DIRECTORY)?;
+    let temporary = fs::symlink_metadata(TMP_DIRECTORY)?;
+    // SAFETY: getuid has no preconditions.
+    let our_uid = unsafe { libc::getuid() };
+
+    if directory.uid() != temporary.uid() && directory.uid() != our_uid {
+        return Err(io::Error::other(format!(
+            "{X11_SOCKET_DIRECTORY} is owned by another user"
+        )));
+    }
+    let is_world_writable = directory.mode() & 0o022 == 0o022;
+    let has_the_sticky_bit = directory.mode() & 0o1000 == 0o1000;
+    if !is_world_writable || !has_the_sticky_bit {
+        return Err(io::Error::other(format!(
+            "{X11_SOCKET_DIRECTORY} is not a sticky world-writable directory"
+        )));
+    }
+    Ok(())
+}
+
+fn take_over_stale_lock(lock_path: &Path, display_number: u32) -> bool {
+    let Ok(contents) = fs::read_to_string(lock_path) else {
+        return false;
+    };
+    let Ok(pid) = contents.trim().parse::<i32>() else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+
+    // SAFETY: signal 0 only checks that the process exists, it doesn't touch it.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return false;
+    }
+    if io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
+        return false;
+    }
+
+    tracing::debug!("taking over stale X11 display :{display_number} from process {pid}");
+    let _ = fs::remove_file(lock_path);
+    let _ = fs::remove_file(format!("{X11_SOCKET_DIRECTORY}/X{display_number}"));
+    true
+}
+
+fn create_lock_file(lock_path: &Path) -> io::Result<()> {
+    let mut lock_file = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o444)
+        .open(lock_path)
+    {
+        Ok(lock_file) => lock_file,
+        Err(open_error) if open_error.kind() == ErrorKind::AlreadyExists => {
+            return Err(open_error);
+        }
+        Err(open_error) => return Err(open_error),
+    };
+    let written =
+        write!(lock_file, "{:>10}\n", std::process::id()).and_then(|()| lock_file.flush());
+    if let Err(write_error) = written {
+        drop(lock_file);
+        let _ = fs::remove_file(lock_path);
+        return Err(write_error);
+    }
+    Ok(())
+}
+
+fn bind_display_sockets(display_number: u32) -> io::Result<(Vec<OwnedFd>, PathBuf)> {
+    let socket_path = PathBuf::from(format!("{X11_SOCKET_DIRECTORY}/X{display_number}"));
+    let _ = fs::remove_file(&socket_path);
+
+    let mut listeners = Vec::new();
+    #[cfg(target_os = "linux")]
+    listeners.push(OwnedFd::from(bind_abstract_socket(display_number)?));
+    listeners.push(OwnedFd::from(bind_unix_socket(&socket_path)?));
+
+    Ok((listeners, socket_path))
+}
+
+fn bind_unix_socket(socket_path: &Path) -> io::Result<std::os::unix::net::UnixListener> {
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    let address = SocketAddr::from_pathname(socket_path)?;
+    UnixListener::bind_addr(&address)
+}
+
+#[cfg(target_os = "linux")]
+fn bind_abstract_socket(display_number: u32) -> io::Result<std::os::unix::net::UnixListener> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    let name = format!("{X11_SOCKET_DIRECTORY}/X{display_number}");
+    let address = SocketAddr::from_abstract_name(name)?;
+    UnixListener::bind_addr(&address)
+}

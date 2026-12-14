@@ -168,14 +168,11 @@ impl Desktop {
         {
             return self.authorization_matches_window(&authorization, window);
         }
-        let process_id = match window.x11_surface() {
-            Some(surface) => surface.get_client_pid().ok(),
-            None => window
-                .wl_surface()
-                .and_then(|surface| surface.client())
-                .and_then(|client| client.get_credentials(&self.display_handle).ok())
-                .map(|credentials| credentials.pid as u32),
-        };
+        let process_id = window
+            .wl_surface()
+            .and_then(|surface| surface.client())
+            .and_then(|client| client.get_credentials(&self.display_handle).ok())
+            .map(|credentials| credentials.pid as u32);
         if let Some(process_id) = process_id
             && let Some((token, authorization)) =
                 self.activation.launched_processes.remove(&process_id)
@@ -183,40 +180,34 @@ impl Desktop {
             self.activation.protocol.remove_token(&token);
             return self.authorization_matches_window(&authorization, window);
         }
-        if let Some(surface) = window.x11_surface()
-            && let Some(startup_id) = surface.startup_id()
-        {
-            let token: XdgActivationToken = startup_id.into();
-            let authorization = self
-                .activation
-                .protocol
-                .data_for_token(&token)
-                .and_then(|data| data.user_data.get::<Authorization>())
-                .cloned();
-            self.activation.protocol.remove_token(&token);
-            if let Some(authorization) = authorization {
-                return self.authorization_matches_window(&authorization, window);
-            }
-        }
         let Some(focused) = &self.focused_window else {
             return true;
         };
-        if let Some(surface) = window.x11_surface() {
-            return focused.x11_surface().is_some_and(|focused| {
-                match (focused.get_client_pid(), surface.get_client_pid()) {
-                    (Ok(focused), Ok(opened)) => focused != 0 && focused == opened,
-                    _ => false,
-                }
-            });
-        }
-        if focused.x11_surface().is_some() {
-            return false;
+        if window_is_served_by_x11(self, window) {
+            // Xwayland puts every X11 app on satellite's single Wayland
+            // connection, so a shared client no longer means a shared app.
+            // Compare application IDs, which satellite fills from WM_CLASS.
+            return window_is_served_by_x11(self, focused)
+                && crate::overview::application_id(window).is_some()
+                && crate::overview::application_id(window)
+                    == crate::overview::application_id(focused);
         }
         match (focused.wl_surface(), window.wl_surface()) {
             (Some(focused), Some(opened)) => focused.id().same_client_as(&opened.id()),
             _ => false,
         }
     }
+}
+
+fn window_is_served_by_x11(desktop: &Desktop, window: &Window) -> bool {
+    let Some(x11_client_pid) = desktop.x11_client_pid else {
+        return false;
+    };
+    window
+        .wl_surface()
+        .and_then(|surface| surface.client())
+        .and_then(|client| client.get_credentials(&desktop.display_handle).ok())
+        .is_some_and(|credentials| credentials.pid as u32 == x11_client_pid)
 }
 
 impl XdgActivationHandler for Desktop {

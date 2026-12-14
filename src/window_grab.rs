@@ -7,7 +7,7 @@ use smithay::{
         MotionEvent, PointerGrab, PointerHandle, PointerInnerHandle, RelativeMotionEvent,
     },
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
+    utils::{Logical, Point, Serial},
     wayland::seat::WaylandFocus,
     wayland::shell::xdg::ToplevelSurface,
 };
@@ -211,11 +211,6 @@ impl Desktop {
         if let Some(window) = self.window_for_toplevel(toplevel) {
             self.begin_window_move(&window, &pointer, serial);
         }
-    }
-
-    pub fn start_x11_window_move(&mut self, window: &Window) {
-        let pointer = self.pointer.clone();
-        self.begin_window_move(window, &pointer, SERIAL_COUNTER.next_serial());
     }
 
     fn begin_window_move(

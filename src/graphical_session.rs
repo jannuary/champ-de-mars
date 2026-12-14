@@ -15,14 +15,11 @@ fn run_session_command(program: &str, arguments: &[&str]) {
     }
 }
 
-pub fn start(socket_name: &OsStr, x_display: Option<u32>, cursor_theme: &CursorTheme) {
+pub fn start(socket_name: &OsStr, x11_display: Option<&str>, cursor_theme: &CursorTheme) {
     let wayland_display = format!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     let current_desktop = format!("XDG_CURRENT_DESKTOP={CLIENT_CURRENT_DESKTOP}");
     let session_type = format!("XDG_SESSION_TYPE={CLIENT_SESSION_TYPE}");
-    let x11_display = format!(
-        "DISPLAY={}",
-        x_display.map_or_else(String::new, |number| format!(":{number}"))
-    );
+    let x11_display = format!("DISPLAY={}", x11_display.unwrap_or_default());
     let cursor_theme_name = format!("XCURSOR_THEME={}", cursor_theme.name);
     let cursor_size = format!("XCURSOR_SIZE={}", cursor_theme.size);
     run_session_command(

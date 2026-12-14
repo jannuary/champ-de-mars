@@ -6,7 +6,7 @@ A Wayland compositor built on [Smithay](https://github.com/Smithay/smithay). Win
 
 Build with `cargo build --release`. Instant Replay links FFmpeg, so the build needs its development files and `clang` (on Fedora: `libavcodec-free-devel`, `libavformat-free-devel`, `libswscale-free-devel` and `clang`). Without a flag it runs in a window inside another desktop, and as a session otherwise.
 
-X11 apps need [`xwayland-satellite`](https://github.com/Supreeeme/xwayland-satellite) 0.7 or newer on `PATH`, which runs `Xwayland` itself (`xorg-x11-server-Xwayland` on Fedora). Without it only Wayland apps run, and the log says so.
+X11 apps need [`xwayland-satellite`](https://github.com/Supreeeme/xwayland-satellite) 0.8 or newer on `PATH`, which runs `Xwayland` itself (`xorg-x11-server-Xwayland` on Fedora). Without it only Wayland apps run, and the log says so.
 
 In a window:
 
@@ -104,7 +104,7 @@ Mouse and touchpad settings apply only in a session; trackpoints use the mouse o
 
 ### Activation
 
-`xdg-activation` tokens need a real key press or click delivered to the requesting client. They're single-use, expire after 5 seconds, and die on focus change or lock. An optional target app ID must match. Activation is rechecked if the window maps later, and still works after the launcher closes. Compositor launches get `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`; X11 startup IDs work too. Unauthorized windows open in the background, even on another workspace. External window-management requests need recent input too.
+`xdg-activation` tokens need a real key press or click delivered to the requesting client. They're single-use, expire after 5 seconds, and die on focus change or lock. An optional target app ID must match. Activation is rechecked if the window maps later, and still works after the launcher closes. Compositor launches get `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`; X11 apps activate through the token, which satellite forwards, not X11 startup IDs. Unauthorized windows open in the background, even on another workspace. External window-management requests need recent input too.
 
 ## Panels and launchers
 

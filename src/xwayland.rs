@@ -105,7 +105,7 @@ impl Desktop {
         let satellite_program = satellite_program();
         if !satellite_accepts_listenfds(&satellite_program) {
             tracing::warn!(
-                "X11 apps won't run: {} is missing or doesn't support -listenfd; install xwayland-satellite 0.7 or newer",
+                "X11 apps won't run: {} is missing or doesn't support -listenfd; install xwayland-satellite 0.8 or newer",
                 satellite_program.to_string_lossy()
             );
             self.finish_startup();

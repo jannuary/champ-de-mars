@@ -47,7 +47,19 @@ impl PointerConstraintsHandler for Desktop {
         location: Point<f64, Logical>,
     ) {
         if let Some(origin) = self.surface_global_origin(surface) {
-            pointer.set_location(origin + location);
+            let target = origin + location;
+            tracing::info!(
+                "cursor position hint {:?} -> warp pointer from {:?} to {:?}",
+                location,
+                pointer.current_location(),
+                target,
+            );
+            pointer.set_location(target);
+        } else {
+            tracing::warn!(
+                "cursor position hint {:?} ignored: surface origin unknown",
+                location
+            );
         }
     }
 }

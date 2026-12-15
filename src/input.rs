@@ -428,6 +428,31 @@ impl Desktop {
             None => self.keep_pointer_on_a_monitor(previous_location + delta),
         };
         let pointer_is_locked = matches!(constraint, Some(PointerConstraintEffect::Locked));
+        let location_delta = location - previous_location;
+        if delta.x.abs() > 75.0
+            || delta.y.abs() > 75.0
+            || (location_delta.x - delta.x).abs() > 75.0
+            || (location_delta.y - delta.y).abs() > 75.0
+        {
+            tracing::warn!(
+                "large pointer motion: delta=({:.1},{:.1}) unaccel=({:.1},{:.1}) location_delta=({:.1},{:.1}) from=({:.1},{:.1}) to=({:.1},{:.1}) constraint={}",
+                delta.x,
+                delta.y,
+                delta_unaccelerated.x,
+                delta_unaccelerated.y,
+                location_delta.x,
+                location_delta.y,
+                previous_location.x,
+                previous_location.y,
+                location.x,
+                location.y,
+                match &constraint {
+                    Some(PointerConstraintEffect::Locked) => "locked",
+                    Some(PointerConstraintEffect::ConfinedTo(_)) => "confined",
+                    None => "none",
+                },
+            );
+        }
         if self.dashboard_drag_is_active {
             self.tell_dash_pointer(location, false);
         }
@@ -562,6 +587,15 @@ impl Desktop {
         };
         if matches!(constraint, Some(PointerConstraintEffect::Locked)) {
             let delta = host_location - previous_host_location.unwrap_or(host_location);
+            if delta.x.abs() > 75.0 || delta.y.abs() > 75.0 {
+                tracing::warn!(
+                    "large absolute motion while locked: delta=({:.1},{:.1}) host=({:.1},{:.1})",
+                    delta.x,
+                    delta.y,
+                    host_location.x,
+                    host_location.y,
+                );
+            }
             let under = self.surface_under(location);
             pointer.relative_motion(
                 self,

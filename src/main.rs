@@ -12,6 +12,7 @@ mod focus;
 mod foreground;
 mod foreign_toplevel;
 mod foreign_toplevel_list;
+mod frame_stats;
 mod gamma_control;
 mod gnome_display_settings;
 mod graphical_session;

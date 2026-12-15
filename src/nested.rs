@@ -1,4 +1,4 @@
-use std::{cell::RefCell, error::Error, rc::Rc};
+use std::{cell::RefCell, error::Error, rc::Rc, time::Instant};
 
 use smithay::{
     backend::{
@@ -11,6 +11,7 @@ use smithay::{
 };
 
 use crate::{
+    frame_stats::FrameStats,
     output_management::{DisplayMode, DisplayUse, KnownDisplay},
     panel::refresh_panel_styles,
     render::{advertise_dmabuf_support, render_monitors_side_by_side, send_frame_callbacks},
@@ -57,6 +58,7 @@ pub fn start(
     split_window_between_monitors(desktop, window_size, scale);
 
     let mut damage_tracker = damage_tracker_for_window(window_size, scale);
+    let mut frame_stats = FrameStats::default();
     let graphics = Rc::new(RefCell::new(winit_backend));
     let graphics_in_the_event_loop = graphics.clone();
 
@@ -74,6 +76,7 @@ pub fn start(
             WinitEvent::CloseRequested => desktop.stop_requested = true,
             WinitEvent::Focus(_) => {}
             WinitEvent::Redraw => {
+                let render_started = Instant::now();
                 complete_pending_screencopies(
                     desktop,
                     winit_backend.renderer(),
@@ -105,7 +108,11 @@ pub fn start(
                     });
                 match render_result {
                     Ok(feedbacks) => match winit_backend.submit(Some(&[window_rectangle])) {
-                        Ok(()) => crate::presentation::finish_nested_feedback(feedbacks),
+                        Ok(()) => {
+                            crate::presentation::finish_nested_feedback(feedbacks);
+                            frame_stats.note_render(render_started.elapsed());
+                            frame_stats.note_presented("nested", Instant::now());
+                        }
                         Err(submit_error) => {
                             tracing::warn!("failed to present frame: {submit_error}")
                         }

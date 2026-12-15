@@ -1,4 +1,10 @@
-use std::{cell::RefCell, error::Error, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    error::Error,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::{
@@ -37,6 +43,7 @@ use smithay::{
 };
 
 use crate::{
+    frame_stats::FrameStats,
     gamma_control::GammaRamps,
     monitor_config::{
         ModeSetting, MonitorConfiguration, configuration_for, read_gnome_monitor_configurations,
@@ -97,6 +104,7 @@ struct SessionDisplay {
     presentation_feedback: Option<smithay::desktop::utils::OutputPresentationFeedback>,
     idle_frame_callback_is_scheduled: bool,
     queued_frame_hides_desktop: bool,
+    frame_stats: FrameStats,
     is_powered_off: bool,
     can_vary_its_refresh_rate: bool,
 }
@@ -420,6 +428,7 @@ fn connect_display(
         presentation_feedback: None,
         idle_frame_callback_is_scheduled: false,
         queued_frame_hides_desktop: false,
+        frame_stats: FrameStats::default(),
         is_powered_off: false,
         can_vary_its_refresh_rate,
     })
@@ -1004,6 +1013,12 @@ fn handle_page_flip(
             }
         }
         display.page_flip_is_pending = false;
+        if submitted {
+            let output_name = display.name.clone();
+            display
+                .frame_stats
+                .note_presented(&output_name, Instant::now());
+        }
         if display.queued_frame_hides_desktop {
             desktop.note_blank_frame_shown(&display.output);
         }
@@ -1215,6 +1230,7 @@ impl ReusableDisplay {
             presentation_feedback: None,
             idle_frame_callback_is_scheduled: false,
             queued_frame_hides_desktop: false,
+            frame_stats: FrameStats::default(),
             is_powered_off: false,
             can_vary_its_refresh_rate,
         })
@@ -1287,6 +1303,7 @@ impl SessionBackend {
         display_index: usize,
         desktop: &mut Desktop,
     ) -> Result<bool, Box<dyn Error>> {
+        let render_started = Instant::now();
         let display = &mut self.displays[display_index];
         let shows_fullscreen_window = desktop.monitors.iter().any(|monitor| {
             monitor.output == display.output && monitor.active_workspace().is_fullscreen()
@@ -1309,6 +1326,7 @@ impl SessionBackend {
             crate::presentation::take_feedback(desktop, &display.output, &render_result.states);
         if render_result.is_empty {
             feedback.discarded();
+            display.frame_stats.note_render(render_started.elapsed());
             return Ok(false);
         }
         if render_result.needs_sync()
@@ -1316,10 +1334,12 @@ impl SessionBackend {
         {
             composited.sync.wait()?;
         }
+        display.frame_stats.note_queued(Instant::now());
         display
             .scanout_surface
             .queue_frame(NO_USER_DATA)
             .map_err(|queue_error| format!("{queue_error:?}"))?;
+        display.frame_stats.note_render(render_started.elapsed());
         display.presentation_feedback = Some(feedback);
         display.queued_frame_hides_desktop = desktop.session_is_locked();
         Ok(true)

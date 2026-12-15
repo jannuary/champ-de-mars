@@ -123,6 +123,7 @@ export class DragManager {
             target: null,
             targetMonitor: null,
         };
+        printerr(`dnd start ${context.sourceType} ${context.item?.id ?? ''}`);
         this.onDragStateChange?.(true);
         this.update(globalLocation);
         return true;
@@ -165,12 +166,14 @@ export class DragManager {
             accepted = active.target.acceptDrop(active.context, this.toLocal(globalLocation, active.targetMonitor));
             active.target.dragLeave(active.context);
         }
+        printerr(`dnd end accepted=${accepted} target=${active.target !== null}`);
         this.finish(accepted);
     }
 
     cancel() {
         const active = this.active;
         if (active === null) return;
+        printerr('dnd cancel');
         active.target?.dragLeave(active.context);
         this.finish(false);
     }
@@ -178,6 +181,7 @@ export class DragManager {
     finish(accepted) {
         const active = this.active;
         this.active = null;
+        printerr(`dnd finish accepted=${accepted}`);
         for (const monitor of this.monitors) monitor.overlay.hide();
         active.callbacks.onEnd(accepted, active.context);
         this.onDragStateChange?.(false);

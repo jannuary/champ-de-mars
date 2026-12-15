@@ -23,9 +23,9 @@ def window_log() -> str:
     return (Path(os.environ["XDG_STATE_HOME"]) / "champ-de-mars" / "window.log").read_text()
 
 
-def wait_for_restart_in_the_log() -> None:
+def wait_for_another_restart(restarts_so_far: int) -> None:
     deadline = time.monotonic() + desktop.STEP_TIMEOUT_SECONDS
-    while LOG_LINE_OF_A_RESTART not in window_log():
+    while window_log().count(LOG_LINE_OF_A_RESTART) <= restarts_so_far:
         if time.monotonic() > deadline:
             raise TimeoutError("the compositor never said it restarted")
         time.sleep(desktop.POLL_INTERVAL_SECONDS)
@@ -61,8 +61,9 @@ def run_scenario(scenario: desktop.Scenario, supervisor: subprocess.Popen) -> No
         raise RuntimeError("the apps aren't running before the restart")
     compositor_process_id = desktop.compositor_process_id(supervisor)
 
+    restarts_so_far = window_log().count(LOG_LINE_OF_A_RESTART)
     os.kill(compositor_process_id, signal.SIGUSR1)
-    wait_for_restart_in_the_log()
+    wait_for_another_restart(restarts_so_far)
     if desktop.compositor_process_id(supervisor) != compositor_process_id:
         raise RuntimeError("the compositor started again as another process instead of restarting in place")
     print("ok: the same compositor process rebuilt its backend", flush=True)
@@ -79,6 +80,25 @@ def run_scenario(scenario: desktop.Scenario, supervisor: subprocess.Popen) -> No
         lambda screen: abs(desktop.wallpaper_ratio(screen, desktop.LEFT_MONITOR) - both_apps_wallpaper_ratio)
         <= SAME_WINDOWS_MAXIMUM_WALLPAPER_RATIO_DIFFERENCE,
     )
+
+    restarts_so_far = window_log().count(LOG_LINE_OF_A_RESTART)
+    os.kill(desktop.compositor_process_id(supervisor), signal.SIGABRT)
+    wait_for_another_restart(restarts_so_far)
+    if desktop.compositor_process_id(supervisor) != compositor_process_id:
+        raise RuntimeError("SIGABRT started the compositor again as another process instead of keeping it")
+    if application_process_ids() != processes_before:
+        raise RuntimeError("SIGABRT started the apps again instead of keeping them")
+    if LOG_LINE_OF_A_REOPENED_APP in window_log():
+        raise RuntimeError("the log says an app was reopened after SIGABRT")
+    print("ok: SIGABRT rebuilt the backend and kept the apps", flush=True)
+    desktop.fill_host_with_compositor_window()
+    desktop.move_pointer(desktop.LEFT_MONITOR_CENTER)
+    scenario.wait_for_settled(
+        "after SIGABRT the calculator and the editor are still there",
+        lambda screen: abs(desktop.wallpaper_ratio(screen, desktop.LEFT_MONITOR) - both_apps_wallpaper_ratio)
+        <= SAME_WINDOWS_MAXIMUM_WALLPAPER_RATIO_DIFFERENCE,
+    )
+
     desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_PAGE_DOWN)
     scenario.wait_for_settled(
         "the keyboard still reaches the restarted compositor",

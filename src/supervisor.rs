@@ -97,10 +97,13 @@ fn exit_code_of(status: ExitStatus) -> ExitCode {
 }
 
 pub fn keep_compositor_running(arguments: &[String], is_login_session: bool) -> ExitCode {
-    // Only the compositor restarts itself on SIGUSR1, so asking every process of this name
-    // to restart must not end the process that keeps it running.
+    // Only the compositor restarts itself on SIGUSR1 and recovers from SIGABRT, so asking
+    // every process of this name to do so must not end the process that keeps it running.
     // SAFETY: the disposition is process-wide and no signal handler can race it here.
-    unsafe { libc::signal(libc::SIGUSR1, libc::SIG_IGN) };
+    unsafe {
+        libc::signal(libc::SIGUSR1, libc::SIG_IGN);
+        libc::signal(libc::SIGABRT, libc::SIG_IGN);
+    }
     let open_apps_file = open_apps_file();
     let _ = std::fs::remove_file(&open_apps_file);
     let mut arguments = arguments;

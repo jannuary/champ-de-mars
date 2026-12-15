@@ -216,7 +216,7 @@ sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
 sleep-inactive-ac-type='suspend'
 
 [org/gnome/settings-daemon/plugins/media-keys]
-custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/restart/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad/']
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/restart/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/abort-recovery/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad/']
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor]
 binding='<Super>Return'
@@ -242,10 +242,15 @@ name='restart the compositor in place'
 binding='<Super>F4'
 command='pkill --signal USR1 --exact {COMPOSITOR_BINARY.name}'
 
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/abort-recovery]
+name='recover from SIGABRT'
+binding='<Super>F3'
+command='pkill --signal ABRT --exact {COMPOSITOR_BINARY.name}'
+
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash]
 name='crash the compositor'
 binding='<Super>F6'
-command='pkill --signal ABRT --newest --exact {COMPOSITOR_BINARY.name}'
+command='pkill --signal SEGV --newest --exact {COMPOSITOR_BINARY.name}'
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad]
 name='play the next touchpad swipe'
@@ -457,7 +462,7 @@ def wait_for_settled_screen(machine: VirtualMachine, description: str, condition
     return wait_for_screen(machine, description, matches_previous)
 
 
-RESTART_AFTER_CRASH_LOG_LINE = "the compositor crashed (signal: 6 (SIGABRT)"
+RESTART_AFTER_CRASH_LOG_LINE = "the compositor crashed (signal: 11 (SIGSEGV)"
 RESTART_IN_PLACE_LOG_LINE = "restarted, keeping the apps that were open"
 
 
@@ -653,6 +658,24 @@ def run_scenario(machine: VirtualMachine) -> None:
     if machine.serial_output().count(RESTART_AFTER_CRASH_LOG_LINE) != crashes_so_far:
         raise RuntimeError("the restart crashed the compositor instead of keeping it")
     print("ok: the compositor restarted without crashing", flush=True)
+
+    restarts_so_far = machine.serial_output().count(RESTART_IN_PLACE_LOG_LINE)
+    machine.press_keys("meta_l-f3")
+    wait_for_new_log_line(
+        machine,
+        RESTART_IN_PLACE_LOG_LINE,
+        "Super+F3 recovers in place from SIGABRT",
+        lines_so_far=restarts_so_far,
+    )
+    wait_for_settled_screen(
+        machine,
+        "after SIGABRT the calculator and the editor are still on screen",
+        lambda screen: screen.difference_ratio(two_windows_screen) < SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    machine.save_screenshot("10-recovered-from-sigabrt")
+    if machine.serial_output().count(RESTART_AFTER_CRASH_LOG_LINE) != crashes_so_far:
+        raise RuntimeError("SIGABRT crashed the compositor instead of keeping it")
+    print("ok: the compositor recovered from SIGABRT without crashing", flush=True)
 
     machine.press_keys("meta_l-f6")
     wait_for_new_log_line(machine, RESTART_AFTER_CRASH_LOG_LINE, "a crashed compositor is started again in the same session")

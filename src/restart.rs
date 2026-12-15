@@ -9,13 +9,28 @@ use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generi
 use crate::{cursor::CursorTheme, custom_shortcuts::load_custom_shortcuts, state::Desktop};
 
 const RESTART_REQUEST: libc::c_int = libc::SIGUSR1;
+const CRASH_RECOVERY_REQUEST: libc::c_int = libc::SIGABRT;
 const NO_FILE_DESCRIPTOR: libc::c_int = -1;
 const BYTES_TO_DRAIN: usize = 16;
 
 static WAKE_FILE_DESCRIPTOR: AtomicI32 = AtomicI32::new(NO_FILE_DESCRIPTOR);
 static RESTART_WAS_ASKED_FOR: AtomicBool = AtomicBool::new(false);
+static ABORT_WAS_ASKED_FOR: AtomicBool = AtomicBool::new(false);
+static ABORT_RECOVERY_IS_PENDING: AtomicBool = AtomicBool::new(false);
 
-extern "C" fn ask_for_a_restart(_signal: libc::c_int) {
+extern "C" fn ask_for_a_restart(signal_number: libc::c_int) {
+    if signal_number == CRASH_RECOVERY_REQUEST {
+        if ABORT_RECOVERY_IS_PENDING.swap(true, Ordering::Relaxed) {
+            // The event loop has not recovered from the first abort, so it is stuck.
+            // SAFETY: putting back the default handler and raising the signal is async-signal-safe.
+            unsafe {
+                libc::signal(CRASH_RECOVERY_REQUEST, libc::SIG_DFL);
+                libc::kill(libc::getpid(), CRASH_RECOVERY_REQUEST);
+            }
+            return;
+        }
+        ABORT_WAS_ASKED_FOR.store(true, Ordering::Relaxed);
+    }
     RESTART_WAS_ASKED_FOR.store(true, Ordering::Relaxed);
     let wake_file_descriptor = WAKE_FILE_DESCRIPTOR.load(Ordering::Relaxed);
     if wake_file_descriptor == NO_FILE_DESCRIPTOR {
@@ -52,15 +67,17 @@ pub fn restart_when_asked(loop_handle: &LoopHandle<'static, Desktop>) -> io::Res
     WAKE_FILE_DESCRIPTOR.store(writer.as_raw_fd(), Ordering::Relaxed);
     std::mem::forget(writer);
 
-    // SAFETY: the handler only sets an atomic flag and writes to the pipe above.
-    let previous_handler = unsafe {
-        libc::signal(
-            RESTART_REQUEST,
-            ask_for_a_restart as *const () as libc::sighandler_t,
-        )
-    };
-    if previous_handler == libc::SIG_ERR {
-        return Err(io::Error::last_os_error());
+    for signal_number in [RESTART_REQUEST, CRASH_RECOVERY_REQUEST] {
+        // SAFETY: the handler only sets atomic flags, writes to the pipe above and raises SIGABRT.
+        let previous_handler = unsafe {
+            libc::signal(
+                signal_number,
+                ask_for_a_restart as *const () as libc::sighandler_t,
+            )
+        };
+        if previous_handler == libc::SIG_ERR {
+            return Err(io::Error::last_os_error());
+        }
     }
 
     loop_handle
@@ -76,6 +93,12 @@ pub fn restart_when_asked(loop_handle: &LoopHandle<'static, Desktop>) -> io::Res
                         bytes.len(),
                     )
                 };
+                ABORT_RECOVERY_IS_PENDING.store(false, Ordering::Relaxed);
+                if ABORT_WAS_ASKED_FOR.swap(false, Ordering::Relaxed) {
+                    tracing::warn!(
+                        "the compositor was sent SIGABRT, so it rebuilds its backend and keeps the apps open"
+                    );
+                }
                 desktop.restart_requested |= RESTART_WAS_ASKED_FOR.swap(false, Ordering::Relaxed);
                 Ok(PostAction::Continue)
             },

@@ -91,7 +91,24 @@ function fillDash(box) {
     if (favorites.length > 0 && runningOnly.length > 0) box.append(new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['dash-separator'] }));
     runningOnly.forEach(([desktopFile, applicationId]) => box.append(appButton(desktopFile, applicationId)));
     box.append(new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['dash-separator'] }));
-    box.append(appLibraryButton());
+    const libraryButton = appLibraryButton();
+    box.append(libraryButton);
+    return libraryButton;
+}
+
+function showAppsButtonBounds({ dashBox, button }, gdkMonitor) {
+    if (button === null) return null;
+    const [hasBounds, bounds] = button.compute_bounds(dashBox);
+    if (!hasBounds) return null;
+    const { width: monitorWidth, height: monitorHeight } = gdkMonitor.get_geometry();
+    const dashWidth = dashBox.get_width();
+    const dashHeight = dashBox.get_height();
+    return {
+        x: (monitorWidth - dashWidth) / 2 + bounds.get_x(),
+        y: monitorHeight - BOTTOM_MARGIN_PIXELS - dashHeight + bounds.get_y(),
+        width: bounds.get_width(),
+        height: bounds.get_height(),
+    };
 }
 
 function appLibraryButton() {
@@ -115,7 +132,9 @@ function refillAppGrids() {
 }
 
 function refillDashes() {
-    shownOnMonitors.forEach(({ dashBox }) => fillDash(dashBox));
+    shownOnMonitors.forEach(({ dashBox, source }) => {
+        source.button = fillDash(dashBox);
+    });
 }
 
 function followCompositor() {
@@ -170,8 +189,9 @@ function showOn(gdkMonitor) {
         child: dashBox,
     });
     dashWindow.present();
-    fillDash(dashBox);
-    shownOnMonitors.set(gdkMonitor, { dashBox, dashWindow, appGrid: createAppGrid(application, gdkMonitor, gridLauncher) });
+    const source = { dashBox, button: fillDash(dashBox) };
+    const appGrid = createAppGrid(application, gdkMonitor, gridLauncher, () => showAppsButtonBounds(source, gdkMonitor));
+    shownOnMonitors.set(gdkMonitor, { dashBox, dashWindow, appGrid, source });
 }
 
 function hideFrom(gdkMonitor) {

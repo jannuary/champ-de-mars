@@ -1289,8 +1289,11 @@ pub fn desktop_elements(
             include_panel_pieces,
         ));
         let dash = sliding_layer_elements(output, renderer, is_dash, progress);
-        let app_grid_progress = desktop.app_grid_progress() * progress.clamp(0.0, 1.0);
-        let app_grid = sliding_layer_elements(output, renderer, is_app_grid, app_grid_progress);
+        let app_grid_layer_progress = match desktop.app_grid_is_open {
+            true => progress.clamp(0.0, 1.0),
+            false => desktop.app_grid_progress() * progress.clamp(0.0, 1.0),
+        };
+        let app_grid = sliding_layer_elements(output, renderer, is_app_grid, app_grid_layer_progress);
         desktop.finish_app_grid_transition();
         let top_layers = layer_elements(desktop, output, renderer, layers, foreground.as_ref());
         return Ok(cursor

@@ -222,7 +222,7 @@ fn place_in_rows(
     for row in rows {
         let mut window_x = area.loc.x + (area.size.w - row_width(row)) / 2;
         for size in row {
-            let window_y = row_y + (row_height(row) - size.h) / 2;
+            let window_y = row_y;
             regions.push(Rectangle::new((window_x, window_y).into(), *size));
             window_x += size.w + WINDOW_SPACING;
         }

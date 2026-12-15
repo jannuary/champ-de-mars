@@ -1058,29 +1058,6 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
     let openingTiles = [];
     let openingTimer = null;
     let openingGeneration = 0;
-    const debugOpeningLog = (message) => {
-        try {
-            const stream = Gio.File.new_for_path('/tmp/opencode/grid-open.log').append_to(Gio.FileCreateFlags.NONE, null);
-            stream.write_all(`${message}\n`, null);
-            stream.close(null);
-        } catch {
-            // Logging only.
-        }
-    };
-    const logSettleState = (label) => {
-        try {
-            const firstPage = pageViews[0];
-            const tile = firstPage?.tiles[0];
-            const allocation = tile?.widget.get_allocation();
-            debugOpeningLog(
-                `${label} carousel=${view?.currentPagePosition()} page=${firstPage?.page.get_width()}x${firstPage?.page.get_height()}`
-                + ` tile0 alloc=${allocation?.x},${allocation?.y},${allocation?.width}x${allocation?.height} opacity=${tile?.widget.get_opacity()}`
-                + ` tile5 opacity=${firstPage?.tiles[5]?.widget.get_opacity()} window=${window.get_width()}x${window.get_height()}`,
-            );
-        } catch (error) {
-            debugOpeningLog(`${label} THREW ${error}`);
-        }
-    };
     let gridDragState = null;
     let gridDragStart = null;
     const showWhetherRunning = ({ desktopId, runningDot }) => runningDot.set_opacity(launcher.isRunning(desktopId) ? 1 : 0);
@@ -1671,7 +1648,6 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
             folder.close();
             stopOpeningAnimation();
             view.showFirstPage();
-            logSettleState('opened-start');
             const firstPage = pageViews[0];
             if (firstPage === undefined || firstPage.tiles.length === 0) return;
             const { width: monitorWidth, height: monitorHeight } = gdkMonitor.get_geometry();
@@ -1713,11 +1689,6 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
                 if (elapsed < totalDuration) return GLib.SOURCE_CONTINUE;
                 openingTimer = null;
                 stopOpeningAnimation();
-                logSettleState('finish');
-                return GLib.SOURCE_REMOVE;
-            });
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
-                if (gridIsOpen) logSettleState('settle+1500');
                 return GLib.SOURCE_REMOVE;
             });
         },

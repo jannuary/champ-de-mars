@@ -308,6 +308,7 @@ fn restart(backend: &mut RunningBackend, desktop: &mut Desktop) {
         Ok(()) => {
             desktop.reload_settings();
             desktop.start_replay_buffer_if_it_was_on();
+            desktop.restart_dash();
             desktop.redraw_requested = true;
             tracing::info!("restarted, keeping the apps that were open");
         }

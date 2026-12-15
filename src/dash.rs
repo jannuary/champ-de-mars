@@ -13,7 +13,10 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 use smithay::{
     desktop::{LayerSurface, Window},
     reexports::{
-        calloop::channel::{self, Event as ChannelEvent},
+        calloop::{
+            RegistrationToken,
+            channel::{self, Event as ChannelEvent},
+        },
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point},
@@ -64,6 +67,8 @@ pub struct Dash {
     updates: Arc<Mutex<DashUpdates>>,
     writer_wake: SyncSender<()>,
     last_running_apps: Option<Vec<String>>,
+    process_id: u32,
+    request_token: RegistrationToken,
 }
 
 impl Dash {
@@ -223,19 +228,31 @@ impl Desktop {
         }
     }
 
+    pub fn restart_dash(&mut self) {
+        if let Some(dash) = self.dash.take() {
+            self.loop_handle.remove(dash.request_token);
+            // SAFETY: process_id is the pid of our own dash child, and kill(2) is safe to call here.
+            unsafe { libc::kill(dash.process_id as libc::pid_t, libc::SIGTERM) };
+        }
+        self.start_dash();
+    }
+
     pub fn start_dash(&mut self) {
         let (request_sender, request_receiver) = channel::channel::<String>();
-        let inserted = self
-            .loop_handle
-            .insert_source(request_receiver, |event, _, desktop| {
-                if let ChannelEvent::Msg(line) = event {
-                    desktop.do_what_dash_asked(&line);
+        let request_token =
+            match self
+                .loop_handle
+                .insert_source(request_receiver, |event, _, desktop| {
+                    if let ChannelEvent::Msg(line) = event {
+                        desktop.do_what_dash_asked(&line);
+                    }
+                }) {
+                Ok(token) => token,
+                Err(insert_error) => {
+                    tracing::warn!("the overview has no dash: {insert_error}");
+                    return;
                 }
-            });
-        if let Err(insert_error) = inserted {
-            tracing::warn!("the overview has no dash: {insert_error}");
-            return;
-        }
+            };
         let mut dash_command =
             Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join(DASH_PROGRAM));
         dash_command
@@ -258,6 +275,7 @@ impl Desktop {
         else {
             return;
         };
+        let process_id = dash_process.id();
         let updates = Arc::new(Mutex::new(DashUpdates::default()));
         let (writer_wake, wake_receiver) = mpsc::sync_channel(1);
         self.app_folder_is_open = false;
@@ -265,6 +283,8 @@ impl Desktop {
             updates: updates.clone(),
             writer_wake,
             last_running_apps: None,
+            process_id,
+            request_token,
         });
         std::thread::spawn(move || {
             while wake_receiver.recv().is_ok() {

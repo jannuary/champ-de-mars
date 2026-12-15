@@ -681,7 +681,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
             if (gridIsOpen) return GLib.SOURCE_REMOVE;
             stopOpeningAnimation();
             animationLayer.tiles = [];
-            animationLayer.queue_draw();
+            animationWindow.set_visible(false);
             hideAllTiles();
             scheduleTextureCapture();
             return GLib.SOURCE_REMOVE;
@@ -701,7 +701,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
         });
         replaceOnlyChild(content, view.widget);
         animationLayer.tiles = [];
-        animationLayer.queue_draw();
+        animationWindow.set_visible(false);
         if (gridIsOpen) showAllTiles();
         else {
             hideAllTiles();
@@ -710,8 +710,6 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
     };
     refill();
     window.present();
-    animationWindow.present();
-    applyAnimationInputRegion();
     window.connect('map', () => {
         if (!gridIsOpen) scheduleTextureCapture();
     });
@@ -737,6 +735,8 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
                 showAllTiles();
                 return;
             }
+            animationWindow.present();
+            applyAnimationInputRegion();
             const { width: monitorWidth, height: monitorHeight } = gdkMonitor.get_geometry();
             const source = sourceBoundsOf?.() ?? { x: monitorWidth / 2 - 32, y: monitorHeight - 64, width: 64, height: 64 };
             const sourceCenterX = source.x + source.width / 2;
@@ -786,8 +786,8 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
                 GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                     if (!gridIsOpen || animationGeneration !== openingAnimationGeneration) return GLib.SOURCE_REMOVE;
                     animationLayer.tiles = [];
-                    animationLayer.queue_draw();
                     showAllTiles();
+                    animationWindow.set_visible(false);
                     window.queue_draw();
                     view.widget.queue_draw();
                     return GLib.SOURCE_REMOVE;

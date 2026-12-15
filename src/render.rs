@@ -48,6 +48,7 @@ use crate::{
         SpawnAppearance, closing_appearance, miniature_region, rubber_band_frame,
         rubber_band_is_moving, spawn_animation_is_running, spawn_appearance, tiling_mode,
     },
+    wallpaper::WallpaperFade,
     workspaces::WorkspaceSlide,
 };
 
@@ -336,20 +337,40 @@ pub fn new_fallback_cursor_buffer() -> SolidColorBuffer {
     SolidColorBuffer::new(FALLBACK_CURSOR_SIZE, FALLBACK_CURSOR_COLOR)
 }
 
-fn wallpaper_element(
-    desktop: &Desktop,
+fn wallpaper_elements(
+    desktop: &mut Desktop,
     output: &Output,
     renderer: &mut GlesRenderer,
-) -> Result<Option<MemoryRenderBufferRenderElement<GlesRenderer>>, GlesError> {
-    let Some(wallpaper) = &desktop.wallpaper else {
-        return Ok(None);
-    };
+) -> Result<Vec<MemoryRenderBufferRenderElement<GlesRenderer>>, GlesError> {
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    wallpaper
-        .render_element(renderer, output_geometry.size)
-        .map(Some)
+    if desktop
+        .wallpaper_fade
+        .as_ref()
+        .is_some_and(WallpaperFade::is_finished)
+    {
+        desktop.wallpaper_fade = None;
+    }
+    let incoming_alpha = match &desktop.wallpaper_fade {
+        Some(fade) => {
+            desktop.redraw_requested = true;
+            fade.progress()
+        }
+        None => FULLY_OPAQUE,
+    };
+    let mut elements = Vec::new();
+    if let Some(wallpaper) = &desktop.wallpaper {
+        elements.push(wallpaper.render_element(renderer, output_geometry.size, incoming_alpha)?);
+    }
+    if let Some(fade) = &desktop.wallpaper_fade {
+        elements.push(fade.previous().render_element(
+            renderer,
+            output_geometry.size,
+            FULLY_OPAQUE,
+        )?);
+    }
+    Ok(elements)
 }
 
 fn rounded_corners_program(
@@ -1252,7 +1273,7 @@ pub fn desktop_elements(
         let drop_target = drop_target_elements(desktop, output);
         keep_workspaces_fit_moving(desktop);
         let wallpaper =
-            wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
+            wallpaper_elements(desktop, output, renderer).map_err(DamageError::Rendering)?;
         let dim_color = OVERVIEW_DIM_COLOR.map(|component| component * fade);
         let dim_buffer = SolidColorBuffer::new(output_geometry.size, dim_color);
         let dim = SolidColorRenderElement::from_buffer(
@@ -1283,7 +1304,7 @@ pub fn desktop_elements(
             .chain(other_windows_and_icons)
             .chain(drop_target)
             .chain(std::iter::once(DesktopElement::Solid(dim)))
-            .chain(wallpaper.map(DesktopElement::from))
+            .chain(wallpaper.into_iter().map(DesktopElement::from))
             .collect());
     }
     remember_contents_of_windows_on(desktop, output, renderer);
@@ -1480,8 +1501,8 @@ pub fn desktop_elements(
             monitor.window_swap_animation = None;
         }
     }
-    let wallpaper_element =
-        wallpaper_element(desktop, output, renderer).map_err(DamageError::Rendering)?;
+    let wallpaper =
+        wallpaper_elements(desktop, output, renderer).map_err(DamageError::Rendering)?;
 
     Ok(selection_element(desktop, output)
         .map(DesktopElement::Solid)
@@ -1493,7 +1514,7 @@ pub fn desktop_elements(
         .chain(workspace_elements)
         .chain(preview_elements)
         .chain(layers_below)
-        .chain(wallpaper_element.map(DesktopElement::from))
+        .chain(wallpaper.into_iter().map(DesktopElement::from))
         .collect())
 }
 

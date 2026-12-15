@@ -90,12 +90,14 @@ Past that, the least recently used window becomes a miniature: a live thumbnail 
 
 The session stands in for GNOME: it identifies as GNOME and activates `graphical-session.target`, so the portal uses its GNOME backends and apps follow your GNOME font, window buttons and dark style.
 
-The wallpaper is your GNOME one, always zoomed. JPEG, PNG and WebP are decoded directly; other formats, such as Fedora's JPEG XL default, go through glycin and need `gjs`. `.xml` slideshows give a plain background. The cursor theme and size come from `XCURSOR_THEME`/`XCURSOR_SIZE` or GNOME, and are passed to launched apps. These are read at startup.
+The wallpaper is your GNOME one, always zoomed. JPEG, PNG and WebP are decoded directly; other formats, such as Fedora's JPEG XL default, go through glycin and need `gjs`. `.xml` slideshows give a plain background. Changing the picture in GNOME Settings, or switching between light and dark style, crossfades to the new one over 500 ms. The cursor theme and size come from `XCURSOR_THEME`/`XCURSOR_SIZE` or GNOME, and are passed to launched apps. These are read at startup.
 
 These follow GNOME live:
 
 | Schema | Keys |
 | --- | --- |
+| `org.gnome.desktop.background` | `picture-uri`, `picture-uri-dark` |
+| `org.gnome.desktop.interface` | `color-scheme`, which picks the dark wallpaper |
 | `org.gnome.desktop.peripherals.keyboard` | `repeat`, `delay`, `repeat-interval` |
 | `org.gnome.desktop.peripherals.mouse` | `natural-scroll`, `speed`, `accel-profile`, `left-handed`, `middle-click-emulation` |
 | `org.gnome.desktop.peripherals.touchpad` | `send-events`, `tap-to-click`, `tap-and-drag`, `natural-scroll`, `two-finger-scrolling-enabled`, `edge-scrolling-enabled`, `disable-while-typing`, `speed`, `click-method`, `left-handed` |
@@ -348,6 +350,7 @@ python3 tests/nested_e2e.py
 | `--overview-windows` | Per-window icons, the close button, dragging to the empty workspace |
 | `--hidpi` | At scale 2: centred overview icons, a correctly sized frozen screen, full screenshot regions |
 | `--dash` | Going to a running app and launching a favourite from the dash |
+| `--wallpaper` | Changing the GNOME picture live, without a restart, fading through other colours |
 | `--presentation` | Feedback timestamps and flags, and discard for undisplayed surfaces |
 
 Output goes to `target/nested-e2e`. It unlocks by signalling `swaylock`; set `CHAMP_DE_MARS_E2E_PASSWORD_FILE` to a file with your password to test real unlocking, including one failed attempt.

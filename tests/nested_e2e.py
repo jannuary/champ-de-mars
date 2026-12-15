@@ -2069,6 +2069,8 @@ command='{EDITOR_COMMAND}'
                 from overview_windows_e2e import run_scenario as scenario_runner
             if "--hidpi" in sys.argv:
                 from hidpi_e2e import run_scenario as scenario_runner
+            if "--wallpaper" in sys.argv:
+                from wallpaper_e2e import run_scenario as scenario_runner
             if "--pointer-jiggle" in sys.argv:
                 from pointer_jiggle_e2e import run_scenario as scenario_runner
             if "--popup-grab" in sys.argv:

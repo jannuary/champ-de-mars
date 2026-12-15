@@ -75,7 +75,11 @@ impl Desktop {
     ) -> Option<PointerConstraintEffect> {
         let pointer = self.pointer.clone();
         let (surface, surface_origin) = self.surface_under(location)?;
-        with_pointer_constraint(&surface, &pointer, |constraint| {
+        enum ConstraintKind {
+            Locked,
+            Confined(Option<Rectangle<i32, Logical>>),
+        }
+        let kind = with_pointer_constraint(&surface, &pointer, |constraint| {
             let constraint = constraint.filter(|constraint| constraint.is_active())?;
             let location_in_surface = (location - surface_origin).to_i32_round();
             let region_holds_pointer = constraint
@@ -85,18 +89,25 @@ impl Desktop {
                 return None;
             }
             Some(match &*constraint {
-                PointerConstraint::Locked(_) => PointerConstraintEffect::Locked,
-                PointerConstraint::Confined(confined) => {
-                    let surface_bounds =
-                        bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
-                    let bounds = confined
+                PointerConstraint::Locked(_) => ConstraintKind::Locked,
+                PointerConstraint::Confined(confined) => ConstraintKind::Confined(
+                    confined
                         .region()
-                        .and_then(|region| region_bounds(region, surface_origin))
-                        .unwrap_or(surface_bounds);
-                    PointerConstraintEffect::ConfinedTo(bounds.to_f64())
-                }
+                        .and_then(|region| region_bounds(region, surface_origin)),
+                ),
             })
-        })
+        })?;
+        match kind {
+            ConstraintKind::Locked => Some(PointerConstraintEffect::Locked),
+            ConstraintKind::Confined(Some(bounds)) => {
+                Some(PointerConstraintEffect::ConfinedTo(bounds.to_f64()))
+            }
+            ConstraintKind::Confined(None) => {
+                let surface_bounds =
+                    bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
+                Some(PointerConstraintEffect::ConfinedTo(surface_bounds.to_f64()))
+            }
+        }
     }
 
     fn pointer_constraint_applies_to(

@@ -370,7 +370,7 @@ impl Desktop {
             | CompositorAction::IgnoreReleaseOfInterceptedKey => {}
             CompositorAction::ReleaseShortcutInhibitor => self.release_shortcut_inhibitor(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
-            CompositorAction::Quit => self.loop_signal.stop(),
+            CompositorAction::Quit => self.stop_requested = true,
             CompositorAction::SwitchVirtualTerminal(virtual_terminal) => {
                 self.switch_virtual_terminal(virtual_terminal)
             }

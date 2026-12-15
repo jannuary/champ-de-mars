@@ -82,6 +82,7 @@ const SMALLEST_SCALE: f64 = 0.5;
 const LARGEST_SCALE: f64 = 4.0;
 const WINDOW_LOG_NAME: &str = "window";
 const SESSION_LOG_NAME: &str = "session";
+const MOST_PANICS_IN_A_ROW: u32 = 3;
 
 enum BackendKind {
     Window { monitor_count: usize, scale: f64 },
@@ -214,25 +215,67 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     idle::watch_for_idle_and_dead_lockers(&loop_handle);
     logind::watch_logind(&loop_handle, &mut desktop);
 
-    event_loop.run(None, &mut desktop, |desktop| {
-        desktop.reap_acquire_waits();
-        let session_is_ready_to_restart = desktop
-            .session_backend
-            .as_ref()
-            .is_none_or(|backend| backend.borrow().is_active());
-        if session_is_ready_to_restart && std::mem::take(&mut desktop.restart_requested) {
-            restart(&mut backend, desktop);
+    let mut panics_in_a_row = 0;
+    while !desktop.stop_requested {
+        let finished_dispatch = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            event_loop.dispatch(None, &mut desktop)?;
+            after_every_dispatch(&mut backend, &mut desktop);
+            Ok::<(), Box<dyn Error>>(())
+        }));
+        match finished_dispatch {
+            Ok(Ok(())) => panics_in_a_row = 0,
+            Ok(Err(dispatch_error)) => return Err(dispatch_error),
+            Err(_) => {
+                panics_in_a_row += 1;
+                if panics_in_a_row > MOST_PANICS_IN_A_ROW {
+                    tracing::error!(
+                        "the compositor kept panicking, so it stops here and starts again with the open apps"
+                    );
+                    std::process::abort();
+                }
+                recover_after_a_panic(&mut backend, &mut desktop);
+            }
         }
-        backend.after_dispatch(desktop);
-        desktop.publish_replay_buffer_state();
-        desktop.space.refresh();
-        desktop.popups.cleanup();
-        if let Err(flush_error) = desktop.display_handle.flush_clients() {
-            tracing::warn!("failed to flush clients: {flush_error}");
-        }
-    })?;
+    }
 
     Ok(())
+}
+
+fn after_every_dispatch(backend: &mut RunningBackend, desktop: &mut Desktop) {
+    desktop.reap_acquire_waits();
+    let session_is_ready_to_restart = desktop
+        .session_backend
+        .as_ref()
+        .is_none_or(|backend| backend.borrow().is_active());
+    if session_is_ready_to_restart && std::mem::take(&mut desktop.restart_requested) {
+        restart(backend, desktop);
+    }
+    backend.after_dispatch(desktop);
+    desktop.publish_replay_buffer_state();
+    desktop.space.refresh();
+    desktop.popups.cleanup();
+    if let Err(flush_error) = desktop.display_handle.flush_clients() {
+        tracing::warn!("failed to flush clients: {flush_error}");
+    }
+}
+
+fn recover_after_a_panic(backend: &mut RunningBackend, desktop: &mut Desktop) {
+    if desktop.stop_requested {
+        return;
+    }
+    let session_is_ready_to_restart = desktop
+        .session_backend
+        .as_ref()
+        .is_none_or(|backend| backend.borrow().is_active());
+    if !session_is_ready_to_restart {
+        desktop.restart_requested = true;
+        desktop.loop_signal.wakeup();
+        return;
+    }
+    tracing::warn!("rebuilding the backend after a panic, keeping the apps that were open");
+    desktop.restart_requested = false;
+    restart(backend, desktop);
+    desktop.loop_signal.wakeup();
 }
 
 enum RunningBackend {

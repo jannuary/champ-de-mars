@@ -71,7 +71,7 @@ pub fn start(
                 desktop.resize_lock_surfaces();
             }
             WinitEvent::Input(input_event) => desktop.process_input_event(input_event),
-            WinitEvent::CloseRequested => desktop.loop_signal.stop(),
+            WinitEvent::CloseRequested => desktop.stop_requested = true,
             WinitEvent::Focus(_) => {}
             WinitEvent::Redraw => {
                 complete_pending_screencopies(

@@ -90,6 +90,7 @@ pub struct Desktop {
     pub presentation_state: smithay::wayland::presentation::PresentationState,
     pub socket_name: OsString,
     pub display_handle: DisplayHandle,
+    pub stop_requested: bool,
     pub loop_signal: LoopSignal,
     pub loop_handle: LoopHandle<'static, Desktop>,
     pub space: Space<Window>,
@@ -246,6 +247,7 @@ impl Desktop {
         Ok(Self {
             start_time: Instant::now(),
             socket_name,
+            stop_requested: false,
             loop_signal: event_loop.get_signal(),
             loop_handle: event_loop.handle(),
             space: Space::default(),

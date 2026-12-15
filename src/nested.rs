@@ -1,12 +1,12 @@
-use std::error::Error;
+use std::{cell::RefCell, error::Error, rc::Rc};
 
 use smithay::{
     backend::{
         renderer::{damage::OutputDamageTracker, gles::GlesRenderer},
-        winit::{self, WinitEvent},
+        winit::{self, WinitEvent, WinitGraphicsBackend},
     },
     output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
-    reexports::calloop::EventLoop,
+    reexports::calloop::LoopHandle,
     utils::{Physical, Rectangle, Size, Transform},
 };
 
@@ -16,7 +16,7 @@ use crate::{
     render::{advertise_dmabuf_support, render_monitors_side_by_side, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
     screenshot::{freeze_screen_if_requested, save_pending_screenshot},
-    state::{AfterDispatch, Desktop},
+    state::Desktop,
     workspace_protocol::sync_workspace_protocol,
 };
 
@@ -26,12 +26,16 @@ const OUTPUT_ORIGIN: (i32, i32) = (0, 0);
 const FULL_REDRAW_BUFFER_AGE: usize = 0;
 const WINDOW_TRANSFORM: Transform = Transform::Flipped180;
 
+pub struct NestedWindow {
+    graphics: Rc<RefCell<WinitGraphicsBackend<GlesRenderer>>>,
+}
+
 pub fn start(
-    event_loop: &EventLoop<'static, Desktop>,
+    loop_handle: &LoopHandle<'static, Desktop>,
     desktop: &mut Desktop,
     monitor_count: usize,
     scale: f64,
-) -> Result<AfterDispatch, Box<dyn Error>> {
+) -> Result<NestedWindow, Box<dyn Error>> {
     let (mut winit_backend, winit_events) = winit::init::<GlesRenderer>()?;
     winit_backend.window().set_cursor_visible(false);
     advertise_dmabuf_support(desktop, winit_backend.renderer());
@@ -53,10 +57,12 @@ pub fn start(
     split_window_between_monitors(desktop, window_size, scale);
 
     let mut damage_tracker = damage_tracker_for_window(window_size, scale);
+    let graphics = Rc::new(RefCell::new(winit_backend));
+    let graphics_in_the_event_loop = graphics.clone();
 
-    event_loop
-        .handle()
-        .insert_source(winit_events, move |event, _, desktop| match event {
+    loop_handle.insert_source(winit_events, move |event, _, desktop| {
+        let mut winit_backend = graphics_in_the_event_loop.borrow_mut();
+        match event {
             WinitEvent::Resized { size, .. } => {
                 split_window_between_monitors(desktop, size, scale);
                 damage_tracker = damage_tracker_for_window(size, scale);
@@ -118,9 +124,18 @@ pub fn start(
                 desktop.release_commits_waiting_for_a_frame(NESTED_FRAME_INTERVAL);
                 winit_backend.window().request_redraw();
             }
-        })?;
+        }
+    })?;
 
-    Ok(Box::new(|_desktop| {}))
+    Ok(NestedWindow { graphics })
+}
+
+impl NestedWindow {
+    pub fn restart(&mut self, desktop: &mut Desktop) -> Result<(), Box<dyn Error>> {
+        desktop.forget_what_the_last_backend_made();
+        self.graphics.borrow_mut().rebuild_renderer()?;
+        Ok(())
+    }
 }
 
 fn damage_tracker_for_window(window_size: Size<i32, Physical>, scale: f64) -> OutputDamageTracker {

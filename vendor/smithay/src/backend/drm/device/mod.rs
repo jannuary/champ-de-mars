@@ -410,6 +410,15 @@ impl DrmDevice {
         self.internal.device_fd()
     }
 
+    /// Pauses the device without touching the device fd.
+    ///
+    /// Unlike [`DrmDevice::pause`], this keeps DRM master and only stops the device from
+    /// restoring its old state when dropped. Useful when a new device takes over the same fd.
+    pub fn pause_without_releasing_master(&mut self) {
+        self.set_active(false);
+        self.surfaces.retain(|surface| surface.strong_count() != 0);
+    }
+
     /// Pauses the device.
     ///
     /// This will cause the `DrmDevice` to avoid making calls to the file descriptor e.g. on drop.

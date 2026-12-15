@@ -1,9 +1,11 @@
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     error::Error,
     ffi::OsString,
     path::PathBuf,
     process::{Child, Command},
+    rc::Rc,
     sync::Arc,
     time::Instant,
 };
@@ -75,8 +77,6 @@ use crate::{
 const SEAT_NAME: &str = "seat0";
 pub const CLIENT_CURRENT_DESKTOP: &str = "GNOME";
 pub const CLIENT_SESSION_TYPE: &str = "wayland";
-
-pub type AfterDispatch = Box<dyn FnMut(&mut Desktop)>;
 
 pub struct PendingStartup {
     pub open_apps_file: Option<PathBuf>,
@@ -202,6 +202,8 @@ pub struct Desktop {
     pub idle_is_inhibited_over_dbus: bool,
     pub sleep_inhibitor: Option<Child>,
     pub is_preparing_for_sleep: bool,
+    pub restart_requested: bool,
+    pub session_backend: Option<Rc<RefCell<crate::session::SessionBackend>>>,
 }
 
 impl Desktop {
@@ -376,6 +378,8 @@ impl Desktop {
             idle_is_inhibited_over_dbus: false,
             sleep_inhibitor: None,
             is_preparing_for_sleep: false,
+            restart_requested: false,
+            session_backend: None,
             display_handle,
         })
     }

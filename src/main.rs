@@ -40,6 +40,7 @@ mod protocols;
 mod render;
 mod replay;
 mod resize;
+mod restart;
 mod rounded;
 mod screencopy;
 mod screenshot;
@@ -62,7 +63,7 @@ use std::{error::Error, path::PathBuf, process::ExitCode};
 
 use smithay::reexports::{
     calloop::{
-        EventLoop,
+        EventLoop, LoopHandle,
         timer::{TimeoutAction, Timer},
     },
     wayland_server::Display,
@@ -172,13 +173,21 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     let mut event_loop: EventLoop<'static, Desktop> = EventLoop::try_new()?;
     let display: Display<Desktop> = Display::new()?;
     let mut desktop = Desktop::new(display, &event_loop, compositor_modifier)?;
+    let loop_handle = event_loop.handle();
 
-    let mut after_dispatch = match launch_options.backend_kind {
+    let mut backend = match launch_options.backend_kind {
         BackendKind::Window {
             monitor_count,
             scale,
-        } => nested::start(&event_loop, &mut desktop, monitor_count, scale)?,
-        BackendKind::Session => session::start(&event_loop, &mut desktop)?,
+        } => RunningBackend::Window(nested::start(
+            &loop_handle,
+            &mut desktop,
+            monitor_count,
+            scale,
+        )?),
+        BackendKind::Session => {
+            RunningBackend::Session(session::start(&loop_handle, &mut desktop)?)
+        }
     };
 
     tracing::info!("listening on WAYLAND_DISPLAY={:?}", desktop.socket_name);
@@ -189,13 +198,13 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     });
     desktop.start_xwayland();
     desktop.start_replay_buffer_if_it_was_on();
-    let loop_handle = event_loop.handle();
     if let Some(open_apps_file) = launch_options.open_apps_file {
         loop_handle.insert_source(Timer::immediate(), move |_, _, _| {
             supervisor::show_the_compositor_responds(&open_apps_file);
             TimeoutAction::ToDuration(supervisor::HEARTBEAT_INTERVAL)
         })?;
     }
+    restart::restart_when_asked(&loop_handle)?;
     wallpaper::watch_wallpaper(&loop_handle);
     idle::watch_idle_settings(&loop_handle);
     dbus_idle_inhibit::listen_for_apps_inhibiting_idle_over_dbus(&loop_handle);
@@ -207,7 +216,14 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
 
     event_loop.run(None, &mut desktop, |desktop| {
         desktop.reap_acquire_waits();
-        after_dispatch(desktop);
+        let session_is_ready_to_restart = desktop
+            .session_backend
+            .as_ref()
+            .is_none_or(|backend| backend.borrow().is_active());
+        if session_is_ready_to_restart && std::mem::take(&mut desktop.restart_requested) {
+            restart(&mut backend, desktop);
+        }
+        backend.after_dispatch(desktop);
         desktop.publish_replay_buffer_state();
         desktop.space.refresh();
         desktop.popups.cleanup();
@@ -217,6 +233,48 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     })?;
 
     Ok(())
+}
+
+enum RunningBackend {
+    Window(nested::NestedWindow),
+    Session(session::SessionRuntime),
+}
+
+impl RunningBackend {
+    fn restart(
+        &mut self,
+        loop_handle: &LoopHandle<'static, Desktop>,
+        desktop: &mut Desktop,
+    ) -> Result<(), Box<dyn Error>> {
+        match self {
+            Self::Window(window) => window.restart(desktop),
+            Self::Session(session) => session.restart(loop_handle, desktop),
+        }
+    }
+
+    fn after_dispatch(&mut self, desktop: &mut Desktop) {
+        if let Self::Session(session) = self {
+            session.after_dispatch(desktop);
+        }
+    }
+}
+
+fn restart(backend: &mut RunningBackend, desktop: &mut Desktop) {
+    let loop_handle = desktop.loop_handle.clone();
+    match backend.restart(&loop_handle, desktop) {
+        Ok(()) => {
+            desktop.reload_settings();
+            desktop.start_replay_buffer_if_it_was_on();
+            desktop.redraw_requested = true;
+            tracing::info!("restarted, keeping the apps that were open");
+        }
+        Err(restart_error) => {
+            tracing::error!(
+                "failed to restart the compositor ({restart_error}), so it stops here and starts again with the open apps"
+            );
+            std::process::abort();
+        }
+    }
 }
 
 fn main() -> Result<ExitCode, Box<dyn Error>> {

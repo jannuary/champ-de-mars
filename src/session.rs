@@ -22,7 +22,7 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
     reexports::{
         calloop::{
-            EventLoop, LoopHandle,
+            LoopHandle, RegistrationToken,
             timer::{TimeoutAction, Timer},
         },
         drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc},
@@ -46,7 +46,7 @@ use crate::{
     render::{advertise_dmabuf_support, clear_color, desktop_elements, send_frame_callbacks},
     screencopy::{ScreencopyMoment, complete_pending_screencopies},
     screenshot::{freeze_screen_if_requested, save_pending_screenshot},
-    state::{AfterDispatch, Desktop},
+    state::Desktop,
     workspace_protocol::sync_workspace_protocol,
 };
 
@@ -80,6 +80,7 @@ pub struct SessionBackend {
 struct SessionDisplay {
     name: String,
     crtc: crtc::Handle,
+    connector: connector::Handle,
     drm_mode: smithay::reexports::drm::control::Mode,
     output_global: GlobalId,
     scanout_surface: ScanoutSurface,
@@ -93,6 +94,15 @@ struct SessionDisplay {
     can_vary_its_refresh_rate: bool,
 }
 
+struct ReusableDisplay {
+    name: String,
+    crtc: crtc::Handle,
+    connector: connector::Handle,
+    drm_mode: smithay::reexports::drm::control::Mode,
+    output_global: GlobalId,
+    output: Output,
+}
+
 struct ConnectedDisplay {
     name: String,
     connector: connector::Info,
@@ -104,10 +114,14 @@ struct ConnectedDisplay {
     transform: Transform,
 }
 
+pub struct SessionRuntime {
+    sources: Vec<RegistrationToken>,
+}
+
 pub fn start(
-    event_loop: &EventLoop<'static, Desktop>,
+    loop_handle: &LoopHandle<'static, Desktop>,
     desktop: &mut Desktop,
-) -> Result<AfterDispatch, Box<dyn Error>> {
+) -> Result<SessionRuntime, Box<dyn Error>> {
     let (mut session, session_notifier) = LibSeatSession::new()?;
     desktop.session = Some(session.clone());
 
@@ -120,41 +134,74 @@ pub fn start(
         )
     })?;
     let drm_device_fd = DrmDeviceFd::new(DeviceFd::from(gpu_fd));
+
+    // libseat hands out its notifier only once, so this source outlives the backend and
+    // finds the current one through the desktop.
+    loop_handle.insert_source(session_notifier, |session_event, _, desktop| {
+        let Some(backend) = desktop.session_backend.clone() else {
+            return;
+        };
+        match session_event {
+            SessionEvent::PauseSession => {
+                backend.borrow_mut().pause();
+                if let Some(leasing) = desktop.headset_leasing.as_mut() {
+                    leasing.state.suspend();
+                }
+            }
+            SessionEvent::ActivateSession => {
+                backend.borrow_mut().resume();
+                if let Some(leasing) = desktop.headset_leasing.as_mut() {
+                    leasing.state.resume::<Desktop>();
+                }
+                rescan_displays(&backend, desktop);
+                desktop.redraw_requested = true;
+            }
+        }
+    })?;
+
+    let sources = start_the_backend(loop_handle, desktop, drm_device_fd, None)?;
+    Ok(SessionRuntime { sources })
+}
+
+fn redraw_the_desktop(desktop: &mut Desktop) {
+    let Some(backend) = desktop.session_backend.clone() else {
+        return;
+    };
+    redraw_when_requested(&backend, desktop);
+}
+
+fn start_the_backend(
+    loop_handle: &LoopHandle<'static, Desktop>,
+    desktop: &mut Desktop,
+    drm_device_fd: DrmDeviceFd,
+    displays_to_reuse: Option<Vec<ReusableDisplay>>,
+) -> Result<Vec<RegistrationToken>, Box<dyn Error>> {
     let (mut drm_device, drm_notifier) = DrmDevice::new(drm_device_fd.clone(), true)?;
     let gbm_device = GbmDevice::new(drm_device_fd.clone())?;
 
-    // SAFETY: the GBM device outlives the renderer because both live in the session backend for the whole run.
+    // SAFETY: the GBM device outlives the renderer because both live in the session backend.
     let egl_display = unsafe { EGLDisplay::new(gbm_device.clone())? };
     let egl_context = EGLContext::new(&egl_display)?;
     // SAFETY: the EGL context was created just above and is only used from this thread.
     let renderer = unsafe { GlesRenderer::new(egl_context)? };
-    advertise_dmabuf_support(desktop, &renderer);
-    crate::gamma_control::advertise_gamma_control(&desktop.display_handle);
-    desktop.offer_explicit_sync_if_the_driver_needs_it(&drm_device_fd);
 
-    let (planned_displays, known_displays) = find_connected_displays(&drm_device_fd, &[], None)?;
-    desktop.publish_connected_displays(known_displays);
-    if planned_displays.is_empty() {
-        return Err("no connected display found".into());
-    }
-    let mut displays = Vec::new();
-    for connected_display in planned_displays {
-        displays.push(connect_display(
-            &mut drm_device,
-            &gbm_device,
-            &renderer,
-            desktop,
-            connected_display,
-        )?);
-    }
+    let displays = match displays_to_reuse {
+        None => connect_the_connected_displays(&mut drm_device, &gbm_device, &renderer, desktop)?,
+        Some(displays) => {
+            reuse_displays(&mut drm_device, &gbm_device, &renderer, desktop, displays)?
+        }
+    };
 
+    let session = desktop
+        .session
+        .clone()
+        .ok_or("there is no seat to take input from")?;
     let mut libinput_context =
         Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
     libinput_context
         .udev_assign_seat(&session.seat())
         .map_err(|()| "failed to assign the seat to libinput")?;
 
-    let loop_handle = event_loop.handle();
     let drm_device_id = drm_device.device_id();
     let backend = Rc::new(RefCell::new(SessionBackend {
         drm_device,
@@ -166,8 +213,10 @@ pub fn start(
         loop_handle: loop_handle.clone(),
         session_is_active: true,
     }));
+    desktop.session_backend = Some(backend.clone());
 
-    loop_handle.insert_source(
+    let mut sources = Vec::new();
+    sources.push(loop_handle.insert_source(
         LibinputInputBackend::new(libinput_context),
         |input_event: InputEvent<LibinputInputBackend>, _, desktop| {
             if is_key_change_of_one_device_only(&input_event) {
@@ -180,55 +229,145 @@ pub fn start(
             }
             desktop.process_input_event(input_event)
         },
-    )?;
+    )?);
 
-    let backend_for_page_flips = backend.clone();
-    loop_handle.insert_source(
+    sources.push(loop_handle.insert_source(
         drm_notifier,
-        move |drm_event, metadata, desktop| match drm_event {
-            DrmEvent::VBlank(crtc) => {
-                handle_page_flip(&backend_for_page_flips, desktop, crtc, *metadata)
+        move |drm_event, metadata, desktop| {
+            let Some(backend) = desktop.session_backend.clone() else {
+                return;
+            };
+            match drm_event {
+                DrmEvent::VBlank(crtc) => handle_page_flip(&backend, desktop, crtc, *metadata),
+                DrmEvent::Error(drm_error) => tracing::error!("DRM error: {drm_error}"),
             }
-            DrmEvent::Error(drm_error) => tracing::error!("DRM error: {drm_error}"),
         },
-    )?;
+    )?);
 
-    let backend_for_session_events = backend.clone();
-    loop_handle.insert_source(session_notifier, move |session_event, _, desktop| {
-        match session_event {
-            SessionEvent::PauseSession => {
-                backend_for_session_events.borrow_mut().pause();
-                if let Some(leasing) = desktop.headset_leasing.as_mut() {
-                    leasing.state.suspend();
-                }
-            }
-            SessionEvent::ActivateSession => {
-                backend_for_session_events.borrow_mut().resume();
-                if let Some(leasing) = desktop.headset_leasing.as_mut() {
-                    leasing.state.resume::<Desktop>();
-                }
-                rescan_displays(&backend_for_session_events, desktop);
-                desktop.redraw_requested = true;
-            }
-        }
-    })?;
-
-    let backend_for_hotplug = backend.clone();
-    loop_handle.insert_source(
+    sources.push(loop_handle.insert_source(
         UdevBackend::new(session.seat())?,
         move |udev_event, _, desktop| {
             if let UdevEvent::Changed { device_id } = udev_event
                 && device_id == drm_device_id
             {
-                rescan_displays(&backend_for_hotplug, desktop);
+                let Some(backend) = desktop.session_backend.clone() else {
+                    return;
+                };
+                rescan_displays(&backend, desktop);
             }
         },
-    )?;
+    )?);
 
     offer_headsets_for_lease(&backend, desktop);
-    Ok(Box::new(move |desktop| {
-        redraw_when_requested(&backend, desktop)
-    }))
+    Ok(sources)
+}
+
+fn connect_the_connected_displays(
+    drm_device: &mut DrmDevice,
+    gbm_device: &GbmDevice<DrmDeviceFd>,
+    renderer: &GlesRenderer,
+    desktop: &mut Desktop,
+) -> Result<Vec<SessionDisplay>, Box<dyn Error>> {
+    advertise_dmabuf_support(desktop, renderer);
+    crate::gamma_control::advertise_gamma_control(&desktop.display_handle);
+    desktop.offer_explicit_sync_if_the_driver_needs_it(&drm_device.device_fd().clone());
+
+    let (planned_displays, known_displays) =
+        find_connected_displays(drm_device.device_fd(), &[], None)?;
+    desktop.publish_connected_displays(known_displays);
+    if planned_displays.is_empty() {
+        return Err("no connected display found".into());
+    }
+    let mut displays = Vec::new();
+    for connected_display in planned_displays {
+        displays.push(connect_display(
+            drm_device,
+            gbm_device,
+            renderer,
+            desktop,
+            connected_display,
+        )?);
+    }
+    Ok(displays)
+}
+
+fn reuse_displays(
+    drm_device: &mut DrmDevice,
+    gbm_device: &GbmDevice<DrmDeviceFd>,
+    renderer: &GlesRenderer,
+    desktop: &mut Desktop,
+    displays_to_reuse: Vec<ReusableDisplay>,
+) -> Result<Vec<SessionDisplay>, Box<dyn Error>> {
+    let mut reused_displays = Vec::new();
+    let mut displays_that_could_not_be_reused = Vec::new();
+    for reusable_display in displays_to_reuse {
+        match reusable_display.reconnect(drm_device, gbm_device, renderer) {
+            Ok(display) => reused_displays.push(display),
+            Err(reuse_error) => {
+                tracing::warn!(
+                    "failed to keep using {}: {reuse_error}",
+                    reusable_display.name
+                );
+                displays_that_could_not_be_reused
+                    .push((reusable_display.output, reusable_display.output_global));
+            }
+        }
+    }
+    if reused_displays.is_empty() {
+        return Err("no display could be used again".into());
+    }
+    for (output, output_global) in displays_that_could_not_be_reused {
+        desktop.remove_monitor(&output);
+        desktop
+            .display_handle
+            .remove_global::<Desktop>(output_global);
+    }
+    desktop.arrange_layers();
+    desktop.retile_every_monitor();
+    desktop.resize_lock_surfaces();
+    Ok(reused_displays)
+}
+
+impl SessionRuntime {
+    pub fn after_dispatch(&mut self, desktop: &mut Desktop) {
+        redraw_the_desktop(desktop);
+    }
+
+    pub fn restart(
+        &mut self,
+        loop_handle: &LoopHandle<'static, Desktop>,
+        desktop: &mut Desktop,
+    ) -> Result<(), Box<dyn Error>> {
+        for source in self.sources.drain(..) {
+            loop_handle.remove(source);
+        }
+        desktop.forget_what_the_last_backend_made();
+        let old_backend = desktop
+            .session_backend
+            .take()
+            .ok_or("there is no display backend to restart")?;
+        let (drm_device_fd, displays_to_reuse) = {
+            let mut old_backend = old_backend.borrow_mut();
+            old_backend.drm_device.pause_without_releasing_master();
+            let old_displays = std::mem::take(&mut old_backend.displays);
+            (
+                old_backend.drm_device_fd.clone(),
+                old_displays
+                    .into_iter()
+                    .map(SessionDisplay::into_reusable)
+                    .collect(),
+            )
+        };
+        drop(old_backend);
+
+        self.sources =
+            start_the_backend(loop_handle, desktop, drm_device_fd, Some(displays_to_reuse))?;
+        if let Some(backend) = desktop.session_backend.clone() {
+            rescan_displays(&backend, desktop);
+        }
+        desktop.redraw_requested = true;
+        Ok(())
+    }
 }
 
 fn connect_display(
@@ -238,33 +377,16 @@ fn connect_display(
     desktop: &mut Desktop,
     connected_display: ConnectedDisplay,
 ) -> Result<SessionDisplay, Box<dyn Error>> {
-    let drm_surface = drm_device.create_surface(
+    let output = new_output(&connected_display);
+    let scanout_surface = new_scanout_surface(
+        drm_device,
+        gbm_device,
+        renderer,
+        &output,
         connected_display.crtc,
         connected_display.drm_mode,
         &[connected_display.connector.handle()],
     )?;
-    let allocator = GbmAllocator::new(
-        gbm_device.clone(),
-        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
-    );
-    let output = new_output(&connected_display);
-    let node_whose_buffers_can_be_scanned_out = DrmNode::from_dev_id(drm_device.device_id()).ok();
-    let scanout_surface = DrmCompositor::new(
-        &output,
-        drm_surface,
-        None,
-        allocator,
-        GbmFramebufferExporter::new(gbm_device.clone(), node_whose_buffers_can_be_scanned_out),
-        SCANOUT_COLOR_FORMATS,
-        renderer
-            .egl_context()
-            .dmabuf_render_formats()
-            .iter()
-            .copied(),
-        drm_device.cursor_size(),
-        Some(gbm_device.clone()),
-    )
-    .map_err(|compositor_error| format!("{compositor_error:?}"))?;
     let output_global = output.create_global::<Desktop>(&desktop.display_handle);
     desktop.add_monitor(&output, connected_display.location);
     let can_vary_its_refresh_rate = matches!(
@@ -281,6 +403,7 @@ fn connect_display(
     Ok(SessionDisplay {
         name: connected_display.name,
         crtc: connected_display.crtc,
+        connector: connected_display.connector.handle(),
         drm_mode: connected_display.drm_mode,
         output_global,
         scanout_surface,
@@ -293,6 +416,39 @@ fn connect_display(
         is_powered_off: false,
         can_vary_its_refresh_rate,
     })
+}
+
+fn new_scanout_surface(
+    drm_device: &mut DrmDevice,
+    gbm_device: &GbmDevice<DrmDeviceFd>,
+    renderer: &GlesRenderer,
+    output: &Output,
+    crtc: crtc::Handle,
+    drm_mode: smithay::reexports::drm::control::Mode,
+    connectors: &[connector::Handle],
+) -> Result<ScanoutSurface, Box<dyn Error>> {
+    let drm_surface = drm_device.create_surface(crtc, drm_mode, connectors)?;
+    let allocator = GbmAllocator::new(
+        gbm_device.clone(),
+        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+    );
+    let node_whose_buffers_can_be_scanned_out = DrmNode::from_dev_id(drm_device.device_id()).ok();
+    DrmCompositor::new(
+        output,
+        drm_surface,
+        None,
+        allocator,
+        GbmFramebufferExporter::new(gbm_device.clone(), node_whose_buffers_can_be_scanned_out),
+        SCANOUT_COLOR_FORMATS,
+        renderer
+            .egl_context()
+            .dmabuf_render_formats()
+            .iter()
+            .copied(),
+        drm_device.cursor_size(),
+        Some(gbm_device.clone()),
+    )
+    .map_err(|compositor_error| format!("{compositor_error:?}").into())
 }
 
 fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop) {
@@ -411,6 +567,12 @@ pub struct HeadsetLeasing {
     backend: Rc<RefCell<SessionBackend>>,
     headsets: Vec<Headset>,
     active_leases: Vec<DrmLease>,
+}
+
+impl HeadsetLeasing {
+    pub fn stop_offering_headsets(&mut self) {
+        self.state.disable_global::<Desktop>();
+    }
 }
 
 fn is_headset(drm_device_fd: &DrmDeviceFd, connector: connector::Handle) -> bool {
@@ -908,22 +1070,18 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
                     let output = backend_ref.displays[display_index].output.clone();
                     desktop.note_blank_frame_shown(&output);
                 }
-                schedule_idle_frame_callbacks(backend, &mut backend_ref, display_index)
+                schedule_idle_frame_callbacks(&mut backend_ref, display_index)
             }
             Err(render_error) => {
                 tracing::warn!("failed to render frame: {render_error}");
                 backend_ref.displays[display_index].needs_redraw = true;
-                schedule_idle_frame_callbacks(backend, &mut backend_ref, display_index)
+                schedule_idle_frame_callbacks(&mut backend_ref, display_index)
             }
         }
     }
 }
 
-fn schedule_idle_frame_callbacks(
-    backend: &Rc<RefCell<SessionBackend>>,
-    backend_ref: &mut SessionBackend,
-    display_index: usize,
-) {
+fn schedule_idle_frame_callbacks(backend_ref: &mut SessionBackend, display_index: usize) {
     let display = &mut backend_ref.displays[display_index];
     if display.idle_frame_callback_is_scheduled {
         return;
@@ -932,10 +1090,12 @@ fn schedule_idle_frame_callbacks(
     let frame_interval = display.frame_interval();
     let crtc = display.crtc;
 
-    let backend = backend.clone();
     let scheduled = backend_ref.loop_handle.insert_source(
         Timer::from_duration(frame_interval),
         move |_, _, desktop| {
+            let Some(backend) = desktop.session_backend.clone() else {
+                return TimeoutAction::Drop;
+            };
             let mut backend = backend.borrow_mut();
             if let Some(display) = backend
                 .displays
@@ -955,6 +1115,28 @@ fn schedule_idle_frame_callbacks(
 }
 
 impl SessionDisplay {
+    fn into_reusable(self) -> ReusableDisplay {
+        let SessionDisplay {
+            name,
+            crtc,
+            connector,
+            drm_mode,
+            output_global,
+            output,
+            scanout_surface,
+            ..
+        } = self;
+        drop(scanout_surface);
+        ReusableDisplay {
+            name,
+            crtc,
+            connector,
+            drm_mode,
+            output_global,
+            output,
+        }
+    }
+
     fn vary_refresh_rate_only_for_fullscreen(&mut self, shows_fullscreen_window: bool) {
         let should_vary = shows_fullscreen_window && self.can_vary_its_refresh_rate;
         if self.scanout_surface.vrr_enabled() == should_vary {
@@ -993,7 +1175,50 @@ impl SessionDisplay {
     }
 }
 
+impl ReusableDisplay {
+    fn reconnect(
+        &self,
+        drm_device: &mut DrmDevice,
+        gbm_device: &GbmDevice<DrmDeviceFd>,
+        renderer: &GlesRenderer,
+    ) -> Result<SessionDisplay, Box<dyn Error>> {
+        let scanout_surface = new_scanout_surface(
+            drm_device,
+            gbm_device,
+            renderer,
+            &self.output,
+            self.crtc,
+            self.drm_mode,
+            &[self.connector],
+        )?;
+        let can_vary_its_refresh_rate = matches!(
+            scanout_surface.vrr_supported(self.connector),
+            Ok(VrrSupport::Supported)
+        );
+        Ok(SessionDisplay {
+            name: self.name.clone(),
+            crtc: self.crtc,
+            connector: self.connector,
+            drm_mode: self.drm_mode,
+            output_global: self.output_global.clone(),
+            scanout_surface,
+            output: self.output.clone(),
+            needs_redraw: true,
+            page_flip_is_pending: false,
+            presentation_feedback: None,
+            idle_frame_callback_is_scheduled: false,
+            queued_frame_hides_desktop: false,
+            is_powered_off: false,
+            can_vary_its_refresh_rate,
+        })
+    }
+}
+
 impl SessionBackend {
+    pub fn is_active(&self) -> bool {
+        self.session_is_active
+    }
+
     fn apply_gamma_changes(&mut self, desktop: &mut Desktop) {
         for change in std::mem::take(&mut desktop.gamma_changes) {
             let Some(controlled_display) = self

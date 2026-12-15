@@ -83,15 +83,16 @@ where
     R: From<GlesRenderer> + Bind<EGLSurface>,
     crate::backend::SwapBuffersError: From<R::Error>,
 {
-    init_from_attributes_with_gl_attr(
-        attributes,
-        GlAttributes {
-            version: (3, 0),
-            profile: None,
-            debug: cfg!(debug_assertions),
-            vsync: false,
-        },
-    )
+    init_from_attributes_with_gl_attr(attributes, default_gl_attributes())
+}
+
+fn default_gl_attributes() -> GlAttributes {
+    GlAttributes {
+        version: (3, 0),
+        profile: None,
+        debug: cfg!(debug_assertions),
+        vsync: false,
+    }
 }
 
 /// Create a new [`WinitGraphicsBackend`], which implements the [`Renderer`](crate::backend::renderer::Renderer)
@@ -123,64 +124,8 @@ where
     span.record("window", Into::<u64>::into(window.id()));
     debug!("Window created");
 
-    let (display, context, surface, is_x11) = {
-        let display = unsafe { EGLDisplay::new(window.clone())? };
-
-        let context =
-            EGLContext::new_with_config(&display, gl_attributes, PixelFormatRequirements::_10_bit())
-                .or_else(|_| {
-                    EGLContext::new_with_config(&display, gl_attributes, PixelFormatRequirements::_8_bit())
-                })?;
-
-        let (surface, is_x11) = match window.window_handle().map(|handle| handle.as_raw()) {
-            Ok(RawWindowHandle::Wayland(handle)) => {
-                debug!("Winit backend: Wayland");
-                let size = window.inner_size();
-                let surface = unsafe {
-                    wegl::WlEglSurface::new_from_raw(
-                        handle.surface.as_ptr() as *mut _,
-                        size.width as i32,
-                        size.height as i32,
-                    )
-                }
-                .map_err(|err| Error::Surface(err.into()))?;
-                unsafe {
-                    (
-                        EGLSurface::new(
-                            &display,
-                            context.pixel_format().unwrap(),
-                            context.config_id(),
-                            surface,
-                        )
-                        .map_err(EGLError::CreationFailed)?,
-                        false,
-                    )
-                }
-            }
-            Ok(RawWindowHandle::Xlib(handle)) => {
-                debug!("Winit backend: X11");
-                unsafe {
-                    (
-                        EGLSurface::new(
-                            &display,
-                            context.pixel_format().unwrap(),
-                            context.config_id(),
-                            native::XlibWindow(handle.window),
-                        )
-                        .map_err(EGLError::CreationFailed)?,
-                        true,
-                    )
-                }
-            }
-            _ => panic!("only running on Wayland or with Xlib is supported"),
-        };
-
-        let _ = context.unbind();
-        (display, context, surface, is_x11)
-    };
-
-    let renderer = unsafe { GlesRenderer::new(context)?.into() };
-    let damage_tracking = display.supports_damage();
+    let (display, surface, renderer, damage_tracking, is_x11) =
+        make_egl_state(&window, gl_attributes)?;
 
     drop(_guard);
 
@@ -211,6 +156,71 @@ where
             span,
         },
     ))
+}
+
+fn make_egl_state<R>(
+    window: &Arc<WinitWindow>,
+    gl_attributes: GlAttributes,
+) -> Result<(EGLDisplay, EGLSurface, R, bool, bool), Error>
+where
+    R: From<GlesRenderer> + Bind<EGLSurface>,
+    crate::backend::SwapBuffersError: From<R::Error>,
+{
+    let display = unsafe { EGLDisplay::new(window.clone())? };
+
+    let context =
+        EGLContext::new_with_config(&display, gl_attributes, PixelFormatRequirements::_10_bit())
+            .or_else(|_| {
+                EGLContext::new_with_config(&display, gl_attributes, PixelFormatRequirements::_8_bit())
+            })?;
+
+    let (surface, is_x11) = match window.window_handle().map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Wayland(handle)) => {
+            debug!("Winit backend: Wayland");
+            let size = window.inner_size();
+            let surface = unsafe {
+                wegl::WlEglSurface::new_from_raw(
+                    handle.surface.as_ptr() as *mut _,
+                    size.width as i32,
+                    size.height as i32,
+                )
+            }
+            .map_err(|err| Error::Surface(err.into()))?;
+            unsafe {
+                (
+                    EGLSurface::new(
+                        &display,
+                        context.pixel_format().unwrap(),
+                        context.config_id(),
+                        surface,
+                    )
+                    .map_err(EGLError::CreationFailed)?,
+                    false,
+                )
+            }
+        }
+        Ok(RawWindowHandle::Xlib(handle)) => {
+            debug!("Winit backend: X11");
+            unsafe {
+                (
+                    EGLSurface::new(
+                        &display,
+                        context.pixel_format().unwrap(),
+                        context.config_id(),
+                        native::XlibWindow(handle.window),
+                    )
+                    .map_err(EGLError::CreationFailed)?,
+                    true,
+                )
+            }
+        }
+        _ => panic!("only running on Wayland or with Xlib is supported"),
+    };
+
+    let _ = context.unbind();
+    let renderer = unsafe { GlesRenderer::new(context)?.into() };
+    let damage_tracking = display.supports_damage();
+    Ok((display, surface, renderer, damage_tracking, is_x11))
 }
 
 /// Errors thrown by the `winit` backends
@@ -349,6 +359,24 @@ where
         // Request frame callback.
         self.window.pre_present_notify();
         self.egl_surface.swap_buffers(damage.as_deref_mut())?;
+        Ok(())
+    }
+}
+
+impl<R> WinitGraphicsBackend<R>
+where
+    R: From<GlesRenderer> + Bind<EGLSurface>,
+    crate::backend::SwapBuffersError: From<R::Error>,
+{
+    /// Makes a new EGL context and renderer for the same window, throwing away the old context and everything drawn with it.
+    pub fn rebuild_renderer(&mut self) -> Result<(), Error> {
+        let (display, surface, renderer, damage_tracking, _) =
+            make_egl_state(&self.window, default_gl_attributes())?;
+        drop(std::mem::replace(&mut self.renderer, renderer));
+        drop(std::mem::replace(&mut self.egl_surface, surface));
+        drop(std::mem::replace(&mut self._display, display));
+        self.damage_tracking = damage_tracking;
+        self.bind_size = None;
         Ok(())
     }
 }

@@ -219,6 +219,8 @@ The log goes to stderr and `~/.local/state/champ-de-mars/session.log` (`window.l
 
 After a crash, logged with a backtrace for panics, or a freeze of 10 seconds, which is aborted to leave a core dump for `coredumpctl`, the compositor restarts in the same login session and reopens the apps that were open, if their app ID names a `.desktop` file. They come back on the current workspace, and unsaved work is lost unless the app restores it. A crash within 30 seconds of starting returns to the login screen instead.
 
+To rebuild the display backend, renderer, input and settings without closing anything, send `SIGUSR1` with `pkill -USR1 -x champ-de-mars`. The compositor keeps its process and Wayland clients, so apps keep their windows and unsaved work; the process that otherwise starts the compositor after a crash ignores the signal. If the rebuild fails, the compositor aborts and comes back as it does after a crash, reopening the apps that were open.
+
 To run without the restarting process, for a debugger, pass `--open-apps-file` with a path for the list of open apps.
 
 ## Limitations
@@ -311,6 +313,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] `security-context`
 - [x] `ext-idle-notify`, for `swayidle`, held back by inhibitors
 - [x] Log file, and restart after a crash with the apps that were open
+- [x] Rebuilding the backend in place with `SIGUSR1`, keeping the apps
 - [ ] Reopening apps on their old workspaces
 
 ### Screen capture

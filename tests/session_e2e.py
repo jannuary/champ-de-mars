@@ -216,7 +216,7 @@ sleep-inactive-ac-timeout={IDLE_SECONDS_BEFORE_SUSPEND}
 sleep-inactive-ac-type='suspend'
 
 [org/gnome/settings-daemon/plugins/media-keys]
-custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad/']
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smaller-mode/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/larger-scale/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/gnome-unscaled/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/restart/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/touchpad/']
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/editor]
 binding='<Super>Return'
@@ -236,6 +236,11 @@ command='python3 {OUTPUT_ARRANGEMENT_CLIENT} scale {LARGER_SCALE}'
 name='unscaled through GNOME Settings'
 binding='<Super>F7'
 command='gjs {GNOME_DISPLAY_SETTINGS_CLIENT} {UNSCALED}'
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/restart]
+name='restart the compositor in place'
+binding='<Super>F4'
+command='pkill --signal USR1 --exact {COMPOSITOR_BINARY.name}'
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/crash]
 name='crash the compositor'
@@ -453,6 +458,7 @@ def wait_for_settled_screen(machine: VirtualMachine, description: str, condition
 
 
 RESTART_AFTER_CRASH_LOG_LINE = "the compositor crashed (signal: 6 (SIGABRT)"
+RESTART_IN_PLACE_LOG_LINE = "restarted, keeping the apps that were open"
 
 
 def wait_for_new_log_line(machine: VirtualMachine, log_line: str, description: str, lines_so_far: int | None = None) -> None:
@@ -634,6 +640,19 @@ def run_scenario(machine: VirtualMachine) -> None:
         lambda screen: screen.difference_ratio(two_windows_screen) < SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
     )
     machine.save_screenshot("10-session-restored")
+
+    crashes_so_far = machine.serial_output().count(RESTART_AFTER_CRASH_LOG_LINE)
+    machine.press_keys("meta_l-f4")
+    wait_for_new_log_line(machine, RESTART_IN_PLACE_LOG_LINE, "Super+F4 restarts the compositor in place")
+    wait_for_settled_screen(
+        machine,
+        "after the restart the calculator and the editor are still on screen",
+        lambda screen: screen.difference_ratio(two_windows_screen) < SAME_SCREEN_MAXIMUM_DIFFERENCE_RATIO,
+    )
+    machine.save_screenshot("10-restarted-in-place")
+    if machine.serial_output().count(RESTART_AFTER_CRASH_LOG_LINE) != crashes_so_far:
+        raise RuntimeError("the restart crashed the compositor instead of keeping it")
+    print("ok: the compositor restarted without crashing", flush=True)
 
     machine.press_keys("meta_l-f6")
     wait_for_new_log_line(machine, RESTART_AFTER_CRASH_LOG_LINE, "a crashed compositor is started again in the same session")

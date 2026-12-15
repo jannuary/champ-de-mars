@@ -12,11 +12,16 @@ use smithay::{
             texture::TextureRenderBuffer,
         },
         gles::{GlesRenderer, GlesTexture},
+        utils::{CommitCounter, RendererSurfaceStateUserData, SurfaceView},
     },
     desktop::Window,
     output::Output,
+    reexports::wayland_server::Resource,
     utils::{Buffer, Logical, Point, Rectangle, Scale, Size},
-    wayland::seat::WaylandFocus,
+    wayland::{
+        compositor::{TraversalAction, with_states, with_surface_tree_downward},
+        seat::WaylandFocus,
+    },
 };
 
 use crate::{state::Desktop, tiling::CLOSING_ANIMATION_DURATION};
@@ -32,10 +37,18 @@ pub struct ContentPiece {
     pub size: Size<i32, Logical>,
 }
 
+type SurfaceSignature = (
+    u32,
+    CommitCounter,
+    Option<Size<i32, Logical>>,
+    Option<SurfaceView>,
+);
+
 pub struct WindowContents {
     pub pieces: Vec<ContentPiece>,
     pub geometry: Rectangle<i32, Logical>,
     pub has_rounded_corners: bool,
+    signature: Vec<SurfaceSignature>,
 }
 
 pub struct ClosingWindow {
@@ -53,6 +66,38 @@ impl ClosingWindow {
 
 fn contents_cell(window: &Window) -> &RefCell<Option<WindowContents>> {
     window.user_data().get_or_insert(|| RefCell::new(None))
+}
+
+pub fn forget_window_contents(window: &Window) {
+    *contents_cell(window).borrow_mut() = None;
+}
+
+fn contents_signature(
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+) -> Vec<SurfaceSignature> {
+    let mut signature = Vec::new();
+    with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, _| TraversalAction::DoChildren(()),
+        |surface, _, _| {
+            let entry = with_states(surface, |states| {
+                let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
+                let state = data.lock().ok()?;
+                Some((
+                    surface.id().protocol_id(),
+                    state.current_commit(),
+                    state.buffer_size(),
+                    state.view(),
+                ))
+            });
+            if let Some(entry) = entry {
+                signature.push(entry);
+            }
+        },
+        |_, _, _| true,
+    );
+    signature
 }
 
 fn content_piece(
@@ -85,6 +130,18 @@ pub fn remember_window_contents(
     let Some(surface) = window.wl_surface() else {
         return;
     };
+    let signature = contents_signature(&surface);
+    let geometry = window.geometry();
+    {
+        let remembered = contents_cell(window).borrow();
+        if remembered.as_ref().is_some_and(|contents| {
+            contents.signature == signature
+                && contents.geometry == geometry
+                && contents.has_rounded_corners == has_rounded_corners
+        }) {
+            return;
+        }
+    }
     let elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
         renderer,
         &surface,
@@ -99,8 +156,9 @@ pub fn remember_window_contents(
         .collect();
     *contents_cell(window).borrow_mut() = Some(WindowContents {
         pieces,
-        geometry: window.geometry(),
+        geometry,
         has_rounded_corners,
+        signature,
     });
 }
 

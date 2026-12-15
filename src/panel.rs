@@ -72,6 +72,15 @@ pub fn is_panel_piece(layer: &LayerSurface) -> bool {
 }
 
 impl Desktop {
+    fn panel_backdrop_is_hidden(&self, output: &Output) -> bool {
+        self.shows_maximized_window(output)
+            || self
+                .monitors
+                .iter()
+                .find(|monitor| monitor.output == *output)
+                .is_some_and(|monitor| monitor.active_workspace().is_fullscreen())
+    }
+
     fn shows_maximized_window(&self, output: &Output) -> bool {
         self.monitors
             .iter()
@@ -181,6 +190,9 @@ pub fn refresh_panel_styles(desktop: &mut Desktop, renderer: &mut GlesRenderer) 
         .map(|monitor| monitor.output.clone())
         .collect();
     for output in outputs {
+        if desktop.panel_backdrop_is_hidden(&output) {
+            continue;
+        }
         let pieces = panel_pieces_on(&output);
         if pieces.is_empty() {
             continue;

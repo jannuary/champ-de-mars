@@ -31,7 +31,7 @@ use smithay::{
 use crate::{
     app_grid::is_app_grid,
     capture_overlay::{SELECTION_HANDLE_DIAMETER, overlay_shapes},
-    closing::{ClosingWindow, remember_window_contents},
+    closing::{ClosingWindow, forget_window_contents, remember_window_contents},
     cursor::CursorFrame,
     dash::is_dash,
     foreground::{ForegroundElement, compile_foreground},
@@ -589,6 +589,10 @@ fn remember_contents_of_windows_on(
         .cloned()
         .collect();
     for window in &windows_on_output {
+        if tiling_mode(window).needs_whole_workspace() {
+            forget_window_contents(window);
+            continue;
+        }
         remember_window_contents(
             renderer,
             window,

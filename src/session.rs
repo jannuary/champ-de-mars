@@ -50,7 +50,12 @@ use crate::{
     workspace_protocol::sync_workspace_protocol,
 };
 
-const SCANOUT_COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
+const SCANOUT_COLOR_FORMATS: [Fourcc; 4] = [
+    Fourcc::Argb8888,
+    Fourcc::Abgr8888,
+    Fourcc::Xrgb8888,
+    Fourcc::Xbgr8888,
+];
 const OUTPUT_ORIGIN: (i32, i32) = (0, 0);
 const UNSCALED: f64 = 1.0;
 const MILLIHERTZ_PER_HERTZ: f64 = 1000.0;
@@ -58,8 +63,10 @@ const FALLBACK_REFRESH_MILLIHERTZ: f64 = 60_000.0;
 const NO_USER_DATA: () = ();
 const NON_DESKTOP_PROPERTY: &[u8] = b"non-desktop";
 const NON_DESKTOP_PROPERTY_SET: u64 = 1;
-const WAYS_TO_PUT_A_FRAME_ON_SCREEN: FrameFlags =
-    FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT.union(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
+const WAYS_TO_PUT_A_FRAME_ON_SCREEN: FrameFlags = FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT
+    .union(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY)
+    .union(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT)
+    .union(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
 const ONLY_KEY_PRESSED_ON_SEAT: u32 = 1;
 const NO_KEY_PRESSED_ON_SEAT: u32 = 0;
 

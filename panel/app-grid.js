@@ -1105,6 +1105,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
     const restoreOpeningTiles = () => {
         for (const tile of openingTiles) {
             tile.page.set_child_transform(tile.widget, null);
+            tile.page.move(tile.widget, tile.x, tile.y);
             tile.widget.set_opacity(1);
             tile.widget.set_can_target(true);
         }
@@ -1122,6 +1123,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         for (const tile of openingTiles) {
             const localElapsed = elapsedMicroseconds - tile.delayMicroseconds;
             const movement = easeOutCubic(localElapsed / GRID_OPEN_TILE_DURATION_MICROSECONDS);
+            tile.page.move(tile.widget, tile.x, tile.y);
             tile.page.set_child_transform(tile.widget, tileOpeningTransform(tile, movement));
             tile.widget.set_opacity(easeOutCubic(localElapsed / GRID_OPEN_FADE_MICROSECONDS));
         }
@@ -1661,6 +1663,8 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
                     widget: tile.widget,
                     page: firstPage.page,
                     size: tile.size,
+                    x: tile.x,
+                    y: tile.y,
                     offsetX: sourceCenterX - centerX,
                     offsetY: sourceCenterY - centerY,
                     startScale: Math.min(1, Math.max(GRID_OPEN_MINIMUM_START_SCALE, source.width / 2 / tile.size)),

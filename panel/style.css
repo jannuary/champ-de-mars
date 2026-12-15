@@ -813,3 +813,43 @@ button.capture-close:hover {
   margin: 10px 4px;
   background-color: #3c3c3c;
 }
+
+.dash-drop-placeholder {
+  background: transparent;
+}
+
+.dash-app.dash-drop-target,
+.dash-app.dash-drop-target:hover {
+  background-color: #3c3c3c;
+}
+
+.overview-tile-icon {
+  transition: transform 200ms ease-out;
+}
+
+.overview-tile-label {
+  transition: opacity 200ms ease-out;
+}
+
+.overview-tile.drag-source {
+  transition: opacity 200ms ease-out, transform 200ms ease-out;
+  opacity: 0;
+  transform: scale(0.5);
+}
+
+.overview-tile.drop {
+  background-color: alpha(@accent_bg_color, 0.2);
+  box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.8);
+}
+
+.overview-tile.folder-preview .overview-tile-icon {
+  transform: scale(0.4);
+}
+
+.overview-tile.folder-preview .overview-tile-label {
+  opacity: 0;
+}
+
+.app-folder-shade.drop-highlight {
+  background-color: rgba(0, 0, 0, 0.33);
+}

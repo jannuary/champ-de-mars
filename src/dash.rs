@@ -34,6 +34,8 @@ const DASH_PROGRAM: &str = "panel/run-dash.sh";
 const FIELD_SEPARATOR: char = '\t';
 const RUNNING_APPS_LINE_START: &str = "running";
 const ACTIVATE_LINE_START: &str = "activate";
+const DRAG_ACTIVE_LINE: &str = "drag active";
+const DRAG_INACTIVE_LINE: &str = "drag inactive";
 const LAUNCHED_LINE: &str = "launched";
 const MAX_PENDING_CONTROLS: usize = 16;
 
@@ -45,6 +47,7 @@ pub fn is_dash(layer: &LayerSurface) -> bool {
 #[derive(Default)]
 struct DashUpdates {
     controls: VecDeque<String>,
+    pointer: Option<String>,
     running_apps: Option<String>,
 }
 
@@ -52,6 +55,7 @@ impl DashUpdates {
     fn next_line(&mut self) -> Option<String> {
         self.controls
             .pop_front()
+            .or_else(|| self.pointer.take())
             .or_else(|| self.running_apps.take())
     }
 }
@@ -90,6 +94,22 @@ impl Desktop {
             return None;
         }
         self.surface_under_layers(location, &[Layer::Overlay])
+    }
+
+    pub fn tell_dash_pointer(&mut self, location: Point<f64, Logical>, released: bool) {
+        let Some(dash) = self.dash.as_mut() else {
+            return;
+        };
+        let line = format!(
+            "pointer\t{:.1}\t{:.1}\t{}",
+            location.x,
+            location.y,
+            u8::from(released)
+        );
+        dash.updates.lock().unwrap().pointer = Some(line);
+        if !dash.wake_writer() {
+            self.dash = None;
+        }
     }
 
     pub fn tell_dash(&mut self, line: &str) {
@@ -181,6 +201,19 @@ impl Desktop {
         }
         if line == APP_FOLDER_OPENED_LINE || line == APP_FOLDER_CLOSED_LINE {
             self.app_folder_is_open = line == APP_FOLDER_OPENED_LINE;
+            return;
+        }
+        if line == DRAG_ACTIVE_LINE {
+            self.dashboard_drag_is_active = true;
+            let location = self.pointer.current_location();
+            self.tell_dash_pointer(location, false);
+            return;
+        }
+        if line == DRAG_INACTIVE_LINE {
+            self.dashboard_drag_is_active = false;
+            if let Some(dash) = self.dash.as_mut() {
+                dash.updates.lock().unwrap().pointer = None;
+            }
             return;
         }
         if let Some((ACTIVATE_LINE_START, application_id)) = line.split_once(FIELD_SEPARATOR) {

@@ -1051,7 +1051,11 @@ fn foreground_program(
 }
 
 fn is_overview_layer(layer: &LayerSurface) -> bool {
-    is_dash(layer) || is_app_grid(layer)
+    is_dash(layer) || is_app_grid(layer) || is_drag_overlay(layer)
+}
+
+fn is_drag_overlay(layer: &LayerSurface) -> bool {
+    layer.namespace() == "champ-de-mars-drag-overlay"
 }
 
 fn without_the_dash(
@@ -1295,11 +1299,13 @@ pub fn desktop_elements(
         };
         let app_grid =
             sliding_layer_elements(output, renderer, is_app_grid, app_grid_layer_progress);
+        let drag_overlay = sliding_layer_elements(output, renderer, is_drag_overlay, 1.0);
         desktop.finish_app_grid_transition();
         let top_layers = layer_elements(desktop, output, renderer, layers, foreground.as_ref());
         return Ok(cursor
             .into_iter()
             .map(DesktopElement::from)
+            .chain(drag_overlay)
             .chain(app_grid)
             .chain(dash)
             .chain(top_layers)

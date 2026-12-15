@@ -428,6 +428,9 @@ impl Desktop {
             None => self.keep_pointer_on_a_monitor(previous_location + delta),
         };
         let pointer_is_locked = matches!(constraint, Some(PointerConstraintEffect::Locked));
+        if self.dashboard_drag_is_active {
+            self.tell_dash_pointer(location, false);
+        }
         let under = self.pointer_target_under(location);
 
         let motion_event = MotionEvent {
@@ -573,6 +576,9 @@ impl Desktop {
             return;
         }
 
+        if self.dashboard_drag_is_active {
+            self.tell_dash_pointer(location, false);
+        }
         let motion_event = MotionEvent {
             location,
             serial: SERIAL_COUNTER.next_serial(),
@@ -602,6 +608,13 @@ impl Desktop {
     ) {
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
+        if self.dashboard_drag_is_active
+            && button_state == ButtonState::Released
+            && button == EVDEV_LEFT_BUTTON
+        {
+            let location = pointer.current_location();
+            self.tell_dash_pointer(location, true);
+        }
 
         let is_outside_capture_picker = self
             .capture_picker_surface_under(pointer.current_location())

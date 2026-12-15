@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     error::Error,
     ffi::OsString,
     path::PathBuf,
@@ -101,6 +101,7 @@ pub struct Desktop {
         smithay::wayland::foreign_toplevel_list::ForeignToplevelListState,
     pub listed_windows: Vec<crate::foreign_toplevel_list::ListedWindow>,
     pub hot_spots_are_armed: bool,
+    pub pointer_trail: VecDeque<(Instant, Point<f64, Logical>)>,
     pub overview_transition: Option<crate::overview::OverviewTransition>,
     pub overview_window_press: Option<crate::overview_drag::OverviewWindowPress>,
     pub workspaces_fit: Option<crate::overview::OverviewTransition>,
@@ -263,6 +264,7 @@ impl Desktop {
                 libc::CLOCK_MONOTONIC as u32,
             ),
             hot_spots_are_armed: true,
+            pointer_trail: VecDeque::new(),
             overview_transition: None,
             overview_window_press: None,
             workspaces_fit: None,

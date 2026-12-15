@@ -70,10 +70,15 @@ impl OverviewTransition {
 
 const HOT_SPOT_DEPTH: f64 = 1.0;
 const HOT_SPOT_REARM_DISTANCE: f64 = 50.0;
+const HOT_SLAM_SPEED: f64 = 2000.0;
+const HOT_SLAM_DISTANCE: f64 = 4.0;
+const HOT_SLAM_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
+const HOT_SLAM_TRAIL: std::time::Duration = std::time::Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq)]
 enum HotSpotNearness {
-    Inside,
+    InCorner,
+    OnBottomEdge,
     Near,
     Away,
 }
@@ -88,8 +93,11 @@ fn hot_spot_nearness(
     let from_bottom = monitor.loc.y + monitor.size.h - 1.0 - location.y;
     let in_corner = from_left < HOT_SPOT_DEPTH && from_top < HOT_SPOT_DEPTH;
     let on_bottom_edge = from_bottom < HOT_SPOT_DEPTH;
-    if in_corner || on_bottom_edge {
-        return HotSpotNearness::Inside;
+    if in_corner {
+        return HotSpotNearness::InCorner;
+    }
+    if on_bottom_edge {
+        return HotSpotNearness::OnBottomEdge;
     }
     let near_corner = from_left < HOT_SPOT_REARM_DISTANCE && from_top < HOT_SPOT_REARM_DISTANCE;
     let near_bottom_edge = from_bottom < HOT_SPOT_REARM_DISTANCE;
@@ -100,7 +108,33 @@ fn hot_spot_nearness(
 }
 
 impl Desktop {
+    fn pointer_is_slamming(
+        &mut self,
+        now: std::time::Instant,
+        location: Point<f64, Logical>,
+    ) -> bool {
+        self.pointer_trail.push_back((now, location));
+        while let Some((recorded_at, _)) = self.pointer_trail.front() {
+            if now.duration_since(*recorded_at) <= HOT_SLAM_TRAIL {
+                break;
+            }
+            self.pointer_trail.pop_front();
+        }
+        let Some((started_at, started_from)) = self
+            .pointer_trail
+            .iter()
+            .find(|(recorded_at, _)| now.duration_since(*recorded_at) <= HOT_SLAM_WINDOW)
+            .copied()
+        else {
+            return false;
+        };
+        let elapsed = now.duration_since(started_at).as_secs_f64();
+        let downwards = location.y - started_from.y;
+        elapsed > 0.0 && downwards >= HOT_SLAM_DISTANCE && downwards / elapsed >= HOT_SLAM_SPEED
+    }
+
     pub fn check_hot_spots(&mut self, location: Point<f64, Logical>) {
+        let slammed = self.pointer_is_slamming(std::time::Instant::now(), location);
         let Some(monitor_index) = self.monitor_index_at(location) else {
             return;
         };
@@ -110,21 +144,34 @@ impl Desktop {
         else {
             return;
         };
-        match hot_spot_nearness(location, monitor) {
-            HotSpotNearness::Away => self.hot_spots_are_armed = true,
-            HotSpotNearness::Near => {}
-            HotSpotNearness::Inside => {
-                let is_busy = self.pointer.is_grabbed()
-                    || self.session_is_locked()
-                    || self.is_selecting_region()
-                    || self.monitors[monitor_index]
-                        .active_workspace()
-                        .is_fullscreen();
-                if self.hot_spots_are_armed && !is_busy {
-                    self.hot_spots_are_armed = false;
-                    self.set_overview_open(!self.overview_is_open);
-                }
+        let at_a_hot_spot = match hot_spot_nearness(location, monitor) {
+            HotSpotNearness::Away => {
+                self.hot_spots_are_armed = true;
+                false
             }
+            HotSpotNearness::Near => false,
+            HotSpotNearness::InCorner => self.hot_spots_are_armed,
+            // Getting to the bottom edge is easy by accident, so only a fast
+            // downward slam counts, and only once per approach.
+            HotSpotNearness::OnBottomEdge => {
+                if self.hot_spots_are_armed && !slammed {
+                    self.hot_spots_are_armed = false;
+                }
+                self.hot_spots_are_armed && slammed
+            }
+        };
+        if !at_a_hot_spot {
+            return;
+        }
+        let is_busy = self.pointer.is_grabbed()
+            || self.session_is_locked()
+            || self.is_selecting_region()
+            || self.monitors[monitor_index]
+                .active_workspace()
+                .is_fullscreen();
+        if !is_busy {
+            self.hot_spots_are_armed = false;
+            self.set_overview_open(!self.overview_is_open);
         }
     }
 

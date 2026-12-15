@@ -55,7 +55,7 @@ GNOME's custom shortcuts (Settings › Keyboard › View and Customize Shortcuts
 | Mod+Shift+R | Save the last minute of Instant Replay as a clip |
 | Mod+Shift+Space | Next keyboard layout |
 | Mod+L | Lock the screen |
-| Mod+O, a quick Super tap | Toggle the overview. So does pushing the pointer into a top-left corner or against a bottom edge |
+| Mod+O, a quick Super tap | Toggle the overview. So does pushing the pointer into a top-left corner, or slamming it quickly against a bottom edge |
 | Mod+A | Toggle the app grid. Escape closes an open folder, then goes back to the overview |
 | Mod+Shift+E | Quit |
 | Mod+Escape | Take shortcuts back from an app inhibiting them, such as a VM, until it's focused again |

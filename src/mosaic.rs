@@ -128,19 +128,43 @@ fn pack(
 
     let row_layouts = row_splits(sizes.len())
         .into_iter()
-        .filter_map(|row_lengths| place_in_rows(sizes, area, &row_lengths));
+        .filter_map(|row_lengths| {
+            let scored = place_in_rows(sizes, area, &row_lengths, CrossAxisAlignment::Centered)?;
+            let placed = place_in_rows(sizes, area, &row_lengths, CrossAxisAlignment::FanIn)?;
+            Some((scored, placed))
+        });
     let column_layouts = row_splits(sizes.len())
         .into_iter()
         .filter_map(|row_lengths| {
-            let transposed = place_in_rows(&transposed_sizes, transposed_area, &row_lengths)?;
-            Some(transposed.into_iter().map(transpose_rectangle).collect())
+            let scored = place_in_rows(
+                &transposed_sizes,
+                transposed_area,
+                &row_lengths,
+                CrossAxisAlignment::Centered,
+            )?
+            .into_iter()
+            .map(transpose_rectangle)
+            .collect();
+            let placed = place_in_rows(
+                &transposed_sizes,
+                transposed_area,
+                &row_lengths,
+                CrossAxisAlignment::FanIn,
+            )?
+            .into_iter()
+            .map(transpose_rectangle)
+            .collect();
+            Some((scored, placed))
         });
 
     row_layouts
         .chain(column_layouts)
-        .min_by(|first: &Vec<_>, second: &Vec<_>| {
-            spread(first, area).total_cmp(&spread(second, area))
-        })
+        .min_by(
+            |(first_scored, _): &(Vec<_>, Vec<_>), (second_scored, _): &(Vec<_>, Vec<_>)| {
+                spread(first_scored, area).total_cmp(&spread(second_scored, area))
+            },
+        )
+        .map(|(_, placed)| placed)
 }
 
 fn transpose_size(size: Size<i32, Logical>) -> Size<i32, Logical> {
@@ -193,10 +217,17 @@ fn even_row_split(window_count: usize, row_count: usize) -> Vec<usize> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+enum CrossAxisAlignment {
+    Centered,
+    FanIn,
+}
+
 fn place_in_rows(
     sizes: &[Size<i32, Logical>],
     area: Rectangle<i32, Logical>,
     row_lengths: &[usize],
+    cross_axis_alignment: CrossAxisAlignment,
 ) -> Option<Vec<Rectangle<i32, Logical>>> {
     let mut rows = Vec::new();
     let mut remaining_sizes = sizes;
@@ -219,16 +250,43 @@ fn place_in_rows(
 
     let mut regions = Vec::with_capacity(sizes.len());
     let mut row_y = area.loc.y + (area.size.h - total_height) / 2;
-    for row in rows {
+    let row_count = rows.len();
+    for (row_index, row) in rows.iter().enumerate() {
         let mut window_x = area.loc.x + (area.size.w - row_width(row)) / 2;
-        for size in row {
-            let window_y = row_y;
+        for size in *row {
+            let window_y = row_y
+                + cross_axis_offset(
+                    row_height(row),
+                    size.h,
+                    row_index,
+                    row_count,
+                    cross_axis_alignment,
+                );
             regions.push(Rectangle::new((window_x, window_y).into(), *size));
             window_x += size.w + WINDOW_SPACING;
         }
         row_y += row_height(row) + WINDOW_SPACING;
     }
     Some(regions)
+}
+
+fn cross_axis_offset(
+    row_extent: i32,
+    item_extent: i32,
+    row_index: usize,
+    row_count: usize,
+    alignment: CrossAxisAlignment,
+) -> i32 {
+    let slack = row_extent - item_extent;
+    match alignment {
+        CrossAxisAlignment::Centered => slack / 2,
+        CrossAxisAlignment::FanIn => match row_count {
+            0 | 1 => slack / 2,
+            _ if row_index == 0 => slack,
+            _ if row_index + 1 == row_count => 0,
+            _ => slack / 2,
+        },
+    }
 }
 
 fn total_spacing(item_count: usize) -> i32 {

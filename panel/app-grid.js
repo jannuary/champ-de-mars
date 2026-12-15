@@ -913,7 +913,10 @@ function folderDialog(application, gdkMonitor, appTileIn, dnd, folderLoader) {
     const folderDragTarget = {
         dragOver: folderDragOver,
         acceptDrop: folderDragAccept,
-        dragLeave: cleanupFolderDrag,
+        dragLeave: () => {
+            clearFolderPendingMove();
+            shade.remove_css_class('drop-highlight');
+        },
     };
 
     const dragGesture = new Gtk.GestureDrag();
@@ -975,14 +978,16 @@ function folderDialog(application, gdkMonitor, appTileIn, dnd, folderLoader) {
         dnd.update(folderPointOf(dragStart.x, dragStart.y, offsetX, offsetY));
     });
     dragGesture.connect('drag-end', (_gesture, offsetX, offsetY) => {
+        const startX = dragStart?.x ?? pendingFolderDrag?.startX;
+        const startY = dragStart?.y ?? pendingFolderDrag?.startY;
         pendingFolderDrag = null;
-        if (folderDragState === null || dragStart === null || !dnd.isDragging()) return;
+        if (startX === undefined || startY === undefined || !dnd.isDragging()) return;
         suppressClicks();
-        dnd.end(folderPointOf(dragStart.x, dragStart.y, offsetX, offsetY));
+        dnd.end(folderPointOf(startX, startY, offsetX, offsetY));
     });
     dragGesture.connect('cancel', () => {
         pendingFolderDrag = null;
-        if (folderDragState === null) return;
+        if (!dnd.isDragging()) return;
         suppressClicks();
         dnd.cancel();
     });
@@ -1645,7 +1650,11 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
                 folder.dragLeave(context);
                 return;
             }
-            if (gridDragState !== null && gridDragState.context === context) cleanupGridDrag();
+            if (gridDragState !== null && gridDragState.context === context) {
+                cancelGridPendingMove();
+                clearGridHover();
+                stopArrowTimers();
+            }
         },
     };
     const gridDragGesture = new Gtk.GestureDrag();
@@ -1708,14 +1717,16 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         dnd.update(gridPointOf(gridDragStart.x, gridDragStart.y, offsetX, offsetY));
     });
     gridDragGesture.connect('drag-end', (_gesture, offsetX, offsetY) => {
+        const startX = gridDragStart?.x ?? pendingGridDrag?.startX;
+        const startY = gridDragStart?.y ?? pendingGridDrag?.startY;
         pendingGridDrag = null;
-        if (gridDragState === null || gridDragStart === null || !dnd.isDragging()) return;
+        if (startX === undefined || startY === undefined || !dnd.isDragging()) return;
         suppressClicks();
-        dnd.end(gridPointOf(gridDragStart.x, gridDragStart.y, offsetX, offsetY));
+        dnd.end(gridPointOf(startX, startY, offsetX, offsetY));
     });
     gridDragGesture.connect('cancel', () => {
         pendingGridDrag = null;
-        if (gridDragState === null) return;
+        if (!dnd.isDragging()) return;
         suppressClicks();
         dnd.cancel();
     });

@@ -60,7 +60,7 @@ case "$OUTPUT" in
     encode $VIDEO_INPUT $AUDIO_INPUTS -map 0:v $AUDIO_TRACKS -vf "$EVEN_SIZE,format=yuv420p" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 0 -crf 32 -c:a libopus
     ;;
 *)
-    if ffmpeg -hide_banner -loglevel error -init_hw_device "vaapi=screen:$VAAPI_DEVICE" -filter_hw_device screen -f lavfi -i 'color=size=64x64:rate=1' -frames:v 1 -vf 'format=nv12,hwupload' -c:v h264_vaapi -f null - >/dev/null 2>&1; then
+    if ffmpeg -hide_banner -loglevel error -init_hw_device "vaapi=screen:$VAAPI_DEVICE" -filter_hw_device screen -f lavfi -i 'color=size=256x256:rate=1' -frames:v 1 -vf 'format=nv12,hwupload' -c:v h264_vaapi -f null - >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         encode -init_hw_device "vaapi=screen:$VAAPI_DEVICE" -filter_hw_device screen $VIDEO_INPUT $AUDIO_INPUTS -map 0:v $AUDIO_TRACKS -vf "$EVEN_SIZE,format=nv12,hwupload" -c:v h264_vaapi -c:a aac
     else

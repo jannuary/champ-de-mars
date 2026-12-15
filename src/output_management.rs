@@ -211,6 +211,7 @@ impl Desktop {
         let in_use = display.in_use.as_ref()?;
         Some(MonitorSetting {
             connector: display.name.clone(),
+            is_primary: false,
             location: in_use.location,
             scale: in_use.scale,
             transform: in_use.transform,
@@ -252,6 +253,7 @@ impl Desktop {
                     let kept = kept.as_ref();
                     Some(MonitorSetting {
                         connector: display.name.clone(),
+                        is_primary: false,
                         location: change
                             .location
                             .or(kept.map(|kept| kept.location))
@@ -275,6 +277,16 @@ impl Desktop {
             match setting {
                 Some(setting) => arrangement.monitors.push(setting),
                 None => arrangement.disabled.push(display.name.clone()),
+            }
+        }
+        for monitor in &mut arrangement.monitors {
+            if self
+                .display_arrangement
+                .as_ref()
+                .and_then(|current| current.setting_for(&monitor.connector))
+                .is_some_and(|current| current.is_primary)
+            {
+                monitor.is_primary = true;
             }
         }
         arrangement_can_be_shown(&arrangement).then_some(arrangement)

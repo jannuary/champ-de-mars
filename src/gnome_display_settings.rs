@@ -266,6 +266,7 @@ fn arranged_display_from(fields: &str) -> Option<MonitorSetting> {
     ]: [&str; FIELDS_PER_ARRANGED_DISPLAY] = fields.try_into().ok()?;
     Some(MonitorSetting {
         connector: connector.to_string(),
+        is_primary: false,
         location: Point::from((x.parse().ok()?, y.parse().ok()?)),
         scale: scale.parse().ok()?,
         transform: transform_of_mutter_number(transform.parse().ok()?)?,

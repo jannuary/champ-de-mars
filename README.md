@@ -180,7 +180,7 @@ The toolbar's own choices are kept in `~/.config/champ-de-mars/capture.json`.
 
 Mod+Shift+B or the Instant Replay toggle in quick settings starts keeping the last minute of one display, with desktop audio, in memory. Mod+Shift+R writes it to `Videos/Replays` as an MP4 (H.264 video, AAC audio) and keeps buffering. Nothing touches the disk until then. Notifications say when it turns on or off and where a clip went. Lines written to the requests pipe `$XDG_RUNTIME_DIR/champ-de-mars-$WAYLAND_DISPLAY.requests` work too: `replay on` or `replay off`, `replay-length` and a number of seconds, and `audio` or `microphone` followed by `on` or `off`. `champ-de-mars-$WAYLAND_DISPLAY.replay-buffer` beside it says how they stand, one `setting value` line each, starting with `replay on` or `replay off`.
 
-- It records the display under the pointer when it starts, and starts again, empty, if that display changes size or goes away.
+- It records GNOME's primary display, and starts again, empty, if that display changes size or goes away.
 - Once on, it comes back on with the next session until you turn it off. If recording fails, it turns itself off and the log says why.
 - A clip starts on a keyframe, and there is one every 2 seconds, so a clip can be up to 2 seconds longer than the buffer.
 - An unchanged screen is recorded once a second. A locked or blanked screen is recorded as black.

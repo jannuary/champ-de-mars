@@ -36,6 +36,7 @@ pub struct ModeSetting {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonitorSetting {
     pub connector: String,
+    pub is_primary: bool,
     pub location: Point<i32, Logical>,
     pub scale: f64,
     pub transform: Transform,
@@ -166,6 +167,7 @@ fn configuration_from(node: roxmltree::Node) -> MonitorConfiguration {
         };
         let location = Point::from((coordinate("x"), coordinate("y")));
         let transform = transform_from(child(logical_monitor, "transform"));
+        let is_primary = child_text(logical_monitor, "primary") == Some("yes");
         for monitor in logical_monitor
             .children()
             .filter(|child| child.has_tag_name("monitor"))
@@ -175,6 +177,7 @@ fn configuration_from(node: roxmltree::Node) -> MonitorConfiguration {
             };
             configuration.monitors.push(MonitorSetting {
                 connector,
+                is_primary,
                 location,
                 scale,
                 transform,
@@ -294,11 +297,21 @@ fn configuration_xml(
     configuration: &MonitorConfiguration,
     identities: &HashMap<String, MonitorIdentity>,
 ) -> String {
+    let any_primary = configuration
+        .monitors
+        .iter()
+        .any(|monitor| monitor.is_primary);
     let logical_monitors: String = configuration
         .monitors
         .iter()
         .enumerate()
-        .map(|(position, monitor)| logical_monitor_xml(monitor, position == 0, identities))
+        .map(|(position, monitor)| {
+            logical_monitor_xml(
+                monitor,
+                monitor.is_primary || (!any_primary && position == 0),
+                identities,
+            )
+        })
         .collect();
     let disabled_specs: String = configuration
         .disabled

@@ -720,14 +720,40 @@ fn save_clip(shared: &Shared, length: Duration) -> Result<PathBuf, String> {
 }
 
 impl Desktop {
+    fn primary_output(&self) -> Option<Output> {
+        let connected: Vec<String> = self
+            .monitors
+            .iter()
+            .map(|monitor| monitor.output.name())
+            .collect();
+        let primary_connector = crate::monitor_config::configuration_for(
+            &crate::monitor_config::read_gnome_monitor_configurations(),
+            &connected.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+        .and_then(|configuration| {
+            configuration
+                .monitors
+                .iter()
+                .find(|monitor| monitor.is_primary)
+        })
+        .or_else(|| {
+            self.display_arrangement.as_ref().and_then(|arrangement| {
+                arrangement
+                    .monitors
+                    .iter()
+                    .find(|monitor| monitor.is_primary)
+            })
+        })
+        .map(|monitor| monitor.connector.clone());
+        self.monitors
+            .iter()
+            .find(|monitor| Some(monitor.output.name()) == primary_connector)
+            .or_else(|| self.monitors.first())
+            .map(|monitor| monitor.output.clone())
+    }
+
     pub fn start_replay_buffer(&mut self) {
-        let pointer_location = self.pointer.current_location();
-        let output = self
-            .space
-            .output_under(pointer_location)
-            .next()
-            .or_else(|| self.monitors.first().map(|monitor| &monitor.output))
-            .cloned();
+        let output = self.primary_output();
         let Some((output, output_size)) =
             output.and_then(|output| Some((output.clone(), self.output_size(&output)?)))
         else {

@@ -31,7 +31,7 @@ record_sound() {
     mkfifo "$SOUND_PIPE" || return
     pw-record --rate "$AUDIO_SAMPLE_RATE" --channels "$AUDIO_CHANNELS" --format s16 --latency 20ms --properties "$2" $RAW_SAMPLES_FLAG - > "$SOUND_PIPE" 2>/dev/null &
     AUDIO_PIDS="$AUDIO_PIDS $!"
-    AUDIO_INPUTS="$AUDIO_INPUTS -use_wallclock_as_timestamps 1 -f s16le -ar $AUDIO_SAMPLE_RATE -ac $AUDIO_CHANNELS -i $SOUND_PIPE"
+    AUDIO_INPUTS="$AUDIO_INPUTS -f s16le -ar $AUDIO_SAMPLE_RATE -ac $AUDIO_CHANNELS -i $SOUND_PIPE"
     AUDIO_TRACKS="$AUDIO_TRACKS -map $AUDIO_INPUT_NUMBER:a"
     AUDIO_INPUT_NUMBER=$((AUDIO_INPUT_NUMBER + 1))
 }
@@ -52,7 +52,7 @@ encode() {
     ENCODER_PID=$!
 }
 
-VIDEO_INPUT="-use_wallclock_as_timestamps 1 -i $FRAME_PIPE"
+VIDEO_INPUT="-i $FRAME_PIPE"
 EVEN_SIZE='pad=ceil(iw/2)*2:ceil(ih/2)*2'
 case "$OUTPUT" in
 *.webm)

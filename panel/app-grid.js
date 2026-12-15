@@ -1057,15 +1057,6 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
     let openingTiles = [];
     let openingTimer = null;
     let openingGeneration = 0;
-    const debugOpeningLog = (message) => {
-        try {
-            const stream = Gio.File.new_for_path('/tmp/opencode/grid-open.log').append_to(Gio.FileCreateFlags.NONE, null);
-            stream.write_all(`${message}\n`, null);
-            stream.close(null);
-        } catch {
-            // Logging only.
-        }
-    };
     let gridDragState = null;
     let gridDragStart = null;
     const showWhetherRunning = ({ desktopId, runningDot }) => runningDot.set_opacity(launcher.isRunning(desktopId) ? 1 : 0);
@@ -1119,14 +1110,12 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         openingTiles = [];
     };
     const stopOpeningAnimation = () => {
-        debugOpeningLog(`stop gen=${openingGeneration} tiles=${openingTiles.length} timer=${openingTimer} from=${new Error().stack.split('\n')[2]?.trim()}`);
         openingGeneration += 1;
         if (openingTimer !== null) {
             GLib.source_remove(openingTimer);
             openingTimer = null;
         }
         restoreOpeningTiles();
-        debugOpeningLog('stop restored');
     };
     const applyOpeningFrame = (elapsedMicroseconds) => {
         for (const tile of openingTiles) {
@@ -1688,33 +1677,20 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
                 tile.widget.set_can_target(false);
             });
             openingTiles = tiles;
-            debugOpeningLog(`opened source=${JSON.stringify(source)} tiles=${tiles.length} first=${JSON.stringify(tiles[0])} monitor=${monitorWidth}x${monitorHeight} top=${top}`);
             applyOpeningFrame(0);
-            debugOpeningLog('opened frame0 applied');
             const totalDuration = Math.max(...tiles.map(({ delayMicroseconds }) => delayMicroseconds)) + GRID_OPEN_TILE_DURATION_MICROSECONDS;
             const generation = openingGeneration;
             const startedAt = GLib.get_monotonic_time();
-            let fires = 0;
             openingTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, GRID_OPEN_FRAME_MILLISECONDS, () => {
-                try {
-                    if (generation !== openingGeneration) {
-                        debugOpeningLog(`timer stale gen=${generation} cur=${openingGeneration}`);
-                        return GLib.SOURCE_REMOVE;
-                    }
-                    const elapsed = GLib.get_monotonic_time() - startedAt;
-                    applyOpeningFrame(elapsed);
-                    content.queue_draw();
-                    if (fires++ % 5 === 0) debugOpeningLog(`timer fire=${fires} elapsed=${elapsed} total=${totalDuration} firstOpacity=${openingTiles[0]?.widget.get_opacity()} lastOpacity=${openingTiles.at(-1)?.widget.get_opacity()}`);
-                    if (elapsed < totalDuration) return GLib.SOURCE_CONTINUE;
-                    openingTimer = null;
-                    stopOpeningAnimation();
-                    return GLib.SOURCE_REMOVE;
-                } catch (error) {
-                    debugOpeningLog(`timer THREW ${error}\n${error.stack}`);
-                    return GLib.SOURCE_CONTINUE;
-                }
+                if (generation !== openingGeneration) return GLib.SOURCE_REMOVE;
+                const elapsed = GLib.get_monotonic_time() - startedAt;
+                applyOpeningFrame(elapsed);
+                content.queue_draw();
+                if (elapsed < totalDuration) return GLib.SOURCE_CONTINUE;
+                openingTimer = null;
+                stopOpeningAnimation();
+                return GLib.SOURCE_REMOVE;
             });
-            debugOpeningLog(`opened timer=${openingTimer} gen=${generation} total=${totalDuration}`);
         },
         closed() {
             gridIsOpen = false;

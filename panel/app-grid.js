@@ -1019,13 +1019,14 @@ function easeOutCubic(amount) {
     return 1 - Math.pow(1 - progress, 3);
 }
 
-function tileOpeningTransform({ centerX, centerY, offsetX, offsetY, startScale }, movement) {
+function tileOpeningTransform({ size, offsetX, offsetY, startScale }, movement) {
     const scale = startScale + (1 - startScale) * movement;
     const remaining = 1 - movement;
+    const center = size / 2;
     return new Gsk.Transform()
-        .translate(new Graphene.Point({ x: centerX + offsetX * remaining, y: centerY + offsetY * remaining }))
+        .translate(new Graphene.Point({ x: center + offsetX * remaining, y: center + offsetY * remaining }))
         .scale(scale, scale)
-        .translate(new Graphene.Point({ x: -centerX, y: -centerY }));
+        .translate(new Graphene.Point({ x: -center, y: -center }));
 }
 
 export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf, dnd) {
@@ -1659,8 +1660,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
                 return {
                     widget: tile.widget,
                     page: firstPage.page,
-                    centerX,
-                    centerY,
+                    size: tile.size,
                     offsetX: sourceCenterX - centerX,
                     offsetY: sourceCenterY - centerY,
                     startScale: Math.min(1, Math.max(GRID_OPEN_MINIMUM_START_SCALE, source.width / 2 / tile.size)),

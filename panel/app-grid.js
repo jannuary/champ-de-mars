@@ -58,7 +58,7 @@ const GRID_OPEN_TILE_DURATION_MICROSECONDS = 220_000;
 const GRID_OPEN_MAXIMUM_DELAY_MICROSECONDS = 90_000;
 const GRID_OPEN_FADE_MICROSECONDS = 90_000;
 const GRID_OPEN_MINIMUM_START_SCALE = 0.05;
-const GRID_OPEN_FINISH_FALLBACK_MILLISECONDS = 50;
+const GRID_OPEN_FRAME_MILLISECONDS = 16;
 const GNOME_SCROLL_TIMEOUT_MILLISECONDS = 150;
 const FOLDER_DIALOG_MINIMUM_SCREEN_MARGIN_PIXELS = 40;
 const GNOME_DIVIDER_LEEWAY_PIXELS = 20;
@@ -1055,8 +1055,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
     let view = null;
     let gridIsOpen = false;
     let openingTiles = [];
-    let openingTick = null;
-    let openingFinishTimer = null;
+    let openingTimer = null;
     let openingGeneration = 0;
     let gridDragState = null;
     let gridDragStart = null;
@@ -1112,13 +1111,9 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
     };
     const stopOpeningAnimation = () => {
         openingGeneration += 1;
-        if (openingTick !== null) {
-            content.remove_tick_callback(openingTick);
-            openingTick = null;
-        }
-        if (openingFinishTimer !== null) {
-            GLib.source_remove(openingFinishTimer);
-            openingFinishTimer = null;
+        if (openingTimer !== null) {
+            GLib.source_remove(openingTimer);
+            openingTimer = null;
         }
         restoreOpeningTiles();
     };
@@ -1246,7 +1241,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         });
         view = pagedView({ pages: pageViews.map(({ page }) => page), sideWidth, initialPage: previousPage, allowNewPageOnDrag: true });
         whenClickedOutside(view.pagesAndArrows, Gtk.Button, () => {
-            if (openingTick === null && !dnd.isDragging() && !clicksAreSuppressed()) print(HIDE_APP_GRID_LINE);
+            if (openingTimer === null && !dnd.isDragging() && !clicksAreSuppressed()) print(HIDE_APP_GRID_LINE);
         });
         replaceOnlyChild(content, view.widget);
         if (gridDragState !== null) view.setDragActive(true);
@@ -1685,23 +1680,15 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
             applyOpeningFrame(0);
             const totalDuration = Math.max(...tiles.map(({ delayMicroseconds }) => delayMicroseconds)) + GRID_OPEN_TILE_DURATION_MICROSECONDS;
             const generation = openingGeneration;
-            let startedAt = null;
-            openingTick = content.add_tick_callback((_widget, frameClock) => {
-                const frameTime = frameClock.get_frame_time();
-                startedAt ??= frameTime;
-                const elapsed = frameTime - startedAt;
+            const startedAt = GLib.get_monotonic_time();
+            openingTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, GRID_OPEN_FRAME_MILLISECONDS, () => {
+                if (generation !== openingGeneration) return GLib.SOURCE_REMOVE;
+                const elapsed = GLib.get_monotonic_time() - startedAt;
                 applyOpeningFrame(elapsed);
+                content.queue_draw();
                 if (elapsed < totalDuration) return GLib.SOURCE_CONTINUE;
-                openingTick = null;
-                GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-                    if (generation === openingGeneration) stopOpeningAnimation();
-                    return GLib.SOURCE_REMOVE;
-                });
-                return GLib.SOURCE_REMOVE;
-            });
-            openingFinishTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.ceil(totalDuration / 1000) + GRID_OPEN_FINISH_FALLBACK_MILLISECONDS, () => {
-                openingFinishTimer = null;
-                if (generation === openingGeneration) stopOpeningAnimation();
+                openingTimer = null;
+                stopOpeningAnimation();
                 return GLib.SOURCE_REMOVE;
             });
         },

@@ -743,20 +743,21 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
             const sourceCenterY = source.y + source.height / 2;
             const sourceScaledWidth = source.width / 2;
             const sourceScaledHeight = source.height / 2;
-            const sourceLeft = sourceCenterX - sourceScaledWidth / 2;
-            const sourceTop = sourceCenterY - sourceScaledHeight / 2;
             const clones = animationTiles.map(({ x, y, size, texture }) => {
                 const finalX = x;
                 const finalY = top + y;
+                const startScaleX = sourceScaledWidth / size;
+                const startScaleY = sourceScaledHeight / size;
+                const startSpread = Math.min(startScaleX, startScaleY);
                 return {
                     texture,
                     size,
                     finalX,
                     finalY,
-                    startX: sourceLeft,
-                    startY: sourceTop,
-                    startScaleX: sourceScaledWidth / size,
-                    startScaleY: sourceScaledHeight / size,
+                    startX: sourceCenterX + (finalX + size / 2 - sourceCenterX) * startSpread - (size * startScaleX) / 2,
+                    startY: sourceCenterY + (finalY + size / 2 - sourceCenterY) * startSpread - (size * startScaleY) / 2,
+                    startScaleX,
+                    startScaleY,
                     distance: Math.hypot(finalX - source.x, finalY - source.y),
                 };
             });

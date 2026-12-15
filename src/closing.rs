@@ -19,7 +19,7 @@ use smithay::{
     reexports::wayland_server::Resource,
     utils::{Buffer, Logical, Point, Rectangle, Scale, Size},
     wayland::{
-        compositor::{TraversalAction, with_states, with_surface_tree_downward},
+        compositor::{TraversalAction, with_surface_tree_downward},
         seat::WaylandFocus,
     },
 };
@@ -80,17 +80,19 @@ fn contents_signature(
         surface,
         (),
         |_, _, _| TraversalAction::DoChildren(()),
-        |surface, _, _| {
-            let entry = with_states(surface, |states| {
-                let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
-                let state = data.lock().ok()?;
-                Some((
-                    surface.id().protocol_id(),
-                    state.current_commit(),
-                    state.buffer_size(),
-                    state.view(),
-                ))
-            });
+        |surface, states, _| {
+            let entry = states
+                .data_map
+                .get::<RendererSurfaceStateUserData>()
+                .and_then(|data| data.lock().ok())
+                .map(|state| {
+                    (
+                        surface.id().protocol_id(),
+                        state.current_commit(),
+                        state.buffer_size(),
+                        state.view(),
+                    )
+                });
             if let Some(entry) = entry {
                 signature.push(entry);
             }

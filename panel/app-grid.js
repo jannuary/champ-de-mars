@@ -978,7 +978,6 @@ function folderDialog(application, gdkMonitor, appTileIn, dnd, folderLoader) {
         dnd.update(folderPointOf(dragStart.x, dragStart.y, offsetX, offsetY));
     });
     dragGesture.connect('drag-end', (_gesture, offsetX, offsetY) => {
-        printerr('folder drag-end');
         const startX = dragStart?.x ?? pendingFolderDrag?.startX;
         const startY = dragStart?.y ?? pendingFolderDrag?.startY;
         pendingFolderDrag = null;
@@ -987,7 +986,6 @@ function folderDialog(application, gdkMonitor, appTileIn, dnd, folderLoader) {
         dnd.end(folderPointOf(startX, startY, offsetX, offsetY));
     });
     dragGesture.connect('cancel', () => {
-        printerr('folder drag cancel');
         pendingFolderDrag = null;
         if (!dnd.isDragging()) return;
         suppressClicks();
@@ -1719,7 +1717,6 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         dnd.update(gridPointOf(gridDragStart.x, gridDragStart.y, offsetX, offsetY));
     });
     gridDragGesture.connect('drag-end', (_gesture, offsetX, offsetY) => {
-        printerr('grid drag-end');
         const startX = gridDragStart?.x ?? pendingGridDrag?.startX;
         const startY = gridDragStart?.y ?? pendingGridDrag?.startY;
         pendingGridDrag = null;
@@ -1728,7 +1725,6 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         dnd.end(gridPointOf(startX, startY, offsetX, offsetY));
     });
     gridDragGesture.connect('cancel', () => {
-        printerr('grid drag cancel');
         pendingGridDrag = null;
         if (!dnd.isDragging()) return;
         suppressClicks();

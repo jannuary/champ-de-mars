@@ -315,6 +315,10 @@ impl Desktop {
                         .map(|surface| surface.into_owned())
                 });
                 self.record_activation_input(serial, surface);
+                // Locked keys must go to the lock focus without passing through a grab.
+                if self.session_is_locked() && keyboard.is_grabbed() {
+                    keyboard.unset_grab(self);
+                }
                 keyboard.input_forward(
                     self,
                     event.key_code(),

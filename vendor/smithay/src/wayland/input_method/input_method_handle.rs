@@ -57,9 +57,8 @@ pub struct InputMethodHandle {
 impl InputMethodHandle {
     pub(super) fn add_instance(&self, instance: &ZwpInputMethodV2) {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(instance) = inner.instance.as_mut() {
-            instance.serial = 0;
-            instance.object.unavailable();
+        if inner.instance.is_some() {
+            instance.unavailable();
         } else {
             inner.instance = Some(Instance {
                 object: instance.clone(),
@@ -276,17 +275,26 @@ where
             }
             zwp_input_method_v2::Request::GrabKeyboard { keyboard } => {
                 let input_method = data.handle.inner.lock().unwrap();
-                data.keyboard_handle.set_grab(
-                    state,
-                    input_method.keyboard_grab.clone(),
-                    SERIAL_COUNTER.next_serial(),
-                );
+                // A denied request still creates a protocol object, but it never owns a grab.
                 let instance = data_init.init(
                     keyboard,
                     InputMethodKeyboardUserData {
                         handle: input_method.keyboard_grab.clone(),
                         keyboard_handle: data.keyboard_handle.clone(),
                     },
+                );
+                if !input_method
+                    .instance
+                    .as_ref()
+                    .is_some_and(|instance| instance.object == *seat)
+                    || !state.input_method_keyboard_grab_allowed()
+                {
+                    return;
+                }
+                data.keyboard_handle.set_grab(
+                    state,
+                    input_method.keyboard_grab.clone(),
+                    SERIAL_COUNTER.next_serial(),
                 );
                 let mut keyboard = input_method.keyboard_grab.inner.lock().unwrap();
                 keyboard.grab = Some(instance.clone());
@@ -321,12 +329,27 @@ where
     }
 
     fn destroyed(
-        _state: &mut D,
+        state: &mut D,
         _client: ClientId,
-        _input_method: &ZwpInputMethodV2,
+        input_method: &ZwpInputMethodV2,
         data: &InputMethodUserData<D>,
     ) {
-        data.handle.inner.lock().unwrap().instance = None;
+        let had_grab = {
+            let mut inner = data.handle.inner.lock().unwrap();
+            if !inner
+                .instance
+                .as_ref()
+                .is_some_and(|instance| instance.object == *input_method)
+            {
+                return;
+            }
+            inner.instance = None;
+            let keyboard = inner.keyboard_grab.inner.lock().unwrap();
+            keyboard.grab.is_some()
+        };
+        if had_grab {
+            data.keyboard_handle.unset_grab(state);
+        }
         data.text_input_handle.leave();
     }
 }

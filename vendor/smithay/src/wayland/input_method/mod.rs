@@ -98,6 +98,11 @@ pub use input_method_popup_surface::{PopupParent, PopupSurface};
 
 /// Adds input method popup to compositor state
 pub trait InputMethodHandler {
+    /// Whether the accepted input method may grab the seat keyboard right now.
+    fn input_method_keyboard_grab_allowed(&self) -> bool {
+        true
+    }
+
     /// Add a popup surface to compositor state.
     fn new_popup(&mut self, surface: PopupSurface);
 

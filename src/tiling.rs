@@ -15,7 +15,7 @@ use smithay::{
 };
 
 use crate::{
-    mosaic::{MosaicCandidate, WINDOW_SPACING, WindowBounds, allocate_mosaic_with_miniatures},
+    mosaic::{LayoutHistory, MosaicCandidate, WINDOW_SPACING, WindowBounds, allocate_mosaic},
     panel::below_panel_bar,
     state::Desktop,
     workspaces::{DragCandidate, DragPreview, WindowSwapAnimation, Workspace},
@@ -53,11 +53,14 @@ pub enum Direction {
 
 struct WindowTiling {
     mode: TilingMode,
+    mosaic_id: u64,
+    mosaic_size: Size<i32, Logical>,
     preferred_size: Size<i32, Logical>,
     moved_out_to_be_alone: bool,
     zone_before_whole_workspace: Option<TilingMode>,
     last_used: u64,
     miniature_region: Option<Rectangle<i32, Logical>>,
+    miniaturized_at: Option<Instant>,
     is_carried: bool,
     floating_offset: Option<Point<i32, Logical>>,
     floating_size: Option<Size<i32, Logical>>,
@@ -83,6 +86,7 @@ pub struct EdgeSplits {
 }
 
 static LAST_USE: AtomicU64 = AtomicU64::new(0);
+static LAST_MOSAIC_ID: AtomicU64 = AtomicU64::new(0);
 
 struct Placement {
     window: Window,
@@ -227,11 +231,14 @@ fn with_tiling<Output>(window: &Window, read: impl FnOnce(&mut WindowTiling) -> 
     let tiling = window.user_data().get_or_insert(|| {
         RefCell::new(WindowTiling {
             mode: TilingMode::Mosaic,
+            mosaic_id: LAST_MOSAIC_ID.fetch_add(1, Ordering::Relaxed) + 1,
+            mosaic_size: window.geometry().size,
             preferred_size: window.geometry().size,
             moved_out_to_be_alone: false,
             zone_before_whole_workspace: None,
             last_used: 0,
             miniature_region: None,
+            miniaturized_at: None,
             is_carried: false,
             floating_offset: None,
             floating_size: None,
@@ -274,6 +281,15 @@ pub fn mark_recently_used(window: &Window) {
 
 pub fn miniature_region(window: &Window) -> Option<Rectangle<i32, Logical>> {
     with_tiling(window, |tiling| tiling.miniature_region)
+}
+
+pub fn miniature_was_just_shown(window: &Window) -> bool {
+    const MINIATURE_FOCUS_GUARD: Duration = Duration::from_millis(500);
+    with_tiling(window, |tiling| {
+        tiling
+            .miniaturized_at
+            .is_some_and(|at| at.elapsed() < MINIATURE_FOCUS_GUARD)
+    })
 }
 
 pub fn remember_preferred_size(window: &Window) {
@@ -497,6 +513,7 @@ fn window_bounds(window: &Window) -> WindowBounds {
     WindowBounds {
         preferred: with_tiling(window, |tiling| tiling.preferred_size),
         client_minimum: client_minimum_size(window),
+        client_maximum: client_maximum_size(window),
     }
 }
 
@@ -614,7 +631,10 @@ pub struct MonitorAreas {
     pub usable: Rectangle<i32, Logical>,
 }
 
-fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<Vec<Placement>> {
+fn layout_for_workspace(
+    workspace: &Workspace,
+    areas: MonitorAreas,
+) -> Option<(Vec<Placement>, LayoutHistory)> {
     let area = inset_by_spacing(areas.usable);
     let splits = workspace.splits;
     let side_is_taken = |side: Side| {
@@ -657,25 +677,37 @@ fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<V
         (_, true) => left_column(area, splits),
         _ => area,
     };
+    let newest_window = mosaic_windows
+        .iter()
+        .max_by_key(|window| with_tiling(window, |tiling| (tiling.last_used, tiling.mosaic_id)))
+        .cloned();
     let candidates: Vec<_> = mosaic_windows
         .iter()
         .map(|window| MosaicCandidate {
+            id: with_tiling(window, |tiling| tiling.mosaic_id),
             bounds: window_bounds(window),
             last_used: with_tiling(window, |tiling| tiling.last_used),
+            current_size: with_tiling(window, |tiling| tiling.mosaic_size),
+            aspect_reference: with_tiling(window, |tiling| tiling.mosaic_size),
+            was_miniature: miniature_region(window).is_some(),
+            cap_at_threshold: newest_window
+                .as_ref()
+                .is_some_and(|newest| newest == window),
         })
         .collect();
-    let mosaic_placements = allocate_mosaic_with_miniatures(&candidates, mosaic_area)?;
-    regions.extend(
-        mosaic_windows
-            .into_iter()
-            .zip(mosaic_placements)
-            .map(|(window, placement)| Placement {
-                window,
-                region: placement.region,
-                is_miniature: placement.is_miniature,
-            }),
-    );
-    Some(regions)
+    let allocation = allocate_mosaic(&candidates, mosaic_area, workspace.mosaic_history.as_ref())?;
+    regions.extend(mosaic_windows.into_iter().zip(allocation.placements).map(
+        |(window, placement)| Placement {
+            window,
+            region: placement.region,
+            is_miniature: placement.is_miniature,
+        },
+    ));
+    Some((regions, allocation.history))
+}
+
+fn regions_for_workspace(workspace: &Workspace, areas: MonitorAreas) -> Option<Vec<Placement>> {
+    layout_for_workspace(workspace, areas).map(|(placements, _)| placements)
 }
 
 fn floating_region(window: &Window, area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
@@ -878,13 +910,16 @@ impl Desktop {
 
         self.widen_lone_quarters(monitor_index);
         forget_unused_splits(self.monitors[monitor_index].active_workspace_mut());
-        let regions = loop {
+        let (regions, history) = loop {
             let monitor = &self.monitors[monitor_index];
-            if let Some(regions) = regions_for_workspace(monitor.active_workspace(), areas) {
-                break regions;
+            if let Some(layout) = layout_for_workspace(monitor.active_workspace(), areas) {
+                break layout;
             }
             self.overflow_newest_window_to_next_workspace(monitor_index);
         };
+        self.monitors[monitor_index]
+            .active_workspace_mut()
+            .mosaic_history = Some(history);
 
         let stacked_windows = self.monitors[monitor_index]
             .active_workspace()
@@ -897,7 +932,14 @@ impl Desktop {
             };
             let region = placement.region;
             with_tiling(&window, |tiling| {
-                tiling.miniature_region = placement.is_miniature.then_some(region)
+                if placement.is_miniature && tiling.miniature_region.is_none() {
+                    tiling.miniaturized_at = Some(Instant::now());
+                }
+                if !placement.is_miniature {
+                    tiling.miniaturized_at = None;
+                    tiling.mosaic_size = region.size;
+                }
+                tiling.miniature_region = placement.is_miniature.then_some(region);
             });
             if placement.is_miniature {
                 self.show_as_miniature(&window, area);
@@ -1243,6 +1285,7 @@ impl Desktop {
                     )
                     .filter_map(|target| {
                         let mut candidate_workspace = workspace.clone();
+                        candidate_workspace.mosaic_history = None;
                         if let Some(window) = &target {
                             candidate_workspace.swap_windows(dragged_window, window);
                         }
@@ -1407,6 +1450,9 @@ impl Desktop {
         self.monitors[monitor_index]
             .active_workspace_mut()
             .swap_windows(first, second);
+        self.monitors[monitor_index]
+            .active_workspace_mut()
+            .mosaic_history = None;
         let (first_mode, second_mode) = (tiling_mode(first), tiling_mode(second));
         if !first_mode.needs_whole_workspace() && !second_mode.needs_whole_workspace() {
             set_tiling_mode(first, second_mode);

@@ -96,6 +96,8 @@ pub struct Desktop {
     pub space: Space<Window>,
     pub monitors: Vec<Monitor>,
     pub focused_window: Option<Window>,
+    pub miniature_hover: Option<(Window, u64)>,
+    pub miniature_hover_generation: u64,
     pub overview_is_open: bool,
     pub foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState,
     pub foreign_toplevel_list_state:
@@ -253,6 +255,8 @@ impl Desktop {
             space: Space::default(),
             monitors: Vec::new(),
             focused_window: None,
+            miniature_hover: None,
+            miniature_hover_generation: 0,
             overview_is_open: false,
             foreign_toplevel: crate::foreign_toplevel::ForeignToplevelState::default(),
             foreign_toplevel_list_state:

@@ -15,11 +15,15 @@ use smithay::{
     wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
 };
 
+use std::time::Duration;
+
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+
 use crate::{
     custom_shortcuts::media_key_command,
     pointer_constraints::{PointerConstraintEffect, clamp_into},
     state::Desktop,
-    tiling::{Direction, Side},
+    tiling::{Direction, Side, miniature_was_just_shown},
     workspaces::{MonitorDirection, WorkspaceTarget},
 };
 
@@ -480,7 +484,55 @@ impl Desktop {
             false => {
                 self.check_hot_spots(location);
                 self.follow_pointer_in_overview(location);
+                self.update_miniature_hover(location);
             }
+        }
+    }
+
+    fn update_miniature_hover(&mut self, location: Point<f64, Logical>) {
+        const MINIATURE_HOVER_REST: Duration = Duration::from_millis(300);
+        let hovered = match self.overview_is_open
+            || self.session_is_locked()
+            || self.dragged_window.is_some()
+            || self.window_resize.is_some()
+        {
+            true => None,
+            false => self
+                .miniature_under(location)
+                .filter(|window| !miniature_was_just_shown(window)),
+        };
+        if self
+            .miniature_hover
+            .as_ref()
+            .is_some_and(|(window, _)| hovered.as_ref() == Some(window))
+        {
+            return;
+        }
+        self.miniature_hover_generation = self.miniature_hover_generation.wrapping_add(1);
+        let generation = self.miniature_hover_generation;
+        self.miniature_hover = hovered.clone().map(|window| (window, generation));
+        let Some(window) = hovered else {
+            return;
+        };
+        let schedule = self.loop_handle.insert_source(
+            Timer::from_duration(MINIATURE_HOVER_REST),
+            move |_, _, desktop: &mut Desktop| {
+                if desktop
+                    .miniature_hover
+                    .as_ref()
+                    .is_some_and(|(hovered, current)| *hovered == window && *current == generation)
+                    && !desktop.overview_is_open
+                    && !desktop.session_is_locked()
+                    && desktop.dragged_window.is_none()
+                    && desktop.window_resize.is_none()
+                {
+                    desktop.focus_window(Some(&window));
+                }
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(error) = schedule {
+            tracing::warn!("failed to schedule miniature hover restore: {error}");
         }
     }
 

@@ -7,6 +7,7 @@ use smithay::{
 };
 
 use crate::{
+    mosaic::LayoutHistory,
     state::Desktop,
     tiling::{
         EdgeSplits, SPAWN_ANIMATION_DURATION, TilingMode, damped_spring_response, is_dialog,
@@ -235,6 +236,7 @@ pub struct Workspace {
     pub windows_bottom_to_top: Vec<Window>,
     pub mosaic_order: Vec<Window>,
     pub splits: EdgeSplits,
+    pub mosaic_history: Option<LayoutHistory>,
 }
 
 pub struct Monitor {

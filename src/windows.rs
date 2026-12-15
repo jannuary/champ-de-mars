@@ -253,6 +253,7 @@ impl Desktop {
         }
         keyboard.set_focus(self, focus_target, serial);
         self.focused_window = window.cloned();
+        self.miniature_hover = None;
 
         if let Some(window) = window {
             mark_recently_used(window);

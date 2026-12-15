@@ -1059,7 +1059,9 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
     let openingGeneration = 0;
     const debugOpeningLog = (message) => {
         try {
-            GLib.file_set_contents('/tmp/opencode/grid-open.log', `${message}\n`, true);
+            const stream = Gio.File.new_for_path('/tmp/opencode/grid-open.log').append_to(Gio.FileCreateFlags.NONE, null);
+            stream.write_all(`${message}\n`, null);
+            stream.close(null);
         } catch {
             // Logging only.
         }
@@ -1702,7 +1704,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
                     const elapsed = GLib.get_monotonic_time() - startedAt;
                     applyOpeningFrame(elapsed);
                     content.queue_draw();
-                    if (fires++ % 5 === 0) debugOpeningLog(`timer fire=${fires} elapsed=${elapsed} total=${totalDuration}`);
+                    if (fires++ % 5 === 0) debugOpeningLog(`timer fire=${fires} elapsed=${elapsed} total=${totalDuration} firstOpacity=${openingTiles[0]?.widget.get_opacity()} lastOpacity=${openingTiles.at(-1)?.widget.get_opacity()}`);
                     if (elapsed < totalDuration) return GLib.SOURCE_CONTINUE;
                     openingTimer = null;
                     stopOpeningAnimation();

@@ -1,11 +1,14 @@
 use smithay::{
+    backend::renderer::utils::RendererSurfaceStateUserData,
     delegate_pointer_constraints, delegate_relative_pointer,
     desktop::utils::bbox_from_surface_tree,
     input::pointer::PointerHandle,
     reexports::wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, Rectangle},
     wayland::{
-        compositor::{RectangleKind, RegionAttributes},
+        compositor::{
+            RectangleKind, RegionAttributes, TraversalAction, with_surface_tree_downward,
+        },
         pointer_constraints::{
             PointerConstraint, PointerConstraintsHandler, PointerConstraintsState,
             with_pointer_constraint,
@@ -39,14 +42,54 @@ impl PointerConstraintsHandler for Desktop {
 
     fn cursor_position_hint(
         &mut self,
-        _surface: &WlSurface,
-        _pointer: &PointerHandle<Self>,
-        _location: Point<f64, Logical>,
+        surface: &WlSurface,
+        pointer: &PointerHandle<Self>,
+        location: Point<f64, Logical>,
     ) {
+        if let Some(origin) = self.surface_global_origin(surface) {
+            pointer.set_location(origin + location);
+        }
     }
 }
 
 impl Desktop {
+    fn surface_global_origin(&self, target: &WlSurface) -> Option<Point<f64, Logical>> {
+        for window in self.placed_windows() {
+            let root = window.wl_surface()?;
+            let window_location = self.space.element_location(window)?.to_f64();
+            if *root == *target {
+                return Some(window_location);
+            }
+            let mut found = None;
+            with_surface_tree_downward(
+                &root,
+                Point::<f64, Logical>::default(),
+                |_, states, offset| {
+                    let view_offset = states
+                        .data_map
+                        .get::<RendererSurfaceStateUserData>()
+                        .and_then(|data| data.lock().ok())
+                        .and_then(|state| state.view())
+                        .map(|view| view.offset.to_f64());
+                    match view_offset {
+                        Some(view_offset) => TraversalAction::DoChildren(*offset + view_offset),
+                        None => TraversalAction::SkipChildren,
+                    }
+                },
+                |surface, _, offset| {
+                    if surface == target {
+                        found = Some(window_location + *offset);
+                    }
+                },
+                |_, _, _| true,
+            );
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
     pub fn refresh_pointer_constraint(&mut self) {
         let keyboard = self.keyboard.clone();
         let keyboard_focus = keyboard

@@ -178,7 +178,7 @@ export class DragManager {
     finish(accepted) {
         const active = this.active;
         this.active = null;
-        active.monitor.overlay.hide();
+        for (const monitor of this.monitors) monitor.overlay.hide();
         active.callbacks.onEnd(accepted, active.context);
         this.onDragStateChange?.(false);
         this.onSettled?.();

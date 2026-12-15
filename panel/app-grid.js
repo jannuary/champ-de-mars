@@ -1821,6 +1821,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         },
         closed() {
             gridIsOpen = false;
+            if (dnd.isDragging()) dnd.cancel();
             folder.close();
             stopOpeningAnimation();
             if (gridDragState !== null) cleanupGridDrag();
@@ -1828,6 +1829,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf,
         },
         closeFolder: folder.close,
         destroy() {
+            if (dnd.isDragging()) dnd.cancel();
             stopOpeningAnimation();
             cancelHideTilesTimer();
             cancelTextureCapture();

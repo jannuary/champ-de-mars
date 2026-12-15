@@ -4,8 +4,8 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio?version=2.0';
 import GioUnix from 'gi://GioUnix?version=2.0';
 import GLib from 'gi://GLib?version=2.0';
+import GObject from 'gi://GObject?version=2.0';
 import Graphene from 'gi://Graphene?version=1.0';
-import Gsk from 'gi://Gsk?version=4.0';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango?version=1.0';
 import cairo from 'cairo';
@@ -55,10 +55,11 @@ const GNOME_FOLDER_DIALOG_SIZE_PIXELS = 720;
 const GNOME_FOLDER_DIALOG_BORDER_PIXELS = 1;
 const GNOME_FOLDER_DIALOG_INDICATORS_MARGIN_PIXELS = 24;
 const GNOME_FOLDER_DIALOG_ANIMATION_MILLISECONDS = 200;
-const GNOME_GRID_OPEN_DURATION_MICROSECONDS = 350_000;
+const GNOME_GRID_OPEN_DURATION_MICROSECONDS = 280_000;
 const GNOME_GRID_OPEN_MAXIMUM_DELAY_MICROSECONDS = Math.round((2 / 3) * GNOME_GRID_OPEN_DURATION_MICROSECONDS);
 const GNOME_GRID_OPEN_FADE_MICROSECONDS = Math.round(GNOME_GRID_OPEN_DURATION_MICROSECONDS / 4);
 const GNOME_GRID_CLOSE_MILLISECONDS = 300;
+const TILE_TEXTURE_CAPTURE_DELAY_MILLISECONDS = 100;
 const GNOME_SCROLL_TIMEOUT_MILLISECONDS = 150;
 const FOLDER_DIALOG_MINIMUM_SCREEN_MARGIN_PIXELS = 40;
 
@@ -512,15 +513,6 @@ function easeInOutQuad(amount) {
     return 1 - Math.pow(-2 * progress + 2, 2) / 2;
 }
 
-function clearChildren(widget) {
-    let child = widget.get_first_child();
-    while (child !== null) {
-        const next = child.get_next_sibling();
-        widget.remove(child);
-        child = next;
-    }
-}
-
 function makeInputTransparent(window) {
     const apply = () => {
         const surface = window.get_surface();
@@ -531,6 +523,28 @@ function makeInputTransparent(window) {
     apply();
     return apply;
 }
+
+const GridOpeningAnimationLayer = GObject.registerClass(
+class GridOpeningAnimationLayer extends Gtk.Widget {
+    tiles = [];
+    elapsedMicroseconds = 0;
+
+    vfunc_snapshot(snapshot) {
+        for (const tile of this.tiles) {
+            const localElapsed = this.elapsedMicroseconds - tile.delayMicroseconds;
+            const movement = easeInOutQuad(localElapsed / GNOME_GRID_OPEN_DURATION_MICROSECONDS);
+            const opacity = easeInOutQuad(localElapsed / GNOME_GRID_OPEN_FADE_MICROSECONDS);
+            if (opacity <= 0) continue;
+            const x = tile.startX + (tile.finalX - tile.startX) * movement;
+            const y = tile.startY + (tile.finalY - tile.startY) * movement;
+            const width = tile.size * (tile.startScaleX + (1 - tile.startScaleX) * movement);
+            const height = tile.size * (tile.startScaleY + (1 - tile.startScaleY) * movement);
+            if (opacity < 1) snapshot.push_opacity(opacity);
+            snapshot.append_texture(tile.texture, new Graphene.Rect({ origin: { x, y }, size: { width, height } }));
+            if (opacity < 1) snapshot.pop();
+        }
+    }
+});
 
 export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf) {
     useGnomeShellIcons();
@@ -549,7 +563,7 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
         margin_bottom: bottom,
         child: content,
     });
-    const animationLayer = new Gtk.Fixed({ hexpand: true, vexpand: true, can_target: false });
+    const animationLayer = new GridOpeningAnimationLayer({ hexpand: true, vexpand: true, can_target: false });
     const animationWindow = new Astal.Window({
         application,
         namespace: NAMESPACE,
@@ -563,13 +577,19 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
     let gridRunningDots = [];
     let folderRunningDots = [];
     let pageViews = [];
+    let animationTiles = [];
     let view = null;
     let gridIsOpen = false;
     let openingAnimationTick = null;
     let openingAnimationGeneration = 0;
     let hideTilesTimer = null;
+    let textureCaptureTimer = null;
     const showWhetherRunning = ({ desktopId, runningDot }) => runningDot.set_opacity(launcher.isRunning(desktopId) ? 1 : 0);
-    const showRunning = () => [...gridRunningDots, ...folderRunningDots].forEach(showWhetherRunning);
+    const showRunning = () => {
+        [...gridRunningDots, ...folderRunningDots].forEach(showWhetherRunning);
+        animationTiles = [];
+        if (!gridIsOpen) scheduleTextureCapture();
+    };
     const appTileParts = (desktopId, tileLayout) => {
         const appInfo = GioUnix.DesktopAppInfo.new(desktopId);
         const icon = new Gtk.Image({ gicon: appInfo.get_icon(), pixel_size: tileLayout.iconSize });
@@ -598,13 +618,43 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
         return button;
     };
     const tileOf = (item) => (item.kind === 'folder' ? folderTileOf(item) : appTile(item.id, layout, gridRunningDots));
-    const animationTileOf = (item) => {
-        const { button, runningDot } = item.kind === 'folder' ? folderTileParts(item) : appTileParts(item.id, layout);
-        if (item.kind === 'app') runningDot.set_opacity(launcher.isRunning(item.id) ? 1 : 0);
-        button.set_can_target(false);
-        return button;
-    };
     const forEachTile = (react) => pageViews.forEach(({ tiles }) => tiles.forEach(react));
+    const cancelTextureCapture = () => {
+        if (textureCaptureTimer === null) return;
+        GLib.source_remove(textureCaptureTimer);
+        textureCaptureTimer = null;
+    };
+    const captureAnimationTiles = () => {
+        const firstPage = pageViews[0];
+        const native = window.get_native();
+        const renderer = native?.get_renderer?.() ?? null;
+        if (firstPage === undefined || renderer === null || firstPage.page.get_width() === 0) return false;
+        const capturedTiles = [];
+        for (const tile of firstPage.tiles) {
+            const opacity = tile.widget.get_opacity();
+            tile.widget.set_opacity(1);
+            const snapshot = new Gtk.Snapshot();
+            firstPage.page.snapshot_child(tile.widget, snapshot);
+            tile.widget.set_opacity(opacity);
+            const node = snapshot.to_node();
+            if (node === null) return false;
+            const viewport = new Graphene.Rect({
+                origin: { x: tile.x, y: tile.y },
+                size: { width: tile.size, height: tile.size },
+            });
+            capturedTiles.push({ ...tile, texture: renderer.render_texture(node, viewport) });
+        }
+        animationTiles = capturedTiles;
+        return true;
+    };
+    function scheduleTextureCapture() {
+        cancelTextureCapture();
+        textureCaptureTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TILE_TEXTURE_CAPTURE_DELAY_MILLISECONDS, () => {
+            textureCaptureTimer = null;
+            if (!gridIsOpen && animationTiles.length === 0) captureAnimationTiles();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
     const showAllTiles = () => forEachTile(({ widget }) => {
         widget.set_opacity(1);
         widget.set_can_target(true);
@@ -630,9 +680,10 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
             hideTilesTimer = null;
             if (gridIsOpen) return GLib.SOURCE_REMOVE;
             stopOpeningAnimation();
-            clearChildren(animationLayer);
-            animationWindow.set_visible(false);
+            animationLayer.tiles = [];
+            animationLayer.queue_draw();
             hideAllTiles();
+            scheduleTextureCapture();
             return GLib.SOURCE_REMOVE;
         });
     };
@@ -640,6 +691,8 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
         folder.close();
         stopOpeningAnimation();
         cancelHideTilesTimer();
+        cancelTextureCapture();
+        animationTiles = [];
         gridRunningDots = [];
         pageViews = appGridPages(layout.columns * layout.rows).map((items) => gridPage(items, layout, tileOf));
         view = pagedView({ pages: pageViews.map(({ page }) => page), sideWidth });
@@ -647,22 +700,31 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
             if (openingAnimationTick === null) print(HIDE_APP_GRID_LINE);
         });
         replaceOnlyChild(content, view.widget);
-        clearChildren(animationLayer);
-        animationWindow.set_visible(false);
+        animationLayer.tiles = [];
+        animationLayer.queue_draw();
         if (gridIsOpen) showAllTiles();
-        else hideAllTiles();
+        else {
+            hideAllTiles();
+            scheduleTextureCapture();
+        }
     };
     refill();
     window.present();
+    animationWindow.present();
+    applyAnimationInputRegion();
+    window.connect('map', () => {
+        if (!gridIsOpen) scheduleTextureCapture();
+    });
     return {
         refill,
         showRunning,
         opened() {
             gridIsOpen = true;
             cancelHideTilesTimer();
+            cancelTextureCapture();
             folder.close();
             stopOpeningAnimation();
-            clearChildren(animationLayer);
+            animationLayer.tiles = [];
             view.showFirstPage();
             hideAllTiles();
             const firstPage = pageViews[0];
@@ -670,8 +732,11 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
                 showAllTiles();
                 return;
             }
-            animationWindow.present();
-            applyAnimationInputRegion();
+            if (animationTiles.length !== firstPage.tiles.length) captureAnimationTiles();
+            if (animationTiles.length !== firstPage.tiles.length) {
+                showAllTiles();
+                return;
+            }
             const { width: monitorWidth, height: monitorHeight } = gdkMonitor.get_geometry();
             const source = sourceBoundsOf?.() ?? { x: monitorWidth / 2 - 32, y: monitorHeight - 64, width: 64, height: 64 };
             const sourceCenterX = source.x + source.width / 2;
@@ -680,13 +745,12 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
             const sourceScaledHeight = source.height / 2;
             const sourceLeft = sourceCenterX - sourceScaledWidth / 2;
             const sourceTop = sourceCenterY - sourceScaledHeight / 2;
-            const clones = firstPage.tiles.map(({ item, x, y, size }) => {
-                const widget = animationTileOf(item);
-                animationLayer.put(widget, 0, 0);
+            const clones = animationTiles.map(({ x, y, size, texture }) => {
                 const finalX = x;
                 const finalY = top + y;
                 return {
-                    widget,
+                    texture,
+                    size,
                     finalX,
                     finalY,
                     startX: sourceLeft,
@@ -704,38 +768,25 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
                 const normalizationAmount = normalization > 0 ? (clone.distance - minimumDistance) / normalization : 0;
                 clone.delayMicroseconds = (1 - normalizationAmount) * GNOME_GRID_OPEN_MAXIMUM_DELAY_MICROSECONDS;
             });
-            const applyOpeningFrame = (elapsedMicroseconds) => {
-                clones.forEach((clone) => {
-                    const localElapsed = elapsedMicroseconds - clone.delayMicroseconds;
-                    const movement = easeInOutQuad(localElapsed / GNOME_GRID_OPEN_DURATION_MICROSECONDS);
-                    const x = clone.startX + (clone.finalX - clone.startX) * movement;
-                    const y = clone.startY + (clone.finalY - clone.startY) * movement;
-                    const scaleX = clone.startScaleX + (1 - clone.startScaleX) * movement;
-                    const scaleY = clone.startScaleY + (1 - clone.startScaleY) * movement;
-                    const transform = Gsk.Transform.new()
-                        .translate(new Graphene.Point({ x, y }))
-                        .scale(scaleX, scaleY);
-                    animationLayer.set_child_transform(clone.widget, transform);
-                    clone.widget.set_opacity(easeInOutQuad(localElapsed / GNOME_GRID_OPEN_FADE_MICROSECONDS));
-                });
-                animationLayer.queue_draw();
-            };
             const totalDuration = Math.max(...clones.map(({ delayMicroseconds }) => delayMicroseconds)) + GNOME_GRID_OPEN_DURATION_MICROSECONDS;
             const animationGeneration = openingAnimationGeneration;
-            applyOpeningFrame(0);
+            animationLayer.tiles = clones;
+            animationLayer.elapsedMicroseconds = 0;
+            animationLayer.queue_draw();
             let startedAt = null;
             openingAnimationTick = animationLayer.add_tick_callback((_widget, frameClock) => {
                 const frameTime = frameClock.get_frame_time();
                 startedAt ??= frameTime;
                 const elapsed = frameTime - startedAt;
-                applyOpeningFrame(elapsed);
+                animationLayer.elapsedMicroseconds = elapsed;
+                animationLayer.queue_draw();
                 if (elapsed < totalDuration) return GLib.SOURCE_CONTINUE;
                 openingAnimationTick = null;
                 GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                     if (!gridIsOpen || animationGeneration !== openingAnimationGeneration) return GLib.SOURCE_REMOVE;
-                    clearChildren(animationLayer);
+                    animationLayer.tiles = [];
+                    animationLayer.queue_draw();
                     showAllTiles();
-                    animationWindow.set_visible(false);
                     window.queue_draw();
                     view.widget.queue_draw();
                     return GLib.SOURCE_REMOVE;
@@ -753,7 +804,8 @@ export function createAppGrid(application, gdkMonitor, launcher, sourceBoundsOf)
         destroy() {
             stopOpeningAnimation();
             cancelHideTilesTimer();
-            clearChildren(animationLayer);
+            cancelTextureCapture();
+            animationLayer.tiles = [];
             folder.destroy();
             animationWindow.destroy();
             window.destroy();

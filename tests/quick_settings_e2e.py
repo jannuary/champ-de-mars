@@ -36,6 +36,14 @@ MINIMUM_CARD_HEIGHT = 40
 STATUS_BUTTON = (desktop.HOST_WIDTH - 40, 16)
 FEW_NOTIFICATIONS = 2
 MANY_NOTIFICATIONS = 12
+SECOND_WORKSPACE_DOT = (52, 16)
+FIRST_WORKSPACE_DOT = (18, 16)
+WORKSPACE_BUTTON_PADDING = (6, 16)
+DOTS_PROBE_BOX = (10, 8, 70, 24)
+DOT_BRIGHTNESS_MINIMUM = 120
+DIMMED_WALLPAPER_SAMPLE = (20, 120)
+OVERVIEW_DIM_OPACITY = 0.28
+WALLPAPER_TOLERANCE = 12
 POPUP_EXPIRY_MILLISECONDS = 1
 NOTIFICATION_SERVICE = "org.freedesktop.Notifications"
 NOTIFICATION_PATH = "/org/freedesktop/Notifications"
@@ -90,6 +98,21 @@ def click(position: tuple[int, int]) -> None:
     desktop.move_pointer(position)
     desktop.send_pointer_button("PRESSED")
     desktop.send_pointer_button("RELEASED")
+
+
+def shows_workspace_dots(screen: Image.Image) -> bool:
+    left, top, right, bottom = DOTS_PROBE_BOX
+    return any(
+        screen.getpixel((x, y))[0] > DOT_BRIGHTNESS_MINIMUM
+        for y in range(top, bottom)
+        for x in range(left, right)
+    )
+
+
+def shows_dimmed_wallpaper(screen: Image.Image) -> bool:
+    pixel = screen.getpixel(DIMMED_WALLPAPER_SAMPLE)
+    dimmed = tuple(round(channel * (1 - OVERVIEW_DIM_OPACITY)) for channel in desktop.BACKGROUND_PIXEL)
+    return all(abs(pixel[channel] - dimmed[channel]) <= WALLPAPER_TOLERANCE for channel in range(3))
 
 
 def card_spans(screen: Image.Image) -> list[tuple[int, int]]:
@@ -185,12 +208,46 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
             "clicking outside the open menu closes it, as in GNOME",
             lambda screen: TOGGLE_MENU_BACKGROUND not in column_colors(screen) and NOTIFICATION_BACKGROUND in column_colors(screen),
         )
+
         click(SCREENSHOT_BUTTON)
         scenario.wait_until(
             "the screenshot button closes quick settings before the screen freezes and opens the capture controls",
             shows_capture_controls_over_the_wallpaper,
         )
         desktop.press_keys(desktop.KEY_ESCAPE)
+
+        scenario.wait_until("the workspace dots show in the panel", shows_workspace_dots)
+        click(SECOND_WORKSPACE_DOT)
+        scenario.wait_for_settled(
+            "clicking the second workspace dot switches to the empty workspace",
+            lambda screen: desktop.shows_wallpaper(screen, desktop.LEFT_MONITOR),
+        )
+        click(FIRST_WORKSPACE_DOT)
+        scenario.wait_for_settled(
+            "clicking the first dot switches back",
+            lambda screen: desktop.shows_window(screen, desktop.LEFT_MONITOR),
+        )
+        click(WORKSPACE_BUTTON_PADDING)
+        scenario.wait_for_settled(
+            "clicking the workspace button outside the dots opens the overview",
+            shows_dimmed_wallpaper,
+        )
+        desktop.press_keys(desktop.KEY_ESCAPE)
+        scenario.wait_for_settled(
+            "Escape closes the overview again",
+            lambda screen: desktop.shows_window(screen, desktop.LEFT_MONITOR),
+        )
+        desktop.move_pointer(SECOND_WORKSPACE_DOT)
+        desktop.scroll("DOWN")
+        scenario.wait_for_settled(
+            "scrolling down over the dots switches to the next workspace",
+            lambda screen: desktop.shows_wallpaper(screen, desktop.LEFT_MONITOR),
+        )
+        desktop.scroll("UP")
+        scenario.wait_for_settled(
+            "scrolling up over the dots switches back",
+            lambda screen: desktop.shows_window(screen, desktop.LEFT_MONITOR),
+        )
     finally:
         os.killpg(panel.pid, signal.SIGTERM)
         panel.wait(timeout=desktop.STEP_TIMEOUT_SECONDS)

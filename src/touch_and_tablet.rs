@@ -613,9 +613,11 @@ impl Desktop {
         self.app_grid_transition = Some(crate::overview::OverviewTransition::held_by_fingers_at(
             app_grid,
         ));
+        self.tell_dash_swipe(app_grid);
     }
 
     fn settle_overview_and_app_grid_at(&mut self, stop: f64) {
+        self.clear_dash_swipe();
         if stop == CLOSED {
             self.set_app_grid_open(false);
             self.set_overview_open(false);

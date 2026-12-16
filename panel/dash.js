@@ -18,6 +18,7 @@ const FAVORITES_KEY = 'favorite-apps';
 const FIELD_SEPARATOR = '\t';
 const RUNNING_APPS_LINE_START = 'running';
 const POINTER_LINE_START = 'pointer';
+const SWIPE_LINE_START = 'swipe';
 const RUNNING_APPS_REFRESH_MILLISECONDS = 100;
 const APP_GRID_OPENED_LINE = 'app grid opened';
 const APP_GRID_CLOSED_LINE = 'app grid closed';
@@ -440,6 +441,10 @@ function followCompositor() {
                     dnd.update(location);
                     if (released) dnd.end(location);
                 }
+            }
+            if (lineStart === SWIPE_LINE_START) {
+                const fraction = Number(applicationIds[0]);
+                if (!Number.isNaN(fraction)) forEachAppGrid((appGrid) => appGrid.swipeProgress(fraction));
             }
             if (lineStart === RUNNING_APPS_LINE_START) {
                 queueRunningApps(applicationIds);

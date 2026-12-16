@@ -51,6 +51,7 @@ pub fn is_dash(layer: &LayerSurface) -> bool {
 struct DashUpdates {
     controls: VecDeque<String>,
     pointer: Option<String>,
+    swipe: Option<String>,
     running_apps: Option<String>,
 }
 
@@ -59,6 +60,7 @@ impl DashUpdates {
         self.controls
             .pop_front()
             .or_else(|| self.pointer.take())
+            .or_else(|| self.swipe.take())
             .or_else(|| self.running_apps.take())
     }
 }
@@ -99,6 +101,23 @@ impl Desktop {
             return None;
         }
         self.surface_under_layers(location, &[Layer::Overlay])
+    }
+
+    pub fn tell_dash_swipe(&mut self, fraction_open: f64) {
+        let Some(dash) = self.dash.as_mut() else {
+            return;
+        };
+        let line = format!("swipe\t{fraction_open:.3}");
+        dash.updates.lock().unwrap().swipe = Some(line);
+        if !dash.wake_writer() {
+            self.dash = None;
+        }
+    }
+
+    pub fn clear_dash_swipe(&mut self) {
+        if let Some(dash) = self.dash.as_mut() {
+            dash.updates.lock().unwrap().swipe = None;
+        }
     }
 
     pub fn tell_dash_pointer(&mut self, location: Point<f64, Logical>, released: bool) {

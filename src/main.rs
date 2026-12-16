@@ -50,6 +50,7 @@ mod session_lock;
 mod state;
 mod supervisor;
 mod surface_protocols;
+mod switcher;
 mod tiling;
 mod touch_and_tablet;
 mod virtual_pointer;

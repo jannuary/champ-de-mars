@@ -7,10 +7,10 @@ use smithay::{
 
 use crate::state::Desktop;
 
-const OVERVIEW_TOP_MARGIN: i32 = 70;
-const OVERVIEW_BOTTOM_MARGIN: i32 = 112;
+pub(crate) const OVERVIEW_TOP_MARGIN: i32 = 70;
+pub(crate) const OVERVIEW_BOTTOM_MARGIN: i32 = 112;
 const WORKSPACE_GAP: i32 = 32;
-const WORKSPACE_WIDTH_FRACTION: f64 = 0.60;
+pub(crate) const WORKSPACE_WIDTH_FRACTION: f64 = 0.60;
 pub const WORKSPACE_STRIP_HEIGHT_FRACTION: f64 = 0.16;
 const WORKSPACE_STRIP_GAP: i32 = 12;
 const OVERVIEW_TRANSITION: std::time::Duration = std::time::Duration::from_millis(300);
@@ -164,6 +164,7 @@ impl Desktop {
             return;
         }
         let is_busy = self.pointer.is_grabbed()
+            || self.switcher_is_open()
             || self.session_is_locked()
             || self.is_selecting_region()
             || self.monitors[monitor_index]
@@ -183,6 +184,9 @@ impl Desktop {
     }
 
     pub fn set_overview_open(&mut self, open: bool) {
+        if open {
+            self.window_switcher = None;
+        }
         let progress = self.overview_progress();
         self.overview_is_open = open;
         if !open {
@@ -276,7 +280,7 @@ pub fn workspace_regions(
         .collect()
 }
 
-fn blended(
+pub(crate) fn blended(
     start: Rectangle<i32, Logical>,
     end: Rectangle<i32, Logical>,
     amount: f64,

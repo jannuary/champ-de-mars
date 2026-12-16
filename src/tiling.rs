@@ -279,6 +279,10 @@ pub fn mark_recently_used(window: &Window) {
     with_tiling(window, |tiling| tiling.last_used = now);
 }
 
+pub fn last_used(window: &Window) -> u64 {
+    with_tiling(window, |tiling| tiling.last_used)
+}
+
 pub fn miniature_region(window: &Window) -> Option<Rectangle<i32, Logical>> {
     with_tiling(window, |tiling| tiling.miniature_region)
 }

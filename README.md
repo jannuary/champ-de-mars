@@ -39,6 +39,7 @@ GNOME's custom shortcuts (Settings › Keyboard › View and Customize Shortcuts
 | --- | --- |
 | Your own | Run a command from GNOME's custom shortcuts |
 | Mod+N | Focus the next window on the monitor under the pointer |
+| Alt+Tab, Super+Tab | Hold, and Tab through windows on the focused window's workspace: they spring down small like in the overview, the last four by recent use on their own and the rest grouped by app. Shift+Tab goes back, Down opens the group under the outline and Up closes it, arrows and scroll do the same. Releasing the modifier springs back to the outlined window, Escape cancels. One tap switches to the previous window. In a window Super is Alt, so both spellings are the same key there |
 | Mod+Q | Close the focused window |
 | Mod+Page Up/Down, Mod+scroll | Switch workspace on the monitor under the pointer |
 | Mod+Home/End | Switch to its first or last workspace |
@@ -228,6 +229,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - Only displays on the primary GPU are used. Hotplug works, moving windows off unplugged displays. Arrangement, mode, scale and rotation come from GNOME's `~/.config/monitors.xml` by connector name, otherwise displays go left to right in connector order at preferred mode and scale 1. GNOME's primary display and Night Light settings do nothing. `wlr-output-management` changes aren't saved and last until exit or hotplug.
 - Touchscreens, tablets, gamma control, direct scanout, the hardware cursor plane, VRR, explicit sync and DRM leasing weren't tried on hardware. The session test only shows the rest still works with them in place.
 - No per-workspace toggles from MosaicWM yet.
+- The Alt+Tab switcher only lists windows on the focused window's workspace, not other workspaces or monitors.
 - Miniatures restore on click only, not hover, and don't shrink below 256 px.
 - X11 windows get a title bar drawn by xwayland-satellite, which doesn't match GNOME's, and satellite picks the smallest monitor's scale when monitors differ. Apps that place windows at screen coordinates, such as Steam's notifications, won't land where they expect. If satellite exits, the compositor keeps running but X11 apps won't start until the session is restarted.
 - MP4 recordings use VA-API H.264 when available, otherwise OpenH264. A recording's sound and picture are lined up by when they arrive, so they can be a fraction of a second apart.
@@ -294,6 +296,7 @@ To run without the restarting process, for a debugger, pass `--open-apps-file` w
 - [x] Mosaic, halves, quarters, maximized and fullscreen, rearranged live while moving and resizing
 - [x] Workspaces over `ext-workspace`
 - [x] Overview, with hot corners and quick Super taps; holding and releasing Super does nothing
+- [x] Alt+Tab/Super+Tab switcher that scales the real windows down with the overview spring instead of drawing a second overlay: the last four windows by recent use are exposed on their own, the rest are grouped by app behind their most recent window and open with Down
 - [x] App grid, from the dash's library tile or Mod+A. Workspaces shrink to a top strip over pages laid out as in GNOME Shell: its grid shapes, icon sizes, spacing, page dots and arrows, and folder dialogs. Scroll, swipe, or click a dot or arrow to turn pages. Apps are ordered and foldered as in `org.gnome.shell app-picker-layout` and `org.gnome.desktop.app-folders`, with unlisted apps appended by name and favourites left to the dash. No search or rearranging yet
 - [x] Closing windows in the overview with a hover button
 - [x] Dragging windows between workspaces in the overview, which zoom out into one row and highlight the target. Workspaces with a maximized or fullscreen window refuse drops
@@ -351,6 +354,7 @@ python3 tests/nested_e2e.py
 | `--quick-settings` | Notifications beside the full settings while they fit, the collapse once they don't and the return when they fit again, a toggle menu dimming the rest, the screenshot button closing quick settings before the screen freezes |
 | `--app-grid` | Opening the grid from the dash and Mod+A, turning pages by scrolling, a folder, Escape, launching |
 | `--overview-windows` | Per-window icons, the close button, dragging to the empty workspace |
+| `--alt-tab` | Alt+Tab scaling windows down with the overview spring, the outline following Tab, releasing to switch, Escape cancelling, and windows past the fourth grouped by app |
 | `--hidpi` | At scale 2: centred overview icons, a correctly sized frozen screen, full screenshot regions |
 | `--dash` | Going to a running app and launching a favourite from the dash |
 | `--wallpaper` | Changing the GNOME picture live, without a restart, fading through other colours |

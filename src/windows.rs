@@ -93,6 +93,7 @@ impl Desktop {
 
     pub fn remove_placed_window(&mut self, closed_window: &Window) {
         let closed_window = closed_window.clone();
+        self.forget_window_in_switcher(&closed_window);
         self.start_closing_animation(&closed_window);
         self.space.unmap_elem(&closed_window);
         if self.dragged_window.as_ref() == Some(&closed_window) {
@@ -200,6 +201,9 @@ impl Desktop {
         let activate = self.should_focus_new_window(&awaiting.window);
         self.place_window_with_activation(awaiting.window.clone(), monitor_index, activate);
         if activate {
+            if self.switcher_is_open() {
+                self.cancel_window_switcher();
+            }
             if self.overview_is_open {
                 self.set_overview_open(false);
             }
@@ -327,6 +331,9 @@ impl Desktop {
         }
         if self.overview_is_open {
             return self.overview_layer_surface_under(location);
+        }
+        if self.switcher_is_active() {
+            return None;
         }
         self.surface_under_layers_above_windows(location)
             .or_else(|| self.window_surface_under(location))

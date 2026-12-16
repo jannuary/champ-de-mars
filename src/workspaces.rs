@@ -404,6 +404,20 @@ impl Desktop {
         if self.monitors.len() == 1 {
             return;
         }
+        let switcher_monitor_was_removed = {
+            let switcher = self.window_switcher.as_mut();
+            match switcher {
+                Some(switcher) if switcher.monitor_index == removed_index => true,
+                Some(switcher) if switcher.monitor_index > removed_index => {
+                    switcher.monitor_index -= 1;
+                    false
+                }
+                _ => false,
+            }
+        };
+        if switcher_monitor_was_removed {
+            self.window_switcher = None;
+        }
         let removed = self.monitors.remove(removed_index);
         self.space.unmap_output(output);
         for awaiting in &mut self.windows_awaiting_first_buffer {

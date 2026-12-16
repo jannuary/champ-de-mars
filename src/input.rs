@@ -85,6 +85,15 @@ enum CompositorAction {
     FocusNextWindow,
     ToggleOverview,
     CloseOverview,
+    CycleWindowSwitcher {
+        reverse: bool,
+        initiator: crate::switcher::SwitcherInitiator,
+    },
+    CommitWindowSwitcher,
+    CancelWindowSwitcher,
+    ExpandWindowSwitcherGroup,
+    CollapseWindowSwitcherGroup,
+    IgnoreSwitcherKey,
     ToggleAppGrid,
     IgnoreOverviewKey,
     IgnoreMediaKeyRelease,
@@ -199,6 +208,56 @@ impl Desktop {
             event.state(),
             |desktop, modifiers, keysym_handle| {
                 let keysym = keysym_handle.modified_sym();
+                if desktop.window_switcher.is_some() {
+                    let current_initiator = desktop
+                        .window_switcher
+                        .as_ref()
+                        .map_or(crate::switcher::SwitcherInitiator::Alt, |switcher| {
+                            switcher.initiator
+                        });
+                    let initiator_was_released = desktop
+                        .window_switcher
+                        .as_ref()
+                        .is_some_and(|switcher| switcher.initiator.released(keysym));
+                    if event.state() == KeyState::Released && initiator_was_released {
+                        return FilterResult::Intercept(CompositorAction::CommitWindowSwitcher);
+                    }
+                    if event.state() != KeyState::Pressed {
+                        return FilterResult::Intercept(CompositorAction::IgnoreSwitcherKey);
+                    }
+                    let is_tab = keysym == Keysym::Tab || keysym.raw() == keysyms::KEY_ISO_Left_Tab;
+                    if is_tab {
+                        let reverse = keysym.raw() == keysyms::KEY_ISO_Left_Tab || modifiers.shift;
+                        let initiator = match (modifiers.alt, modifiers.logo) {
+                            (true, _) => crate::switcher::SwitcherInitiator::Alt,
+                            (false, true) => crate::switcher::SwitcherInitiator::Super,
+                            (false, false) => current_initiator,
+                        };
+                        let can_cycle =
+                            desktop.switcher_is_open() || modifiers.alt || modifiers.logo;
+                        return FilterResult::Intercept(match can_cycle {
+                            true => CompositorAction::CycleWindowSwitcher { reverse, initiator },
+                            false => CompositorAction::IgnoreSwitcherKey,
+                        });
+                    }
+                    if !desktop.switcher_is_open() {
+                        return FilterResult::Intercept(CompositorAction::IgnoreSwitcherKey);
+                    }
+                    return FilterResult::Intercept(match keysym {
+                        Keysym::Escape => CompositorAction::CancelWindowSwitcher,
+                        Keysym::Down => CompositorAction::ExpandWindowSwitcherGroup,
+                        Keysym::Up => CompositorAction::CollapseWindowSwitcherGroup,
+                        Keysym::Left => CompositorAction::CycleWindowSwitcher {
+                            reverse: true,
+                            initiator: current_initiator,
+                        },
+                        Keysym::Right => CompositorAction::CycleWindowSwitcher {
+                            reverse: false,
+                            initiator: current_initiator,
+                        },
+                        _ => CompositorAction::IgnoreSwitcherKey,
+                    });
+                }
                 let is_super = matches!(keysym, Keysym::Super_L | Keysym::Super_R);
                 let shortcuts_are_inhibited =
                     desktop.seat.keyboard_shortcuts_inhibited() && !desktop.session_is_locked();
@@ -262,6 +321,29 @@ impl Desktop {
                         true => FilterResult::Intercept(CompositorAction::ReleaseShortcutInhibitor),
                         false => FilterResult::Forward,
                     };
+                }
+                let switcher_initiator = match (modifiers.alt, modifiers.logo) {
+                    (true, _) => Some(crate::switcher::SwitcherInitiator::Alt),
+                    (false, true) => Some(crate::switcher::SwitcherInitiator::Super),
+                    (false, false) => None,
+                };
+                let is_tab_key = keysym == Keysym::Tab || keysym.raw() == keysyms::KEY_ISO_Left_Tab;
+                if is_tab_key
+                    && !modifiers.ctrl
+                    && !desktop.session_is_locked()
+                    && !desktop.overview_is_open
+                    && !desktop.capture_picker_open
+                    && !desktop.is_selecting_region()
+                    && !desktop.pointer.is_grabbed()
+                    && desktop.dragged_window.is_none()
+                    && desktop.window_resize.is_none()
+                    && desktop.switcher_candidate_count() >= 2
+                    && let Some(initiator) = switcher_initiator
+                {
+                    return FilterResult::Intercept(CompositorAction::CycleWindowSwitcher {
+                        reverse: keysym.raw() == keysyms::KEY_ISO_Left_Tab || modifiers.shift,
+                        initiator,
+                    });
                 }
                 if !compositor_modifier.is_held(modifiers) {
                     return FilterResult::Forward;
@@ -357,12 +439,20 @@ impl Desktop {
             CompositorAction::LockSession => {
                 self.overview_is_open = false;
                 self.overview_transition = None;
+                self.window_switcher = None;
                 self.forget_overview_window_press();
                 self.lock_session();
             }
             CompositorAction::RunCustomShortcut(command) => self.run_custom_shortcut(command),
             CompositorAction::FocusNextWindow => self.focus_next_window(),
             CompositorAction::ToggleOverview => self.set_overview_open(!self.overview_is_open),
+            CompositorAction::CycleWindowSwitcher { reverse, initiator } => {
+                self.cycle_window_switcher(reverse, initiator)
+            }
+            CompositorAction::CommitWindowSwitcher => self.commit_window_switcher(),
+            CompositorAction::CancelWindowSwitcher => self.cancel_window_switcher(),
+            CompositorAction::ExpandWindowSwitcherGroup => self.expand_switcher_group(),
+            CompositorAction::CollapseWindowSwitcherGroup => self.collapse_switcher_group(),
             CompositorAction::CloseOverview if self.app_folder_is_open => self.close_app_folder(),
             CompositorAction::CloseOverview if self.app_grid_is_open => {
                 self.set_app_grid_open(false)
@@ -371,7 +461,8 @@ impl Desktop {
             CompositorAction::ToggleAppGrid => self.set_app_grid_open(!self.app_grid_is_open),
             CompositorAction::IgnoreOverviewKey
             | CompositorAction::IgnoreMediaKeyRelease
-            | CompositorAction::IgnoreReleaseOfInterceptedKey => {}
+            | CompositorAction::IgnoreReleaseOfInterceptedKey
+            | CompositorAction::IgnoreSwitcherKey => {}
             CompositorAction::ReleaseShortcutInhibitor => self.release_shortcut_inhibitor(),
             CompositorAction::CloseFocusedWindow => self.close_focused_window(),
             CompositorAction::Quit => self.stop_requested = true,
@@ -512,6 +603,7 @@ impl Desktop {
             false => {
                 self.check_hot_spots(location);
                 self.follow_pointer_in_overview(location);
+                self.follow_pointer_in_switcher(location);
                 self.update_miniature_hover(location);
             }
         }
@@ -520,6 +612,7 @@ impl Desktop {
     fn update_miniature_hover(&mut self, location: Point<f64, Logical>) {
         const MINIATURE_HOVER_REST: Duration = Duration::from_millis(300);
         let hovered = match self.overview_is_open
+            || self.switcher_is_active()
             || self.session_is_locked()
             || self.dragged_window.is_some()
             || self.window_resize.is_some()
@@ -676,6 +769,15 @@ impl Desktop {
             self.swallowed_pointer_button = None;
             return;
         }
+        if self.switcher_is_open() && !self.session_is_locked() {
+            if button_state == ButtonState::Pressed {
+                self.swallowed_pointer_button = Some(button);
+                if button == EVDEV_LEFT_BUTTON {
+                    self.press_in_switcher(pointer.current_location());
+                }
+            }
+            return;
+        }
         let pointer_is_over_the_dash = self
             .overview_layer_surface_under(pointer.current_location())
             .is_some();
@@ -766,19 +868,7 @@ impl Desktop {
     }
 
     fn switch_workspace_by_scrolling(&mut self, scroll: &Scroll) {
-        let scrolled_notches = scroll
-            .vertical
-            .v120
-            .filter(|amount| *amount != 0.0)
-            .or(scroll.horizontal.v120)
-            .map(|steps| steps / V120_UNITS_PER_STEP);
-        let scrolled_touchpad = scroll
-            .vertical
-            .pixels
-            .filter(|amount| *amount != 0.0)
-            .or(scroll.horizontal.pixels)
-            .map(|pixels| pixels / TOUCHPAD_PIXELS_PER_WORKSPACE);
-        self.workspace_scroll_amount += scrolled_notches.or(scrolled_touchpad).unwrap_or_default();
+        self.workspace_scroll_amount += scroll_steps(scroll);
 
         if self.workspace_scroll_amount.abs() < SCROLL_AMOUNT_PER_WORKSPACE {
             return;
@@ -789,6 +879,17 @@ impl Desktop {
         };
         self.workspace_scroll_amount = 0.0;
         self.switch_workspace(target);
+    }
+
+    fn cycle_switcher_by_scrolling(&mut self, scroll: &Scroll) {
+        self.workspace_scroll_amount += scroll_steps(scroll);
+
+        if self.workspace_scroll_amount.abs() < SCROLL_AMOUNT_PER_WORKSPACE {
+            return;
+        }
+        let reverse = self.workspace_scroll_amount.is_sign_negative();
+        self.workspace_scroll_amount = 0.0;
+        self.cycle_switcher_selection(reverse);
     }
 
     fn process_pointer_axis<Backend: InputBackend>(&mut self, event: Backend::PointerAxisEvent) {
@@ -805,6 +906,10 @@ impl Desktop {
     }
 
     pub fn scroll(&mut self, scroll: Scroll) {
+        if self.switcher_is_open() && !self.session_is_locked() {
+            self.cycle_switcher_by_scrolling(&scroll);
+            return;
+        }
         let modifiers = self.keyboard.modifier_state();
         let scrolls_the_app_grid = self
             .app_grid_surface_under(self.pointer.current_location())
@@ -858,6 +963,22 @@ impl Desktop {
             .filter_map(|monitor| self.space.output_geometry(&monitor.output))
             .reduce(|bounds, geometry| bounds.merge(geometry))
     }
+}
+
+fn scroll_steps(scroll: &Scroll) -> f64 {
+    let scrolled_notches = scroll
+        .vertical
+        .v120
+        .filter(|amount| *amount != 0.0)
+        .or(scroll.horizontal.v120)
+        .map(|steps| steps / V120_UNITS_PER_STEP);
+    let scrolled_touchpad = scroll
+        .vertical
+        .pixels
+        .filter(|amount| *amount != 0.0)
+        .or(scroll.horizontal.pixels)
+        .map(|pixels| pixels / TOUCHPAD_PIXELS_PER_WORKSPACE);
+    scrolled_notches.or(scrolled_touchpad).unwrap_or_default()
 }
 
 fn append_axis_values(

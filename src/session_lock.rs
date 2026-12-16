@@ -126,6 +126,7 @@ impl Desktop {
             locker_started_at: None,
         });
         self.cancel_region_screenshot();
+        self.window_switcher = None;
         self.pending_screenshot = None;
         self.swallowed_pointer_button = None;
         self.drop_every_grab();

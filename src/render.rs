@@ -55,6 +55,8 @@ use crate::{
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
 const DASH_SLIDE_DISTANCE: f64 = 12.0;
 const OVERVIEW_DIM_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.28];
+const SWITCHER_SELECTION_COLOR: [f32; 4] = [0.2, 0.45, 0.9, 0.9];
+const SWITCHER_BORDER_WIDTH: i32 = 3;
 const HIDDEN_DESKTOP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 // Premultiplied, because the renderer blends solid colours with ONE, ONE_MINUS_SRC_ALPHA.
 const DRAG_PREVIEW_COLOR: [f32; 4] = [0.04, 0.11, 0.2, 0.2];
@@ -801,19 +803,18 @@ fn drop_target_elements(desktop: &Desktop, output: &Output) -> Vec<DesktopElemen
         .unwrap_or_default()
 }
 
-fn overview_window_elements(
+fn window_icon_elements(
     desktop: &mut Desktop,
-    windows: Vec<(Window, Rectangle<i32, Logical>)>,
+    windows: &[(Window, Rectangle<i32, Logical>)],
     output: &Output,
     renderer: &mut GlesRenderer,
-    rounded: &Option<GlesTexProgram>,
     fade: f32,
 ) -> Vec<DesktopElement> {
     let Some(output_geometry) = desktop.space.output_geometry(output) else {
         return Vec::new();
     };
     let mut icons = Vec::new();
-    for (window, region) in &windows {
+    for (window, region) in windows {
         let Some(buffer) = icon_buffer_of(desktop, window) else {
             continue;
         };
@@ -829,10 +830,107 @@ fn overview_window_elements(
             icons.push(DesktopElement::Image(icon));
         }
     }
+    icons
+}
+
+fn overview_window_elements(
+    desktop: &mut Desktop,
+    windows: Vec<(Window, Rectangle<i32, Logical>)>,
+    output: &Output,
+    renderer: &mut GlesRenderer,
+    rounded: &Option<GlesTexProgram>,
+    fade: f32,
+) -> Vec<DesktopElement> {
+    let icons = window_icon_elements(desktop, &windows, output, renderer, fade);
     let thumbnails = miniature_elements(desktop, windows, output, renderer, rounded.as_ref())
         .into_iter()
         .map(DesktopElement::Miniature);
     icons.into_iter().chain(thumbnails).collect()
+}
+
+fn switcher_window_elements(
+    desktop: &mut Desktop,
+    icon_windows: &[(Window, Rectangle<i32, Logical>)],
+    thumb_windows: &[(Window, Rectangle<i32, Logical>)],
+    output: &Output,
+    renderer: &mut GlesRenderer,
+    rounded: &Option<GlesTexProgram>,
+    fade: f32,
+) -> Vec<DesktopElement> {
+    let icons = window_icon_elements(desktop, icon_windows, output, renderer, fade);
+    let thumbnails = miniature_elements(
+        desktop,
+        thumb_windows.to_vec(),
+        output,
+        renderer,
+        rounded.as_ref(),
+    )
+    .into_iter()
+    .map(DesktopElement::Miniature);
+    icons.into_iter().chain(thumbnails).collect()
+}
+
+fn switcher_selection_elements(
+    desktop: &Desktop,
+    placements: &[crate::switcher::SwitcherPlacement],
+    output: &Output,
+) -> Vec<DesktopElement> {
+    let Some(selected) = desktop.switcher_selected_window() else {
+        return Vec::new();
+    };
+    let Some(placement) = placements
+        .iter()
+        .find(|placement| placement.window == selected)
+    else {
+        return Vec::new();
+    };
+    let Some(output_geometry) = desktop.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let rect = crate::switcher::thumbnail_rect(placement.region, selected.geometry().size);
+    let expanded = Rectangle::new(
+        (
+            rect.loc.x - SWITCHER_BORDER_WIDTH,
+            rect.loc.y - SWITCHER_BORDER_WIDTH,
+        )
+            .into(),
+        (
+            rect.size.w + 2 * SWITCHER_BORDER_WIDTH,
+            rect.size.h + 2 * SWITCHER_BORDER_WIDTH,
+        )
+            .into(),
+    );
+    let location = expanded.loc - output_geometry.loc;
+    let border = SWITCHER_BORDER_WIDTH
+        .min(expanded.size.w / 2)
+        .min(expanded.size.h / 2);
+    let rectangles = [
+        Rectangle::new(location, (expanded.size.w, border).into()),
+        Rectangle::new(
+            (location.x, location.y + expanded.size.h - border).into(),
+            (expanded.size.w, border).into(),
+        ),
+        Rectangle::new(location, (border, expanded.size.h).into()),
+        Rectangle::new(
+            (location.x + expanded.size.w - border, location.y).into(),
+            (border, expanded.size.h).into(),
+        ),
+    ];
+    rectangles
+        .into_iter()
+        .map(|rectangle| {
+            let buffer = SolidColorBuffer::new(rectangle.size, SWITCHER_SELECTION_COLOR);
+            DesktopElement::Solid(SolidColorRenderElement::from_buffer(
+                &buffer,
+                rectangle
+                    .loc
+                    .to_physical_precise_round(output_scale(output)),
+                output_scale(output),
+                FULLY_OPAQUE,
+                Kind::Unspecified,
+            ))
+        })
+        .collect()
 }
 
 fn keep_workspaces_fit_moving(desktop: &mut Desktop) {
@@ -1234,20 +1332,37 @@ pub fn desktop_elements(
         return frozen_screen_elements(desktop, output, renderer, frozen_image)
             .map_err(DamageError::Rendering);
     }
-    if desktop.overview_is_open || desktop.overview_transition.is_some() {
-        let progress = desktop.overview_progress();
+    let showing_switcher = desktop.switcher_is_active() && desktop.switcher_on_output(output);
+    if desktop.overview_is_open || desktop.overview_transition.is_some() || showing_switcher {
+        let use_switcher = showing_switcher && !desktop.overview_is_open;
+        let progress = match use_switcher {
+            true => desktop.switcher_progress(),
+            false => desktop.overview_progress(),
+        };
         let fade = progress.clamp(0.0, 1.0) as f32;
-        let transition_is_over = desktop
-            .overview_transition
-            .as_ref()
-            .is_none_or(|transition| transition.is_finished());
-        if transition_is_over {
-            desktop.overview_transition = None;
-            if !desktop.overview_is_open {
-                return desktop_elements(desktop, output, renderer, include_panel_pieces);
+        if use_switcher {
+            if desktop.switcher_transition_is_finished() {
+                if !desktop.switcher_is_open() {
+                    desktop.clear_window_switcher();
+                    return desktop_elements(desktop, output, renderer, include_panel_pieces);
+                }
+                desktop.finish_switcher_transition();
+            } else {
+                desktop.redraw_requested = true;
             }
         } else {
-            desktop.redraw_requested = true;
+            let transition_is_over = desktop
+                .overview_transition
+                .as_ref()
+                .is_none_or(|transition| transition.is_finished());
+            if transition_is_over {
+                desktop.overview_transition = None;
+                if !desktop.overview_is_open {
+                    return desktop_elements(desktop, output, renderer, include_panel_pieces);
+                }
+            } else {
+                desktop.redraw_requested = true;
+            }
         }
         if let Some(monitor) = desktop
             .monitors
@@ -1266,20 +1381,56 @@ pub fn desktop_elements(
         }
         let cursor = cursor_elements(desktop, output, renderer);
         let rounded = rounded_corners_program(desktop, renderer);
-        let windows = crate::overview::animated_window_regions(desktop, output, progress);
+        let overview_windows = match use_switcher {
+            true => Vec::new(),
+            false => crate::overview::animated_window_regions(desktop, output, progress),
+        };
         let Some(output_geometry) = desktop.space.output_geometry(output) else {
             return Ok(Vec::new());
         };
-        let (dragged_window, other_windows): (Vec<_>, Vec<_>) = windows
-            .into_iter()
-            .partition(|(window, _)| desktop.dragged_overview_window_region(window).is_some());
-        let dragged_window_and_icon =
-            overview_window_elements(desktop, dragged_window, output, renderer, &rounded, fade);
-        let other_windows_and_icons =
-            overview_window_elements(desktop, other_windows, output, renderer, &rounded, fade);
-        let close_button = close_button_elements(desktop, output, renderer);
-        let drop_target = drop_target_elements(desktop, output);
-        keep_workspaces_fit_moving(desktop);
+        let (window_elements, selection_elements, close_button, drop_target) = if use_switcher {
+            let placements =
+                crate::switcher::animated_switcher_placements(desktop, output, progress);
+            let thumb_windows: Vec<(Window, Rectangle<i32, Logical>)> = placements
+                .iter()
+                .map(|placement| (placement.window.clone(), placement.region))
+                .collect();
+            let icon_windows: Vec<(Window, Rectangle<i32, Logical>)> = placements
+                .iter()
+                .filter(|placement| placement.show_icon)
+                .map(|placement| (placement.window.clone(), placement.region))
+                .collect();
+            let selection = switcher_selection_elements(desktop, &placements, output);
+            let elements = switcher_window_elements(
+                desktop,
+                &icon_windows,
+                &thumb_windows,
+                output,
+                renderer,
+                &rounded,
+                fade,
+            );
+            (elements, selection, Vec::new(), Vec::new())
+        } else {
+            let (dragged_window, other_windows): (Vec<_>, Vec<_>) = overview_windows
+                .into_iter()
+                .partition(|(window, _)| desktop.dragged_overview_window_region(window).is_some());
+            let dragged_window_and_icon =
+                overview_window_elements(desktop, dragged_window, output, renderer, &rounded, fade);
+            let other_windows_and_icons =
+                overview_window_elements(desktop, other_windows, output, renderer, &rounded, fade);
+            let elements = dragged_window_and_icon
+                .into_iter()
+                .chain(other_windows_and_icons)
+                .collect();
+            keep_workspaces_fit_moving(desktop);
+            (
+                elements,
+                Vec::new(),
+                close_button_elements(desktop, output, renderer),
+                drop_target_elements(desktop, output),
+            )
+        };
         let wallpaper =
             wallpaper_elements(desktop, output, renderer).map_err(DamageError::Rendering)?;
         let dim_color = OVERVIEW_DIM_COLOR.map(|component| component * fade);
@@ -1296,14 +1447,22 @@ pub fn desktop_elements(
             layers_above_windows(output, true),
             include_panel_pieces,
         ));
-        let dash = sliding_layer_elements(output, renderer, is_dash, progress);
+        let dash = match use_switcher {
+            true => Vec::new(),
+            false => sliding_layer_elements(output, renderer, is_dash, progress),
+        };
         let app_grid_layer_progress = match desktop.app_grid_is_open {
             true => progress.clamp(0.0, 1.0),
             false => desktop.app_grid_progress() * progress.clamp(0.0, 1.0),
         };
-        let app_grid =
-            sliding_layer_elements(output, renderer, is_app_grid, app_grid_layer_progress);
-        let drag_overlay = sliding_layer_elements(output, renderer, is_drag_overlay, 1.0);
+        let app_grid = match use_switcher {
+            true => Vec::new(),
+            false => sliding_layer_elements(output, renderer, is_app_grid, app_grid_layer_progress),
+        };
+        let drag_overlay = match use_switcher {
+            true => Vec::new(),
+            false => sliding_layer_elements(output, renderer, is_drag_overlay, 1.0),
+        };
         desktop.finish_app_grid_transition();
         let top_layers = layer_elements(desktop, output, renderer, layers, foreground.as_ref());
         return Ok(cursor
@@ -1313,9 +1472,9 @@ pub fn desktop_elements(
             .chain(app_grid)
             .chain(dash)
             .chain(top_layers)
+            .chain(selection_elements)
             .chain(close_button)
-            .chain(dragged_window_and_icon)
-            .chain(other_windows_and_icons)
+            .chain(window_elements)
             .chain(drop_target)
             .chain(std::iter::once(DesktopElement::Solid(dim)))
             .chain(wallpaper.into_iter().map(DesktopElement::from))

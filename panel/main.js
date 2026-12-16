@@ -13,14 +13,16 @@ import System from 'system';
 import { Notifications } from './notifications.js';
 import { createQuickSettings } from './quick-settings.js';
 import { createNotificationPopups } from './notification-popups.js';
+import { askCompositor } from './quick-settings-items.js';
 
 const APPLICATION_ID = 'app.champdemars.panel';
 const EXIT_STATUS_SYSTEMD_RESTARTS_THE_PANEL_AFTER = 1;
 const PIECE_NAMESPACE_PREFIX = 'champ-de-mars-panel';
 const PIECE_TOP_MARGIN_PIXELS = 0;
-const PIECE_SIDE_MARGIN_PIXELS = 6;
 const RECORDING_INDICATOR_GAP_PIXELS = 6;
-const CLOCK_FORMAT = '%a %b %-d %H:%M';
+const CLOCK_DATE_FORMAT = '%a %b %-d';
+const CLOCK_FORMAT_24H = '%H:%M';
+const CLOCK_FORMAT_12H = '%-l:%M %p';
 const CLOCK_REFRESH_SECONDS = 1;
 const VOLUME_REFRESH_SECONDS = 1;
 const SINK = '@DEFAULT_AUDIO_SINK@';
@@ -34,10 +36,17 @@ const KEYBOARD_LAYOUT_STATE_PATH = GLib.build_filenamev([
 const ENGLISH_LAYOUT = 'us';
 const WORKSPACE_DOT_CLASS = 'workspace-dot';
 const WORKSPACE_DOT_DIAMETER_PIXELS = 6;
-const ACTIVE_WORKSPACE_WIDTH_PIXELS = 26;
-const WORKSPACE_INDICATOR_HEIGHT_PIXELS = 8;
-const WORKSPACE_INDICATOR_GAP_PIXELS = 6;
+const WORKSPACE_DOT_BASE_SIZE_PIXELS = 8;
+const WORKSPACE_PILL_MULTIPLIER_FOR_FEW_WORKSPACES = 3.625;
+const WORKSPACE_PILL_MULTIPLIER_FOR_SOME_WORKSPACES = 3.25;
+const WORKSPACE_PILL_MULTIPLIER_FOR_MANY_WORKSPACES = 2.75;
+const WORKSPACE_PILL_FEW_COUNT_MAXIMUM = 2;
+const WORKSPACE_PILL_SOME_COUNT_MAXIMUM = 5;
+const WORKSPACE_INDICATOR_GAP_PIXELS = 5;
 const ACTIVE_WORKSPACE_DOT_CLASS = 'workspace-dot-active';
+const STATUS_ICON_SIZE_PIXELS = 16;
+const PANEL_BUTTON_PRESSED_CLASS = 'pressed';
+const OVERVIEW_REQUEST = 'overview';
 const VOLUME_LOW_LEVEL = 0.33;
 const VOLUME_HIGH_LEVEL = 0.66;
 const WORKSPACE_HELPER = GLib.getenv('CHAMP_DE_MARS_WORKSPACES') ?? 'champ-de-mars-workspaces';
@@ -118,8 +127,15 @@ function clockLabel() {
     const attributes = new Pango.AttrList();
     attributes.insert(Pango.attr_font_features_new('tnum=1'));
     label.set_attributes(attributes);
-    const refresh = () => label.set_label(GLib.DateTime.new_now_local().format(CLOCK_FORMAT));
+    const interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    const refresh = () => {
+        const timeFormat = interfaceSettings.get_string('clock-format') === '12h' ? CLOCK_FORMAT_12H : CLOCK_FORMAT_24H;
+        const format = interfaceSettings.get_boolean('clock-show-date') ? `${CLOCK_DATE_FORMAT} ${timeFormat}` : timeFormat;
+        label.set_label(GLib.DateTime.new_now_local().format(format));
+    };
     refresh();
+    interfaceSettings.connect('changed::clock-format', refresh);
+    interfaceSettings.connect('changed::clock-show-date', refresh);
     GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CLOCK_REFRESH_SECONDS, () => {
         refresh();
         return GLib.SOURCE_CONTINUE;
@@ -165,7 +181,7 @@ function commandOutput(argumentsList, callback) {
 }
 
 function volumeIcon() {
-    const icon = new Gtk.Image({ css_classes: ['panel-icon'] });
+    const icon = new Gtk.Image({ css_classes: ['panel-icon'], pixel_size: STATUS_ICON_SIZE_PIXELS });
     let reading = false;
     const showVolume = (output) => {
         reading = false;
@@ -198,10 +214,11 @@ function vpnIsUp(activeConnections) {
 }
 
 function networkIcon() {
-    const connectionIcon = new Gtk.Image({ css_classes: ['panel-icon'] });
+    const connectionIcon = new Gtk.Image({ css_classes: ['panel-icon'], pixel_size: STATUS_ICON_SIZE_PIXELS });
     const vpnIcon = new Gtk.Image({
         icon_name: 'network-vpn-symbolic',
         css_classes: ['panel-icon'],
+        pixel_size: STATUS_ICON_SIZE_PIXELS,
         tooltip_text: 'VPN',
         visible: false,
     });
@@ -232,7 +249,7 @@ function networkIcon() {
 }
 
 function batteryIcon() {
-    const icon = new Gtk.Image({ css_classes: ['panel-icon'] });
+    const icon = new Gtk.Image({ css_classes: ['panel-icon'], pixel_size: STATUS_ICON_SIZE_PIXELS });
     const refresh = () => {
         icon.set_visible(battery.is_present);
         icon.set_from_icon_name(battery.battery_icon_name ?? 'battery-missing-symbolic');
@@ -243,7 +260,7 @@ function batteryIcon() {
 }
 
 function bluetoothIcon() {
-    const icon = new Gtk.Image({ css_classes: ['panel-icon'] });
+    const icon = new Gtk.Image({ css_classes: ['panel-icon'], pixel_size: STATUS_ICON_SIZE_PIXELS });
     const refresh = () => {
         icon.set_from_icon_name(bluetooth.is_powered ? 'bluetooth-active-symbolic' : 'bluetooth-disabled-symbolic');
     };
@@ -260,16 +277,58 @@ function easeOutCubic(progress) {
     return 1 - Math.pow(1 - progress, 3);
 }
 
-function workspaceBox(connector) {
-    const box = new Gtk.Box({ spacing: WORKSPACE_INDICATOR_GAP_PIXELS, valign: Gtk.Align.CENTER, css_classes: ['panel-workspaces'] });
-    workspaceBoxesByConnector.set(connector, { box, cells: [] });
-    return box;
+function activateWorkspace(connector, index) {
+    GLib.spawn_async(null, [WORKSPACE_HELPER, 'activate', connector, String(index)], null, GLib.SpawnFlags.SEARCH_PATH, null);
 }
 
-function targetSize(isActive) {
+function dotIndexAt(entry, x, y) {
+    return entry.cells.findIndex((cell) => {
+        if (cell.removing) return false;
+        const [inside, dotX, dotY] = entry.root.translate_coordinates(cell.widget, x, y);
+        const allocation = cell.widget.get_allocation();
+        return inside && dotX >= 0 && dotY >= 0 && dotX < allocation.width && dotY < allocation.height;
+    });
+}
+
+function workspaceBox(connector) {
+    const box = new Gtk.Box({ spacing: WORKSPACE_INDICATOR_GAP_PIXELS, valign: Gtk.Align.CENTER, css_classes: ['panel-workspaces'] });
+    const root = new Gtk.Box({ css_classes: ['panel-button'] });
+    root.append(box);
+    const entry = { root, box, cells: [], count: 0, activeIndex: 0 };
+    workspaceBoxesByConnector.set(connector, entry);
+
+    const click = new Gtk.GestureClick();
+    click.connect('pressed', (_gesture, _pressCount, x, y) => {
+        root.add_css_class(PANEL_BUTTON_PRESSED_CLASS);
+        const index = dotIndexAt(entry, x, y);
+        if (index >= 0) activateWorkspace(connector, index);
+        else askCompositor(OVERVIEW_REQUEST);
+    });
+    click.connect('released', () => root.remove_css_class(PANEL_BUTTON_PRESSED_CLASS));
+    root.add_controller(click);
+
+    const scroll = new Gtk.EventControllerScroll({ flags: Gtk.EventControllerScrollFlags.VERTICAL });
+    scroll.connect('scroll', (_controller, _horizontal, vertical) => {
+        const target = GLib.clamp(entry.activeIndex + (vertical > 0 ? 1 : -1), 0, Math.max(0, entry.count - 1));
+        if (target !== entry.activeIndex) activateWorkspace(connector, target);
+        return true;
+    });
+    root.add_controller(scroll);
+    return root;
+}
+
+function targetSize(isActive, workspaceCount) {
+    if (!isActive) {
+        return { width: WORKSPACE_DOT_DIAMETER_PIXELS, height: WORKSPACE_DOT_DIAMETER_PIXELS };
+    }
+    const multiplier = workspaceCount <= WORKSPACE_PILL_FEW_COUNT_MAXIMUM
+        ? WORKSPACE_PILL_MULTIPLIER_FOR_FEW_WORKSPACES
+        : workspaceCount <= WORKSPACE_PILL_SOME_COUNT_MAXIMUM
+            ? WORKSPACE_PILL_MULTIPLIER_FOR_SOME_WORKSPACES
+            : WORKSPACE_PILL_MULTIPLIER_FOR_MANY_WORKSPACES;
     return {
-        width: isActive ? ACTIVE_WORKSPACE_WIDTH_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
-        height: isActive ? WORKSPACE_INDICATOR_HEIGHT_PIXELS : WORKSPACE_DOT_DIAMETER_PIXELS,
+        width: Math.round(WORKSPACE_DOT_BASE_SIZE_PIXELS * multiplier),
+        height: WORKSPACE_DOT_BASE_SIZE_PIXELS,
     };
 }
 
@@ -291,16 +350,9 @@ function animateCell(cell, toWidth, toOpacity, onDone) {
     });
 }
 
-function createCell(connector, box, cells) {
+function createCell(box, cells) {
     const widget = new Gtk.Box({ css_classes: [WORKSPACE_DOT_CLASS], valign: Gtk.Align.CENTER });
     const cell = { widget, width: 0, height: WORKSPACE_DOT_DIAMETER_PIXELS, animationTimer: null, removing: false };
-    const click = new Gtk.GestureClick();
-    click.connect('pressed', () => {
-        if (cell.removing) return;
-        const index = cells.indexOf(cell);
-        GLib.spawn_async(null, [WORKSPACE_HELPER, 'activate', connector, String(index)], null, GLib.SpawnFlags.SEARCH_PATH, null);
-    });
-    widget.add_controller(click);
     widget.set_size_request(0, cell.height);
     widget.set_opacity(0);
     box.append(widget);
@@ -311,13 +363,15 @@ function createCell(connector, box, cells) {
 function updateWorkspaces(connector, count, activeIndex) {
     const entry = workspaceBoxesByConnector.get(connector);
     if (!entry) return;
+    entry.count = count;
+    entry.activeIndex = activeIndex;
     const { box, cells } = entry;
     for (let index = 0; index < Math.max(count, cells.length); index++) {
         if (index < count) {
             const isActive = index === activeIndex;
             let cell = cells[index];
-            if (!cell || cell.removing) cell = createCell(connector, box, cells);
-            const { width, height } = targetSize(isActive);
+            if (!cell || cell.removing) cell = createCell(box, cells);
+            const { width, height } = targetSize(isActive, count);
             cell.height = height;
             cell.widget.set_css_classes(isActive ? [WORKSPACE_DOT_CLASS, ACTIVE_WORKSPACE_DOT_CLASS] : [WORKSPACE_DOT_CLASS]);
             if (cell.width !== width || cell.animationTimer || cell.widget.get_opacity() !== 1) {
@@ -375,7 +429,6 @@ function pieceWindow(gdkMonitor, namespace, anchor, children) {
         exclusivity: Astal.Exclusivity.IGNORE,
         layer: Astal.Layer.TOP,
         margin_top: PIECE_TOP_MARGIN_PIXELS,
-        margin_left: anchor & Astal.WindowAnchor.LEFT ? PIECE_SIDE_MARGIN_PIXELS : 0,
         margin_right: 0,
         child: box,
     });
@@ -411,7 +464,7 @@ application.connect('activate', () => {
         });
         status.append(notificationCount);
         status.append(clockLabel());
-        const statusButton = new Gtk.Button({ child: status, css_classes: ['panel-status-button'] });
+        const statusButton = new Gtk.Button({ child: status, css_classes: ['panel-button'] });
         const menu = createQuickSettings(application, gdkMonitor, index, statusButton, notifications, network, bluetooth, battery);
         statusButton.connect('clicked', () => menu.toggle());
         const volumeScroll = new Gtk.EventControllerScroll({ flags: Gtk.EventControllerScrollFlags.VERTICAL });

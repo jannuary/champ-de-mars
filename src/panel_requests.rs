@@ -20,6 +20,7 @@ const REQUESTS_SUFFIX: &str = "requests";
 const OWNER_ONLY_MODE: libc::mode_t = 0o600;
 const REPLAY_REQUEST: &str = "replay";
 const SCREENSHOT_REQUEST: &str = "screenshot";
+const OVERVIEW_REQUEST: &str = "overview";
 const ON_WORD: &str = "on";
 const OFF_WORD: &str = "off";
 
@@ -89,6 +90,7 @@ impl Desktop {
             (REPLAY_REQUEST, ON_WORD) => self.set_replay_buffer_on(true),
             (REPLAY_REQUEST, OFF_WORD) => self.set_replay_buffer_on(false),
             (SCREENSHOT_REQUEST, "") => self.open_capture_controls(),
+            (OVERVIEW_REQUEST, "") => self.set_overview_open(!self.overview_is_open),
             (DESKTOP_AUDIO_SETTING | MICROPHONE_SETTING, ON_WORD | OFF_WORD) => {
                 self.change_replay_setting(word, argument)
             }

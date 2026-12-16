@@ -69,7 +69,7 @@ function compositorFile(suffix) {
     return Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), `champ-de-mars-${GLib.getenv('WAYLAND_DISPLAY')}.${suffix}`]));
 }
 
-function askCompositor(request) {
+export function askCompositor(request) {
     compositorFile('requests').append_to_async(Gio.FileCreateFlags.NONE, GLib.PRIORITY_DEFAULT, null, (file, opened) => {
         try {
             const stream = file.append_to_finish(opened);

@@ -3,7 +3,7 @@ window {
 }
 
 .panel-piece {
-  padding: 0 12px;
+  padding: 0;
   min-height: 32px;
 }
 
@@ -14,7 +14,7 @@ window {
 .panel-text,
 .panel-icon {
   color: #ffffff;
-  font-weight: 600;
+  font-weight: bold;
 }
 
 .panel-workspaces {
@@ -31,12 +31,25 @@ window {
   background-color: #ffffff;
 }
 
-.panel-status-button {
+.panel-button {
   background: transparent;
-  border: none;
+  border: 3px solid transparent;
+  border-radius: 999px;
   box-shadow: none;
-  padding: 0 8px;
-  min-height: 32px;
+  padding: 0 12px;
+  min-height: 0;
+  color: #ffffff;
+  font-weight: bold;
+  transition: background-color 150ms ease-out;
+}
+
+.panel-button:hover {
+  background-color: rgba(255, 255, 255, 0.17);
+}
+
+.panel-button:active,
+.panel-button.pressed {
+  background-color: rgba(255, 255, 255, 0.28);
 }
 
 .quick-settings {
@@ -404,11 +417,6 @@ window {
   font-weight: 700;
 }
 
-.panel-status-button:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 999px;
-}
-
 .workspace-dot:hover {
   background-color: rgba(255, 255, 255, 0.85);
 }
@@ -623,16 +631,22 @@ button.capture-close:hover {
 
 .recording-pill {
   min-height: 24px;
-  padding: 0 10px;
-  border: none;
+  padding: 0 12px;
+  border: 3px solid transparent;
   border-radius: 999px;
-  background: #f6d32d;
-  color: #241f00;
-  font-weight: 700;
+  background: #c01c28;
+  color: #fafafb;
+  font-weight: bold;
+  box-shadow: none;
+  transition: background-color 150ms ease-out;
 }
 
 .recording-pill:hover {
-  background: #f9e36b;
+  background: #d61f2d;
+}
+
+.recording-pill:active {
+  background: #e02a37;
 }
 
 .dash-app {

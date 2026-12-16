@@ -50,6 +50,9 @@ POINTER_CONSTRAINT_ACTIVATED = 0
 RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER = 1
 RELATIVE_POINTER_MOTION = 0
 XDG_TOPLEVEL_CLOSE = 1
+XDG_TOPLEVEL_CONFIGURE = 0
+XDG_TOPLEVEL_SET_APP_ID = 3
+ACTIVATED_STATE = 4
 DECORATION_MANAGER_INTERFACE = "zxdg_decoration_manager_v1"
 DECORATION_MANAGER_GET_TOPLEVEL_DECORATION = 1
 DECORATION_SET_MODE = 1
@@ -307,7 +310,9 @@ class InputMethodClient:
 
 
 class WireWindowClient:
-    def __init__(self, socket_path: Path, width: int, height: int, argb_pixel: bytes) -> None:
+    def __init__(
+        self, socket_path: Path, width: int, height: int, argb_pixel: bytes, app_id: str | None = None
+    ) -> None:
         self.client = WaylandConnection(socket_path)
         self.wm_base_id = self.client.bind("xdg_wm_base")
         compositor_id = self.client.bind("wl_compositor")
@@ -326,6 +331,9 @@ class WireWindowClient:
         self.toplevel_id = self.client.new_object_id()
         self.seat_id = seat_id
         self.client.send(self.xdg_surface_id, XDG_SURFACE_GET_TOPLEVEL, struct.pack("<I", self.toplevel_id))
+        if app_id is not None:
+            self.client.send(self.toplevel_id, XDG_TOPLEVEL_SET_APP_ID, encoded_string(app_id))
+        self.is_activated = False
         self.client.send(self.surface_id, WL_SURFACE_COMMIT)
         self.constraint_id = 0
         self.constraint_is_active = False
@@ -347,6 +355,15 @@ class WireWindowClient:
                 if then_map_with is not None:
                     self.attach_buffer(*then_map_with)
                     then_map_with = None
+            if object_id == self.toplevel_id and opcode == XDG_TOPLEVEL_CONFIGURE:
+                states_length_in_bytes = struct.unpack_from("<I", arguments, 8)[0]
+                states_count = min(
+                    states_length_in_bytes // WORD_BYTES, max(0, (len(arguments) - 12) // WORD_BYTES)
+                )
+                states = (
+                    struct.unpack_from(f"<{states_count}I", arguments, 12) if states_count else ()
+                )
+                self.is_activated = ACTIVATED_STATE in states
             if object_id == self.toplevel_id and opcode == XDG_TOPLEVEL_CLOSE:
                 self.close_requested = True
             if self.decoration_id and object_id == self.decoration_id and opcode == DECORATION_CONFIGURE:

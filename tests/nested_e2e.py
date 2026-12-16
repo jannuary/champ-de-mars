@@ -188,6 +188,7 @@ CLUTTER_PRIMARY_BUTTON = 1
 CLUTTER_SECONDARY_BUTTON = 3
 KEY_LEFT_SHIFT = 42
 KEY_LEFT_ALT = 56
+KEY_TAB = 15
 KEY_SPACE = 57
 KEY_O = 24
 KEY_S = 31
@@ -2003,6 +2004,8 @@ cycle-windows=@as []
 cycle-windows-backward=@as []
 cycle-group=@as []
 cycle-group-backward=@as []
+switch-applications=@as []
+switch-windows=@as []
 
 [org/gnome/settings-daemon/plugins/media-keys]
 custom-keybindings=['{EDITOR_SHORTCUT_PATH}']
@@ -2069,6 +2072,8 @@ command='{EDITOR_COMMAND}'
                 from app_grid_e2e import run_scenario as scenario_runner
             if "--overview-windows" in sys.argv:
                 from overview_windows_e2e import run_scenario as scenario_runner
+            if "--alt-tab" in sys.argv:
+                from alt_tab_e2e import run_scenario as scenario_runner
             if "--hidpi" in sys.argv:
                 from hidpi_e2e import run_scenario as scenario_runner
             if "--wallpaper" in sys.argv:

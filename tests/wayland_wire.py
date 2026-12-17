@@ -47,6 +47,7 @@ POINTER_CONSTRAINTS_LOCK_POINTER = 1
 POINTER_CONSTRAINT_PERSISTENT_LIFETIME = 2
 POINTER_CONSTRAINT_DESTROY = 0
 POINTER_CONSTRAINT_ACTIVATED = 0
+LOCKED_POINTER_SET_CURSOR_POSITION_HINT = 1
 RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER = 1
 RELATIVE_POINTER_MOTION = 0
 XDG_TOPLEVEL_CLOSE = 1
@@ -403,6 +404,15 @@ class WireWindowClient:
 
     def lock(self) -> None:
         self.constrain(POINTER_CONSTRAINTS_LOCK_POINTER)
+
+    def set_cursor_position_hint(self, x: int, y: int) -> None:
+        self.client.send(
+            self.constraint_id,
+            LOCKED_POINTER_SET_CURSOR_POSITION_HINT,
+            struct.pack("<ii", x * FIXED_POINT_UNITS_PER_PIXEL, y * FIXED_POINT_UNITS_PER_PIXEL),
+        )
+        self.client.send(self.surface_id, WL_SURFACE_COMMIT)
+        self.update()
 
     def release(self) -> None:
         self.client.send(self.constraint_id, POINTER_CONSTRAINT_DESTROY)

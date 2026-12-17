@@ -1,5 +1,4 @@
 use smithay::{
-    backend::renderer::utils::RendererSurfaceStateUserData,
     delegate_pointer_constraints, delegate_relative_pointer,
     desktop::utils::bbox_from_surface_tree,
     input::pointer::PointerHandle,
@@ -7,7 +6,8 @@ use smithay::{
     utils::{Logical, Point, Rectangle},
     wayland::{
         compositor::{
-            RectangleKind, RegionAttributes, TraversalAction, with_surface_tree_downward,
+            RectangleKind, RegionAttributes, SubsurfaceCachedState, get_parent, get_role,
+            with_states,
         },
         pointer_constraints::{
             PointerConstraint, PointerConstraintsHandler, PointerConstraintsState,
@@ -47,14 +47,7 @@ impl PointerConstraintsHandler for Desktop {
         location: Point<f64, Logical>,
     ) {
         if let Some(origin) = self.surface_global_origin(surface) {
-            let target = origin + location;
-            tracing::info!(
-                "cursor position hint {:?} -> warp pointer from {:?} to {:?}",
-                location,
-                pointer.current_location(),
-                target,
-            );
-            pointer.set_location(target);
+            pointer.set_location(origin + location);
         } else {
             tracing::warn!(
                 "cursor position hint {:?} ignored: surface origin unknown",
@@ -66,38 +59,32 @@ impl PointerConstraintsHandler for Desktop {
 
 impl Desktop {
     fn surface_global_origin(&self, target: &WlSurface) -> Option<Point<f64, Logical>> {
+        let mut offset = Point::<i32, Logical>::default();
+        let mut root = target.clone();
+        while let Some(parent) = get_parent(&root) {
+            if get_role(&root) == Some("subsurface") {
+                offset += with_states(&root, |states| {
+                    states
+                        .cached_state
+                        .get::<SubsurfaceCachedState>()
+                        .current()
+                        .location
+                });
+            }
+            root = parent;
+        }
         for window in self.placed_windows() {
-            let root = window.wl_surface()?;
-            let window_location = self.space.element_location(window)?.to_f64();
-            if *root == *target {
-                return Some(window_location);
+            let Some(window_surface) = window.wl_surface() else {
+                continue;
+            };
+            if window_surface.as_ref() != &root {
+                continue;
             }
-            let mut found = None;
-            with_surface_tree_downward(
-                &root,
-                Point::<f64, Logical>::default(),
-                |_, states, offset| {
-                    let view_offset = states
-                        .data_map
-                        .get::<RendererSurfaceStateUserData>()
-                        .and_then(|data| data.lock().ok())
-                        .and_then(|state| state.view())
-                        .map(|view| view.offset.to_f64());
-                    match view_offset {
-                        Some(view_offset) => TraversalAction::DoChildren(*offset + view_offset),
-                        None => TraversalAction::SkipChildren,
-                    }
-                },
-                |surface, _, offset| {
-                    if surface == target {
-                        found = Some(window_location + *offset);
-                    }
-                },
-                |_, _, _| true,
-            );
-            if found.is_some() {
-                return found;
-            }
+            let Some(location) = self.space.element_location(window) else {
+                continue;
+            };
+            let render_location = location - window.geometry().loc;
+            return Some((render_location + offset).to_f64());
         }
         None
     }

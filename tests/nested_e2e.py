@@ -133,6 +133,7 @@ POINTER_LOCK_TEST_DISTANCE_PIXELS = 40
 POINTER_LOCK_RELEASED_TEST_DISTANCE_PIXELS = 20
 POINTER_LOCK_DISTANCE_TOLERANCE_PIXELS = 4
 POINTER_LOCK_COLOR_TOLERANCE = 8
+POINTER_LOCK_HINT_OFFSET_PIXELS = (10, 10)
 INPUT_METHOD_TEXT = "héllo"
 INPUT_METHOD_POPUP_WIDTH = 120
 INPUT_METHOD_POPUP_HEIGHT = 40
@@ -1122,6 +1123,17 @@ def check_pointer_lock(scenario: Scenario) -> None:
     if moved_while_locked or abs(relative_distance - POINTER_LOCK_TEST_DISTANCE_PIXELS) > POINTER_LOCK_DISTANCE_TOLERANCE_PIXELS:
         raise RuntimeError(f"a locked pointer should stay put and report {POINTER_LOCK_TEST_DISTANCE_PIXELS} px of relative motion, but moved {moved_while_locked} times and reported {relative_distance}")
     print(f"ok: a locked pointer stays put and reports {relative_distance} px of relative motion", flush=True)
+    hint_x, hint_y = POINTER_LOCK_HINT_OFFSET_PIXELS
+    window.set_cursor_position_hint(hint_x, hint_y)
+    bounds = bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR)
+    if bounds is None:
+        raise RuntimeError("the pointer lock window vanished before its cursor position hint")
+    hint_global_position = (bounds[0] + hint_x, bounds[1] + hint_y)
+    scenario.wait_until(
+        "a cursor position hint warps the pointer to the hinted place",
+        lambda screen: looks_like_theme_cursor(cursor_crop(screen, hint_global_position)),
+    )
+    print("ok: a cursor position hint warps the pointer to the hinted place", flush=True)
     window.release()
     window.forget_motion()
     move_pointer_in_steps(

@@ -11,7 +11,7 @@ pub struct FrameStats {
     present_intervals: VecDeque<Duration>,
     queue_latencies: VecDeque<Duration>,
     last_presented_at: Option<Instant>,
-    queued_at: Option<Instant>,
+    queued_at: VecDeque<Instant>,
     presented_frames: u64,
 }
 
@@ -21,7 +21,7 @@ impl FrameStats {
     }
 
     pub fn note_queued(&mut self, at: Instant) {
-        self.queued_at = Some(at);
+        push_bounded(&mut self.queued_at, at);
     }
 
     pub fn note_presented(&mut self, output: &str, now: Instant) {
@@ -29,7 +29,7 @@ impl FrameStats {
         if let Some(previous) = self.last_presented_at.replace(now) {
             push_bounded(&mut self.present_intervals, now.duration_since(previous));
         }
-        if let Some(queued_at) = self.queued_at.take() {
+        if let Some(queued_at) = self.queued_at.pop_front() {
             push_bounded(&mut self.queue_latencies, now.duration_since(queued_at));
         }
         if self.present_intervals.len() >= FRAME_STATS_SAMPLES {
@@ -56,7 +56,7 @@ impl FrameStats {
     }
 }
 
-fn push_bounded(samples: &mut VecDeque<Duration>, sample: Duration) {
+fn push_bounded<T>(samples: &mut VecDeque<T>, sample: T) {
     if samples.len() >= FRAME_STATS_SAMPLES {
         samples.pop_front();
     }

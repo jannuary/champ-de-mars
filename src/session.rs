@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     error::Error,
     path::PathBuf,
     rc::Rc,
@@ -74,6 +75,7 @@ const WAYS_TO_PUT_A_FRAME_ON_SCREEN: FrameFlags = FrameFlags::ALLOW_PRIMARY_PLAN
     .union(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY)
     .union(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT)
     .union(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
+const MAX_FRAMES_IN_FLIGHT: usize = 2;
 const ONLY_KEY_PRESSED_ON_SEAT: u32 = 1;
 const NO_KEY_PRESSED_ON_SEAT: u32 = 0;
 
@@ -91,6 +93,11 @@ pub struct SessionBackend {
     session_is_active: bool,
 }
 
+struct FramePresentation {
+    feedback: smithay::desktop::utils::OutputPresentationFeedback,
+    queued_frame_hides_desktop: bool,
+}
+
 struct SessionDisplay {
     name: String,
     crtc: crtc::Handle,
@@ -101,9 +108,9 @@ struct SessionDisplay {
     output: Output,
     needs_redraw: bool,
     page_flip_is_pending: bool,
-    presentation_feedback: Option<smithay::desktop::utils::OutputPresentationFeedback>,
+    frame_is_queued: bool,
+    pending_presentations: VecDeque<FramePresentation>,
     idle_frame_callback_is_scheduled: bool,
-    queued_frame_hides_desktop: bool,
     frame_stats: FrameStats,
     is_powered_off: bool,
     can_vary_its_refresh_rate: bool,
@@ -425,9 +432,9 @@ fn connect_display(
         output,
         needs_redraw: true,
         page_flip_is_pending: false,
-        presentation_feedback: None,
+        frame_is_queued: false,
+        pending_presentations: VecDeque::new(),
         idle_frame_callback_is_scheduled: false,
-        queued_frame_hides_desktop: false,
         frame_stats: FrameStats::default(),
         is_powered_off: false,
         can_vary_its_refresh_rate,
@@ -526,6 +533,8 @@ fn rescan_displays(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut Desktop)
                     Ok(()) => {
                         display.drm_mode = plan.drm_mode;
                         display.page_flip_is_pending = false;
+                        display.frame_is_queued = false;
+                        display.pending_presentations.clear();
                     }
                     Err(mode_error) => {
                         tracing::warn!("failed to change the mode of {}: {mode_error}", plan.name);
@@ -1001,25 +1010,33 @@ fn handle_page_flip(
                 false
             }
         };
-        if let Some(mut feedback) = display.presentation_feedback.take() {
+        let mut presented_frame = display.pending_presentations.pop_front();
+        if let Some(presentation) = presented_frame.as_mut() {
             if submitted {
                 crate::presentation::finish_drm_feedback(
-                    &mut feedback,
+                    &mut presentation.feedback,
                     metadata,
                     display.frame_interval(),
                 );
             } else {
-                feedback.discarded();
+                presentation.feedback.discarded();
             }
         }
-        display.page_flip_is_pending = false;
+        let frame_was_queued = display.frame_is_queued;
+        display.frame_is_queued = false;
+        display.page_flip_is_pending = submitted && frame_was_queued;
+        if !submitted {
+            for mut presentation in display.pending_presentations.drain(..) {
+                presentation.feedback.discarded();
+            }
+        }
         if submitted {
             let output_name = display.name.clone();
             display
                 .frame_stats
                 .note_presented(&output_name, Instant::now());
         }
-        if display.queued_frame_hides_desktop {
+        if presented_frame.is_some_and(|presentation| presentation.queued_frame_hides_desktop) {
             desktop.note_blank_frame_shown(&display.output);
         }
         send_frame_callbacks(desktop, &display.output);
@@ -1073,7 +1090,7 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
             desktop.note_blank_frame_shown(&output);
             continue;
         }
-        if display.page_flip_is_pending {
+        if display.page_flip_is_pending && display.frame_is_queued {
             continue;
         }
         let shows_its_latest_frame = !display.needs_redraw;
@@ -1086,7 +1103,14 @@ fn redraw_when_requested(backend: &Rc<RefCell<SessionBackend>>, desktop: &mut De
         display.needs_redraw = false;
 
         match backend_ref.render_and_queue_frame(display_index, desktop) {
-            Ok(true) => backend_ref.displays[display_index].page_flip_is_pending = true,
+            Ok(true) => {
+                let display = &mut backend_ref.displays[display_index];
+                if display.page_flip_is_pending {
+                    display.frame_is_queued = true;
+                } else {
+                    display.page_flip_is_pending = true;
+                }
+            }
             Ok(false) => {
                 if desktop.session_is_locked() {
                     let output = backend_ref.displays[display_index].output.clone();
@@ -1227,9 +1251,9 @@ impl ReusableDisplay {
             output: self.output.clone(),
             needs_redraw: true,
             page_flip_is_pending: false,
-            presentation_feedback: None,
+            frame_is_queued: false,
+            pending_presentations: VecDeque::new(),
             idle_frame_callback_is_scheduled: false,
-            queued_frame_hides_desktop: false,
             frame_stats: FrameStats::default(),
             is_powered_off: false,
             can_vary_its_refresh_rate,
@@ -1278,7 +1302,8 @@ impl SessionBackend {
         self.session_is_active = false;
         for display in &mut self.displays {
             display.page_flip_is_pending = false;
-            display.presentation_feedback = None;
+            display.frame_is_queued = false;
+            display.pending_presentations.clear();
         }
         self.libinput_context.suspend();
         self.drm_device.pause();
@@ -1340,8 +1365,16 @@ impl SessionBackend {
             .queue_frame(NO_USER_DATA)
             .map_err(|queue_error| format!("{queue_error:?}"))?;
         display.frame_stats.note_render(render_started.elapsed());
-        display.presentation_feedback = Some(feedback);
-        display.queued_frame_hides_desktop = desktop.session_is_locked();
+        if display.pending_presentations.len() >= MAX_FRAMES_IN_FLIGHT {
+            let mut discarded = display.pending_presentations.pop_front();
+            if let Some(presentation) = discarded.as_mut() {
+                presentation.feedback.discarded();
+            }
+        }
+        display.pending_presentations.push_back(FramePresentation {
+            feedback,
+            queued_frame_hides_desktop: desktop.session_is_locked(),
+        });
         Ok(true)
     }
 }

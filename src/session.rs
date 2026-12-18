@@ -1003,6 +1003,13 @@ fn handle_page_flip(
         let Some(display) = flipped_display else {
             return;
         };
+        let flip_time = match &metadata {
+            Some(metadata) => match metadata.time {
+                smithay::backend::drm::DrmEventTime::Monotonic(time) => Some(time),
+                _ => None,
+            },
+            None => None,
+        };
         let submitted = match display.scanout_surface.frame_submitted() {
             Ok(_) => true,
             Err(error) => {
@@ -1034,7 +1041,7 @@ fn handle_page_flip(
             let output_name = display.name.clone();
             display
                 .frame_stats
-                .note_presented(&output_name, Instant::now());
+                .note_presented(&output_name, Instant::now(), flip_time);
         }
         if presented_frame.is_some_and(|presentation| presentation.queued_frame_hides_desktop) {
             desktop.note_blank_frame_shown(&display.output);
@@ -1362,6 +1369,10 @@ impl SessionBackend {
         {
             composited.sync.wait()?;
         }
+        display.frame_stats.note_scanout(!matches!(
+            render_result.primary_element,
+            PrimaryPlaneElement::Swapchain(_)
+        ));
         display.frame_stats.note_queued(Instant::now());
         display
             .scanout_surface

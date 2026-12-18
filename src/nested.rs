@@ -111,7 +111,7 @@ pub fn start(
                         Ok(()) => {
                             crate::presentation::finish_nested_feedback(feedbacks);
                             frame_stats.note_render(render_started.elapsed());
-                            frame_stats.note_presented("nested", Instant::now());
+                            frame_stats.note_presented("nested", Instant::now(), None);
                         }
                         Err(submit_error) => {
                             tracing::warn!("failed to present frame: {submit_error}")

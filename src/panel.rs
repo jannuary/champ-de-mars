@@ -175,6 +175,13 @@ pub fn refresh_panel_styles(desktop: &mut Desktop, renderer: &mut GlesRenderer) 
     if desktop.desktop_is_hidden() || desktop.region_is_frozen() {
         return;
     }
+    if desktop
+        .monitors
+        .iter()
+        .any(|monitor| monitor.active_workspace().is_fullscreen())
+    {
+        return;
+    }
     let now = Instant::now();
     if desktop
         .last_panel_sample

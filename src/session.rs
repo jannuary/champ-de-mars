@@ -1354,6 +1354,7 @@ impl SessionBackend {
         if render_result.is_empty {
             feedback.discarded();
             display.frame_stats.note_render(render_started.elapsed());
+            display.frame_stats.note_empty_render();
             return Ok(false);
         }
         if render_result.needs_sync()

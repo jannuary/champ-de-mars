@@ -3,7 +3,7 @@ use smithay::{
     desktop::utils::bbox_from_surface_tree,
     input::pointer::PointerHandle,
     reexports::wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Scale, Size},
     wayland::{
         compositor::{
             RectangleKind, RegionAttributes, SubsurfaceCachedState, get_parent, get_role,
@@ -47,7 +47,14 @@ impl PointerConstraintsHandler for Desktop {
         location: Point<f64, Logical>,
     ) {
         if let Some(origin) = self.surface_global_origin(surface) {
-            pointer.set_location(origin + location);
+            let target = match self.fullscreen_fill_for_surface(surface) {
+                Some(stretch) => Point::from((
+                    origin.x + location.x * stretch.x,
+                    origin.y + location.y * stretch.y,
+                )),
+                None => origin + location,
+            };
+            pointer.set_location(target);
         } else {
             tracing::warn!(
                 "cursor position hint {:?} ignored: surface origin unknown",
@@ -83,6 +90,13 @@ impl Desktop {
             let Some(location) = self.space.element_location(window) else {
                 continue;
             };
+            if let Some((rect, stretch)) = self.fullscreen_fill(window) {
+                let geometry_loc = window.geometry().loc;
+                return Some(Point::from((
+                    rect.loc.x as f64 + (offset.x - geometry_loc.x) as f64 * stretch.x,
+                    rect.loc.y as f64 + (offset.y - geometry_loc.y) as f64 * stretch.y,
+                )));
+            }
             let render_location = location - window.geometry().loc;
             return Some((render_location + offset).to_f64());
         }
@@ -121,9 +135,17 @@ impl Desktop {
             Locked,
             Confined(Option<Rectangle<i32, Logical>>),
         }
+        let stretch = self.fullscreen_fill_for_surface(&surface);
         let kind = with_pointer_constraint(&surface, &pointer, |constraint| {
             let constraint = constraint.filter(|constraint| constraint.is_active())?;
-            let location_in_surface = (location - surface_origin).to_i32_round();
+            let location_in_surface = match stretch {
+                Some(stretch) => Point::from((
+                    (location.x - surface_origin.x) / stretch.x,
+                    (location.y - surface_origin.y) / stretch.y,
+                ))
+                .to_i32_round(),
+                None => (location - surface_origin).to_i32_round(),
+            };
             let region_holds_pointer = constraint
                 .region()
                 .is_none_or(|region| region.contains(location_in_surface));
@@ -135,7 +157,7 @@ impl Desktop {
                 PointerConstraint::Confined(confined) => ConstraintKind::Confined(
                     confined
                         .region()
-                        .and_then(|region| region_bounds(region, surface_origin)),
+                        .and_then(|region| region_bounds(region, surface_origin, stretch)),
                 ),
             })
         })?;
@@ -147,6 +169,10 @@ impl Desktop {
             ConstraintKind::Confined(None) => {
                 let surface_bounds =
                     bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
+                let surface_bounds = match stretch {
+                    Some(stretch) => scale_rectangle(surface_bounds, surface_origin, stretch),
+                    None => surface_bounds,
+                };
                 Some(PointerConstraintEffect::ConfinedTo(surface_bounds.to_f64()))
             }
         }
@@ -177,14 +203,44 @@ impl Desktop {
 fn region_bounds(
     region: &RegionAttributes,
     surface_origin: Point<f64, Logical>,
+    stretch: Option<Scale<f64>>,
 ) -> Option<Rectangle<i32, Logical>> {
-    region
+    let merged = region
         .rects
         .iter()
         .filter(|(kind, _)| matches!(kind, RectangleKind::Add))
         .map(|(_, rectangle)| *rectangle)
-        .reduce(|first, second| first.merge(second))
-        .map(|bounds| Rectangle::new(bounds.loc + surface_origin.to_i32_round(), bounds.size))
+        .reduce(|first, second| first.merge(second))?;
+    match stretch {
+        Some(stretch) => Some(scale_rectangle(
+            Rectangle::new(merged.loc + surface_origin.to_i32_round(), merged.size),
+            surface_origin,
+            stretch,
+        )),
+        None => Some(Rectangle::new(
+            merged.loc + surface_origin.to_i32_round(),
+            merged.size,
+        )),
+    }
+}
+
+fn scale_rectangle(
+    bounds: Rectangle<i32, Logical>,
+    surface_origin: Point<f64, Logical>,
+    stretch: Scale<f64>,
+) -> Rectangle<i32, Logical> {
+    let relative = bounds.loc - surface_origin.to_i32_round();
+    Rectangle::new(
+        Point::from((
+            surface_origin.x + relative.x as f64 * stretch.x,
+            surface_origin.y + relative.y as f64 * stretch.y,
+        ))
+        .to_i32_round(),
+        Size::from((
+            (bounds.size.w as f64 * stretch.x).round() as i32,
+            (bounds.size.h as f64 * stretch.y).round() as i32,
+        )),
+    )
 }
 
 pub fn clamp_into(

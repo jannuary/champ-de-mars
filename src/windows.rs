@@ -5,9 +5,10 @@ use smithay::{
     input::pointer::MotionEvent,
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Physical, Point, SERIAL_COUNTER, Size},
+    utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale, Size},
     wayland::{
-        compositor::with_states,
+        compositor::{get_parent, with_states},
+        seat::WaylandFocus,
         shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
     },
 };
@@ -17,10 +18,12 @@ use crate::{
     output_scale::tell_window_its_scale,
     state::Desktop,
     tiling::{
-        dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
-        remember_preferred_size, start_spawn_animation,
+        TilingMode, dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
+        remember_preferred_size, start_spawn_animation, tiling_mode,
     },
 };
+
+pub(crate) type PointerMotionFocus = (Option<(WlSurface, Point<f64, Logical>)>, Option<Scale<f64>>);
 
 pub struct WindowAwaitingFirstBuffer {
     pub window: Window,
@@ -340,15 +343,104 @@ impl Desktop {
             .or_else(|| self.surface_under_layers_below_windows(location))
     }
 
+    pub(crate) fn fullscreen_fill(
+        &self,
+        window: &Window,
+    ) -> Option<(Rectangle<i32, Logical>, Scale<f64>)> {
+        if tiling_mode(window) != TilingMode::Fullscreen {
+            return None;
+        }
+        let monitor_index = self.monitor_index_holding(window)?;
+        let rect = self.monitor_areas(monitor_index)?.whole;
+        let geometry = window.geometry();
+        if geometry.size.w <= 0 || geometry.size.h <= 0 || geometry.size == rect.size {
+            return None;
+        }
+        Some((
+            rect,
+            Scale {
+                x: rect.size.w as f64 / geometry.size.w as f64,
+                y: rect.size.h as f64 / geometry.size.h as f64,
+            },
+        ))
+    }
+
+    pub(crate) fn fullscreen_fill_for_surface(&self, surface: &WlSurface) -> Option<Scale<f64>> {
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let window = self.placed_windows().find(|window| {
+            window
+                .wl_surface()
+                .is_some_and(|window_root| window_root.as_ref() == &root)
+        })?;
+        self.fullscreen_fill(window).map(|(_, stretch)| stretch)
+    }
+
+    pub(crate) fn pointer_motion_focus(
+        &self,
+        location: Point<f64, Logical>,
+        under: Option<(WlSurface, Point<f64, Logical>)>,
+    ) -> PointerMotionFocus {
+        let Some((surface, origin)) = under else {
+            return (None, None);
+        };
+        let Some(stretch) = self.fullscreen_fill_for_surface(&surface) else {
+            return (Some((surface, origin)), None);
+        };
+        let in_surface = Point::from((
+            (location.x - origin.x) / stretch.x,
+            (location.y - origin.y) / stretch.y,
+        ));
+        (Some((surface, location - in_surface)), Some(stretch))
+    }
+
     fn window_surface_under(
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let (window, window_location) = self.space.element_under(location)?;
-        let location_in_window = location - window_location.to_f64();
-        let (surface, surface_location) =
-            window.surface_under(location_in_window, WindowSurfaceType::ALL)?;
-        Some((surface, (surface_location + window_location).to_f64()))
+        if let Some((window, window_location)) = self.space.element_under(location) {
+            if let Some((rect, stretch)) = self.fullscreen_fill(window) {
+                let geometry = window.geometry();
+                let point_in_window = Point::from((
+                    geometry.loc.x as f64 + (location.x - rect.loc.x as f64) / stretch.x,
+                    geometry.loc.y as f64 + (location.y - rect.loc.y as f64) / stretch.y,
+                ));
+                let (surface, surface_location) =
+                    window.surface_under(point_in_window, WindowSurfaceType::ALL)?;
+                let origin = Point::from((
+                    rect.loc.x as f64 + (surface_location.x - geometry.loc.x) as f64 * stretch.x,
+                    rect.loc.y as f64 + (surface_location.y - geometry.loc.y) as f64 * stretch.y,
+                ));
+                return Some((surface, origin));
+            }
+            let location_in_window = location - window_location.to_f64();
+            let (surface, surface_location) =
+                window.surface_under(location_in_window, WindowSurfaceType::ALL)?;
+            return Some((surface, (surface_location + window_location).to_f64()));
+        }
+        for window in self.space.elements() {
+            let Some((rect, stretch)) = self.fullscreen_fill(window) else {
+                continue;
+            };
+            if !rect.to_f64().contains(location) {
+                continue;
+            }
+            let geometry = window.geometry();
+            let point_in_window = Point::from((
+                geometry.loc.x as f64 + (location.x - rect.loc.x as f64) / stretch.x,
+                geometry.loc.y as f64 + (location.y - rect.loc.y as f64) / stretch.y,
+            ));
+            let (surface, surface_location) =
+                window.surface_under(point_in_window, WindowSurfaceType::ALL)?;
+            let origin = Point::from((
+                rect.loc.x as f64 + (surface_location.x - geometry.loc.x) as f64 * stretch.x,
+                rect.loc.y as f64 + (surface_location.y - geometry.loc.y) as f64 * stretch.y,
+            ));
+            return Some((surface, origin));
+        }
+        None
     }
 
     pub fn refresh_pointer_focus(&mut self) {
@@ -359,7 +451,8 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: self.start_time.elapsed().as_millis() as u32,
         };
-        pointer.motion(self, self.surface_under(location), &motion_event);
+        let (focus, _) = self.pointer_motion_focus(location, self.surface_under(location));
+        pointer.motion(self, focus, &motion_event);
         pointer.frame(self);
     }
 }

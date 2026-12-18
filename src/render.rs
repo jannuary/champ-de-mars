@@ -45,7 +45,7 @@ use crate::{
     screenshot::{frozen_image_for, selection_element},
     state::Desktop,
     tiling::{
-        SpawnAppearance, closing_appearance, miniature_region, rubber_band_frame,
+        SpawnAppearance, TilingMode, closing_appearance, miniature_region, rubber_band_frame,
         rubber_band_is_moving, spawn_animation_is_running, spawn_appearance, tiling_mode,
     },
     wallpaper::WallpaperFade,
@@ -414,14 +414,20 @@ fn popup_elements(
         .collect()
 }
 
-fn rubber_band_surface_elements(
+type StretchedSurfaceElements = (
+    Vec<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
+    Point<i32, Physical>,
+    Scale<f64>,
+);
+
+fn stretched_surface_elements(
     renderer: &mut GlesRenderer,
     window: &Window,
     surface: &WlSurface,
     frame: Rectangle<i32, Logical>,
     output_origin: Point<i32, Logical>,
     scale: Scale<f64>,
-) -> Vec<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> {
+) -> StretchedSurfaceElements {
     let geometry = window.geometry();
     let stretch = Scale {
         x: frame.size.w as f64 / geometry.size.w.max(1) as f64,
@@ -433,7 +439,7 @@ fn rubber_band_surface_elements(
     ))
     .to_physical(scale)
     .to_i32_round();
-    render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
+    let elements = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
         renderer,
         surface,
         origin,
@@ -443,7 +449,8 @@ fn rubber_band_surface_elements(
     )
     .into_iter()
     .map(|element| RescaleRenderElement::from_element(element, origin, stretch))
-    .collect()
+    .collect();
+    (elements, origin, stretch)
 }
 
 fn center_of(rectangle: Rectangle<f64, Physical>) -> Point<f64, Physical> {
@@ -620,7 +627,7 @@ fn window_elements(
             continue;
         };
         if let Some(frame) = rubber_band_frame(&window) {
-            let rubber_elements = rubber_band_surface_elements(
+            let (rubber_elements, _, _) = stretched_surface_elements(
                 renderer,
                 &window,
                 &surface,
@@ -643,6 +650,27 @@ fn window_elements(
                 rounded_corners,
                 scale,
             ));
+            continue;
+        }
+        if tiling_mode(&window) == TilingMode::Fullscreen
+            && let Some((frame, _)) = desktop.fullscreen_fill(&window)
+        {
+            let (scaled_elements, origin, stretch) = stretched_surface_elements(
+                renderer,
+                &window,
+                &surface,
+                frame,
+                output_geometry.loc,
+                scale,
+            );
+            let popups = popup_elements(&window, renderer, origin, scale);
+            elements.extend(
+                popups
+                    .into_iter()
+                    .map(|element| RescaleRenderElement::from_element(element, origin, stretch))
+                    .map(WorkspaceElement::Rubber),
+            );
+            elements.extend(scaled_elements.into_iter().map(WorkspaceElement::Rubber));
             continue;
         }
         let geometry = window.geometry();

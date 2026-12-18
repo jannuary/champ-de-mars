@@ -11,7 +11,7 @@ use smithay::{
         keyboard::{FilterResult, Keysym, ModifiersState, keysyms},
         pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Scale, Serial},
     wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
 };
 
@@ -554,13 +554,14 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: time_milliseconds,
         };
+        let (motion_focus, stretch) = self.pointer_motion_focus(location, under.clone());
         if !pointer_is_locked {
-            pointer.motion(self, under.clone(), &motion_event);
+            pointer.motion(self, motion_focus, &motion_event);
         }
 
         let relative_motion_event = RelativeMotionEvent {
-            delta,
-            delta_unaccel: delta_unaccelerated,
+            delta: scale_point_by_inverse(delta, stretch),
+            delta_unaccel: scale_point_by_inverse(delta_unaccelerated, stretch),
             utime: time_microseconds,
         };
         pointer.relative_motion(self, under, &relative_motion_event);
@@ -690,12 +691,14 @@ impl Desktop {
                 );
             }
             let under = self.surface_under(location);
+            let (_, stretch) = self.pointer_motion_focus(location, under.clone());
+            let relative_delta = scale_point_by_inverse(delta, stretch);
             pointer.relative_motion(
                 self,
                 under,
                 &RelativeMotionEvent {
-                    delta,
-                    delta_unaccel: delta,
+                    delta: relative_delta,
+                    delta_unaccel: relative_delta,
                     utime: time_microseconds,
                 },
             );
@@ -712,7 +715,8 @@ impl Desktop {
             time: time_milliseconds,
         };
         let under = self.pointer_target_under(location);
-        pointer.motion(self, under, &motion_event);
+        let (motion_focus, _) = self.pointer_motion_focus(location, under);
+        pointer.motion(self, motion_focus, &motion_event);
         pointer.frame(self);
         self.follow_pointer_motion(location);
         if location != previous_host_location.unwrap_or(location) {
@@ -962,6 +966,16 @@ impl Desktop {
             .iter()
             .filter_map(|monitor| self.space.output_geometry(&monitor.output))
             .reduce(|bounds, geometry| bounds.merge(geometry))
+    }
+}
+
+fn scale_point_by_inverse(
+    point: Point<f64, Logical>,
+    stretch: Option<Scale<f64>>,
+) -> Point<f64, Logical> {
+    match stretch {
+        Some(stretch) => (point.x / stretch.x, point.y / stretch.y).into(),
+        None => point,
     }
 }
 

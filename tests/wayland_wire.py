@@ -53,6 +53,7 @@ RELATIVE_POINTER_MOTION = 0
 XDG_TOPLEVEL_CLOSE = 1
 XDG_TOPLEVEL_CONFIGURE = 0
 XDG_TOPLEVEL_SET_APP_ID = 3
+XDG_TOPLEVEL_SET_FULLSCREEN = 11
 ACTIVATED_STATE = 4
 DECORATION_MANAGER_INTERFACE = "zxdg_decoration_manager_v1"
 DECORATION_MANAGER_GET_TOPLEVEL_DECORATION = 1
@@ -339,6 +340,7 @@ class WireWindowClient:
         self.constraint_id = 0
         self.constraint_is_active = False
         self.pointer_motion_count = 0
+        self.last_pointer_position = None
         self.relative_motion = (0.0, 0.0)
         self.close_requested = False
         self.decoration_id = 0
@@ -377,6 +379,11 @@ class WireWindowClient:
                 self.constraint_is_active = False
             if object_id == self.pointer_id and opcode == WL_POINTER_MOTION:
                 self.pointer_motion_count += 1
+                _time, motion_x, motion_y = struct.unpack_from("<Iii", arguments, 0)
+                self.last_pointer_position = (
+                    motion_x / FIXED_POINT_UNITS_PER_PIXEL,
+                    motion_y / FIXED_POINT_UNITS_PER_PIXEL,
+                )
             if object_id == self.relative_pointer_id and opcode == RELATIVE_POINTER_MOTION:
                 delta_x, delta_y = struct.unpack_from("<ii", arguments, 8)
                 self.relative_motion = (
@@ -422,9 +429,14 @@ class WireWindowClient:
     def update(self) -> None:
         self.handle_events(self.client.round_trip())
 
+    def fullscreen(self) -> None:
+        self.client.send(self.toplevel_id, XDG_TOPLEVEL_SET_FULLSCREEN, struct.pack("<I", NO_OBJECT))
+        self.update()
+
     def forget_motion(self) -> None:
         self.update()
         self.pointer_motion_count = 0
+        self.last_pointer_position = None
         self.relative_motion = (0.0, 0.0)
 
     def ask_for_server_side_decorations(self) -> None:

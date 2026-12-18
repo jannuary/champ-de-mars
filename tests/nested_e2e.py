@@ -134,6 +134,9 @@ POINTER_LOCK_RELEASED_TEST_DISTANCE_PIXELS = 20
 POINTER_LOCK_DISTANCE_TOLERANCE_PIXELS = 4
 POINTER_LOCK_COLOR_TOLERANCE = 8
 POINTER_LOCK_HINT_OFFSET_PIXELS = (10, 10)
+FULLSCREEN_SCALING_WINDOW_SIZE = 200
+FULLSCREEN_SCALING_POINTER_TOLERANCE_PIXELS = 8.0
+FULLSCREEN_SCALING_POINTER_MOVE_PIXELS = 40
 INPUT_METHOD_TEXT = "héllo"
 INPUT_METHOD_POPUP_WIDTH = 120
 INPUT_METHOD_POPUP_HEIGHT = 40
@@ -1151,6 +1154,44 @@ def check_pointer_lock(scenario: Scenario) -> None:
     )
 
 
+def check_fullscreen_scaling(scenario: Scenario) -> None:
+    window = WireWindowClient(
+        compositor_socket_path(),
+        FULLSCREEN_SCALING_WINDOW_SIZE,
+        FULLSCREEN_SCALING_WINDOW_SIZE,
+        POINTER_LOCK_WINDOW_ARGB,
+    )
+    scenario.wait_until(
+        "a fullscreen scaling window opens",
+        lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is not None,
+    )
+    window.fullscreen()
+    scenario.wait_until(
+        "a fullscreen window that keeps its size fills the monitor",
+        lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) == LEFT_MONITOR,
+    )
+    move_pointer(LEFT_MONITOR_CENTER)
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    window.forget_motion()
+    target = (LEFT_MONITOR_CENTER[0] + FULLSCREEN_SCALING_POINTER_MOVE_PIXELS, LEFT_MONITOR_CENTER[1])
+    move_pointer_in_steps(LEFT_MONITOR_CENTER, target)
+    window.update()
+    expected_position = (
+        target[0] * FULLSCREEN_SCALING_WINDOW_SIZE / MONITOR_WIDTH,
+        target[1] * FULLSCREEN_SCALING_WINDOW_SIZE / HOST_HEIGHT,
+    )
+    position = window.last_pointer_position
+    if position is None or abs(position[0] - expected_position[0]) > FULLSCREEN_SCALING_POINTER_TOLERANCE_PIXELS or abs(position[1] - expected_position[1]) > FULLSCREEN_SCALING_POINTER_TOLERANCE_PIXELS:
+        raise RuntimeError(f"pointer over a scaled fullscreen window should report {expected_position} in surface coordinates, but reported {position}")
+    print(f"ok: pointer over a scaled fullscreen window reports {position} in surface coordinates", flush=True)
+    window.close()
+    scenario.wait_until(
+        "the fullscreen scaling window closes",
+        lambda screen: bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR) is None,
+    )
+
+
 def open_wire_window(scenario: Scenario, description: str) -> tuple[WireWindowClient, tuple[int, int]]:
     window = WireWindowClient(
         compositor_socket_path(), POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_SIZE, POINTER_LOCK_WINDOW_ARGB
@@ -1860,6 +1901,7 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
     check_typing_survives_a_super_chord()
     check_input_method(scenario)
     check_pointer_lock(scenario)
+    check_fullscreen_scaling(scenario)
     check_client_side_decorations(scenario)
     check_shortcut_inhibition(scenario)
     check_clipboard_manager_access()

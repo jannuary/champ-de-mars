@@ -45,6 +45,7 @@ mod restart;
 mod rounded;
 mod screencopy;
 mod screenshot;
+mod service_channel;
 mod session;
 mod session_lock;
 mod state;
@@ -213,6 +214,9 @@ fn run_compositor(launch_options: LaunchOptions) -> Result<(), Box<dyn Error>> {
     dbus_idle_inhibit::listen_for_apps_inhibiting_idle_over_dbus(&loop_handle);
     panel_requests::listen_for_panel_requests(&loop_handle, &desktop);
     gnome_display_settings::serve_gnome_display_settings(&loop_handle, &mut desktop);
+    if let Some(service_channel_socket) = desktop.runtime_state_path("service-channel") {
+        service_channel::serve_wayland_connections(&loop_handle, service_channel_socket);
+    }
     input_settings::watch_input_settings(&loop_handle);
     idle::watch_for_idle_and_dead_lockers(&loop_handle);
     logind::watch_logind(&loop_handle, &mut desktop);

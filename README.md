@@ -89,7 +89,7 @@ Past that, the least recently used window becomes a miniature: a live thumbnail 
 
 ## GNOME integration
 
-The session stands in for GNOME: it identifies as GNOME and activates `graphical-session.target`, so the portal uses its GNOME backends and apps follow your GNOME font, window buttons and dark style.
+The session stands in for GNOME: it identifies as GNOME and activates `graphical-session.target`, so the portal uses its GNOME backends and apps follow your GNOME font, window buttons and dark style. It answers Mutter's service channel so the GNOME portal backend can open its dialogs on this compositor, and prefers wlroots' backend for screen sharing, which the GNOME backend can only do through Mutter itself.
 
 The wallpaper is your GNOME one, always zoomed. JPEG, PNG and WebP are decoded directly; other formats, such as Fedora's JPEG XL default, go through glycin and need `gjs`. `.xml` slideshows give a plain background. Changing the picture in GNOME Settings, or switching between light and dark style, crossfades to the new one over 500 ms. The cursor theme and size come from `XCURSOR_THEME`/`XCURSOR_SIZE` or GNOME, and are passed to launched apps. These are read at startup.
 

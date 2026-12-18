@@ -178,7 +178,13 @@ fn compositor_action_for_keysym(
 
 impl Desktop {
     pub fn process_input_event<Backend: InputBackend>(&mut self, event: InputEvent<Backend>) {
-        self.redraw_requested = true;
+        let is_pointer_motion = matches!(
+            event,
+            InputEvent::PointerMotion { .. } | InputEvent::PointerMotionAbsolute { .. }
+        );
+        if !is_pointer_motion {
+            self.redraw_requested = true;
+        }
         let comes_from_the_user = !matches!(
             event,
             InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
@@ -519,6 +525,9 @@ impl Desktop {
             None => self.keep_pointer_on_a_monitor(previous_location + delta),
         };
         let pointer_is_locked = matches!(constraint, Some(PointerConstraintEffect::Locked));
+        if !pointer_is_locked {
+            self.redraw_requested = true;
+        }
         let location_delta = location - previous_location;
         if delta.x.abs() > 75.0
             || delta.y.abs() > 75.0
@@ -706,6 +715,7 @@ impl Desktop {
             return;
         }
 
+        self.redraw_requested = true;
         if self.dashboard_drag_is_active {
             self.tell_dash_pointer(location, false);
         }

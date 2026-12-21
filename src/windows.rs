@@ -19,7 +19,8 @@ use crate::{
     state::Desktop,
     tiling::{
         TilingMode, dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
-        remember_preferred_size, start_spawn_animation, tiling_mode,
+        remember_preferred_size, rubber_band_is_moving, spawn_animation_is_running,
+        start_spawn_animation, tiling_mode,
     },
 };
 
@@ -363,6 +364,39 @@ impl Desktop {
                 y: rect.size.h as f64 / geometry.size.h as f64,
             },
         ))
+    }
+
+    /// True when the topmost window on this output's active workspace is fullscreen and its
+    /// rendered geometry covers the whole output (natively or via the fill stretch), with no
+    /// monitor transition animations in progress. Everything below such a window is invisible,
+    /// so renderers may cull it, and Smithay can give the window a clear shot at direct
+    /// scan-out on the primary plane.
+    pub(crate) fn fullscreen_window_covers_output(&self, output: &Output) -> bool {
+        let Some(monitor) = self
+            .monitors
+            .iter()
+            .find(|monitor| monitor.output == *output)
+        else {
+            return false;
+        };
+        if monitor.workspace_slide.is_some() || monitor.window_swap_animation.is_some() {
+            return false;
+        }
+        let Some(window) = monitor.active_workspace().windows_bottom_to_top.last() else {
+            return false;
+        };
+        if tiling_mode(window) != TilingMode::Fullscreen
+            || spawn_animation_is_running(window)
+            || rubber_band_is_moving(window)
+        {
+            return false;
+        }
+        if self.fullscreen_fill(window).is_some() {
+            return true; // fill-stretched over the whole monitor rect
+        }
+        self.monitor_index_holding(window)
+            .and_then(|monitor_index| self.monitor_areas(monitor_index))
+            .is_some_and(|areas| window.geometry().size == areas.whole.size)
     }
 
     pub(crate) fn fullscreen_fill_for_surface(&self, surface: &WlSurface) -> Option<Scale<f64>> {

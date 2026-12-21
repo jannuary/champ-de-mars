@@ -1351,7 +1351,7 @@ impl SessionBackend {
             .render_frame(
                 &mut self.renderer,
                 &elements_front_to_back,
-                clear_color(desktop),
+                clear_color(desktop, &display.output),
                 WAYS_TO_PUT_A_FRAME_ON_SCREEN,
             )
             .map_err(|render_error| format!("{render_error:?}"))?;

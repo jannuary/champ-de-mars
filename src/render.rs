@@ -1234,9 +1234,13 @@ fn without_panel_pieces_unless(
         .collect()
 }
 
-pub fn clear_color(desktop: &Desktop) -> [f32; 4] {
+pub fn clear_color(desktop: &Desktop, output: &Output) -> [f32; 4] {
     match desktop.desktop_is_hidden() {
         true => HIDDEN_DESKTOP_COLOR,
+        // A covering fullscreen window hides everything below it, so render it over black:
+        // identical pixels when composited, and it lets Smithay assign the window to the
+        // primary plane (direct scan-out) without an opaque region from the client.
+        false if desktop.fullscreen_window_covers_output(output) => HIDDEN_DESKTOP_COLOR,
         false => BACKGROUND_COLOR,
     }
 }
@@ -1511,6 +1515,7 @@ pub fn desktop_elements(
     remember_contents_of_windows_on(desktop, output, renderer);
     let cursor_elements = cursor_elements(desktop, output, renderer);
     let foreground = foreground_program(desktop, renderer);
+    let fullscreen_covers_output = desktop.fullscreen_window_covers_output(output);
     let layers_above_list = without_the_dash(without_panel_pieces_unless(
         layers_above_windows(output, top_layer_is_shown(desktop, output)),
         include_panel_pieces,
@@ -1524,13 +1529,16 @@ pub fn desktop_elements(
     );
     let layers_below_list =
         without_panel_pieces_unless(layers_below_windows(output), include_panel_pieces);
-    let layers_below = layer_elements(
-        desktop,
-        output,
-        renderer,
-        layers_below_list,
-        foreground.as_ref(),
-    );
+    let layers_below = match fullscreen_covers_output {
+        true => Vec::new(),
+        false => layer_elements(
+            desktop,
+            output,
+            renderer,
+            layers_below_list,
+            foreground.as_ref(),
+        ),
+    };
     let rounded_corners = rounded_corners_program(desktop, renderer);
     desktop
         .closing_windows
@@ -1702,8 +1710,10 @@ pub fn desktop_elements(
             monitor.window_swap_animation = None;
         }
     }
-    let wallpaper =
-        wallpaper_elements(desktop, output, renderer).map_err(DamageError::Rendering)?;
+    let wallpaper = match fullscreen_covers_output {
+        true => Vec::new(),
+        false => wallpaper_elements(desktop, output, renderer).map_err(DamageError::Rendering)?,
+    };
 
     Ok(selection_element(desktop, output)
         .map(DesktopElement::Solid)
@@ -1773,8 +1783,15 @@ pub fn render_monitors_side_by_side<'tracker>(
         framebuffer,
         buffer_age,
         &elements_front_to_back,
-        clear_color(desktop),
+        base_clear_color(desktop),
     )
+}
+
+fn base_clear_color(desktop: &Desktop) -> [f32; 4] {
+    match desktop.desktop_is_hidden() {
+        true => HIDDEN_DESKTOP_COLOR,
+        false => BACKGROUND_COLOR,
+    }
 }
 
 fn send_frame_callbacks_to_lock_surface(desktop: &Desktop, output: &Output) {

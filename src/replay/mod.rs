@@ -400,7 +400,7 @@ impl ReplayBuffer {
                 &mut framebuffer,
                 buffer_age,
                 &elements,
-                clear_color(desktop),
+                clear_color(desktop, &self.output),
             )
             .map_err(|error| describe(&error))?;
         let screen_changed = rendered.damage.is_some();

@@ -49,7 +49,7 @@ use crate::{
         rubber_band_is_moving, spawn_animation_is_running, spawn_appearance, tiling_mode,
     },
     wallpaper::WallpaperFade,
-    workspaces::WorkspaceSlide,
+    workspaces::{WindowSwapAnimation, WorkspaceSlide},
 };
 
 pub const BACKGROUND_COLOR: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
@@ -1561,17 +1561,35 @@ pub fn desktop_elements(
     let physical_width = output_geometry.size.w as f64 * output_scale(output).x;
     let incoming_offset = (direction as f64 * physical_width * (1.0 - eased)).round() as i32;
     let outgoing_offset = (-direction as f64 * physical_width * eased).round() as i32;
+    let gliding_animations: Vec<&WindowSwapAnimation> = desktop
+        .monitors
+        .iter()
+        .filter_map(|monitor| monitor.window_swap_animation.as_ref())
+        .filter(|animation| !animation.is_finished())
+        .collect();
     let current_windows: Vec<_> = desktop
         .space
         .elements()
         .rev()
-        .filter(|window| desktop.space.outputs_for_element(window).contains(output))
+        .filter(|window| {
+            desktop.space.outputs_for_element(window).contains(output)
+                || gliding_animations.iter().any(|animation| {
+                    animation
+                        .cross_monitor_start(window)
+                        .is_some_and(|start| output_geometry.to_f64().contains(start.to_f64()))
+                })
+        })
         .filter_map(|window| {
             desktop.space.element_location(window).map(|location| {
-                let location = monitor
-                    .and_then(|monitor| monitor.window_swap_animation.as_ref())
-                    .filter(|_| desktop.dragged_window.as_ref() != Some(window))
-                    .map_or(location, |animation| animation.position(window, location));
+                let gliding = gliding_animations
+                    .iter()
+                    .find_map(|animation| animation.cross_monitor_position(window, location));
+                let location = gliding.unwrap_or_else(|| {
+                    monitor
+                        .and_then(|monitor| monitor.window_swap_animation.as_ref())
+                        .filter(|_| desktop.dragged_window.as_ref() != Some(window))
+                        .map_or(location, |animation| animation.position(window, location))
+                });
                 let location = monitor
                     .and_then(|monitor| monitor.drag_preview.as_ref())
                     .filter(|preview| preview.dragged_window != *window)

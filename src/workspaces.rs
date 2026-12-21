@@ -18,17 +18,19 @@ use crate::{
 const FIRST_MONITOR_INDEX: usize = 0;
 pub const WORKSPACE_SLIDE_DURATION: Duration = Duration::from_millis(250);
 const WINDOW_SWAP_DURATION: Duration = Duration::from_millis(700);
+const CROSS_MONITOR_GLIDE_DURATION: Duration = Duration::from_millis(400);
 const WINDOW_SWAP_FREQUENCY_PER_SECOND: f64 = 3.0;
 const WINDOW_SWAP_DAMPING_RATIO: f64 = 0.65;
 const RETURN_TO_MOSAIC_DURATION: Duration = Duration::from_millis(1200);
 const RETURN_TO_MOSAIC_FREQUENCY_PER_SECOND: f64 = 2.2;
 const RETURN_TO_MOSAIC_DAMPING_RATIO: f64 = 0.6;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum GlidePace {
     Swap,
     AlongsideOpeningWindow,
     ReturningToMosaic,
+    AcrossMonitors,
 }
 
 impl GlidePace {
@@ -37,6 +39,7 @@ impl GlidePace {
             GlidePace::Swap => WINDOW_SWAP_DURATION,
             GlidePace::AlongsideOpeningWindow => SPAWN_ANIMATION_DURATION,
             GlidePace::ReturningToMosaic => RETURN_TO_MOSAIC_DURATION,
+            GlidePace::AcrossMonitors => CROSS_MONITOR_GLIDE_DURATION,
         }
     }
 }
@@ -45,7 +48,7 @@ pub struct WindowSwapAnimation {
     pub started_at: Instant,
     pub starting_positions: Vec<(Window, Point<i32, Logical>)>,
     pace: GlidePace,
-    springing_window: Option<Window>,
+    window_paces: Vec<(Window, GlidePace)>,
 }
 
 impl WindowSwapAnimation {
@@ -54,7 +57,16 @@ impl WindowSwapAnimation {
             started_at: Instant::now(),
             starting_positions,
             pace: GlidePace::Swap,
-            springing_window: None,
+            window_paces: Vec::new(),
+        }
+    }
+
+    pub fn across_monitors(starting_positions: Vec<(Window, Point<i32, Logical>)>) -> Self {
+        Self {
+            started_at: Instant::now(),
+            starting_positions,
+            pace: GlidePace::AcrossMonitors,
+            window_paces: Vec::new(),
         }
     }
 
@@ -66,7 +78,7 @@ impl WindowSwapAnimation {
             started_at: Instant::now() + start_delay,
             starting_positions,
             pace: GlidePace::AlongsideOpeningWindow,
-            springing_window: None,
+            window_paces: Vec::new(),
         }
     }
 
@@ -75,30 +87,59 @@ impl WindowSwapAnimation {
             started_at: Instant::now(),
             starting_positions,
             pace: GlidePace::ReturningToMosaic,
-            springing_window: None,
+            window_paces: Vec::new(),
         }
     }
 
     pub fn spring_window_in(&mut self, window: &Window, starting_location: Point<i32, Logical>) {
         self.starting_positions
             .push((window.clone(), starting_location));
-        self.springing_window = Some(window.clone());
+        self.window_paces
+            .push((window.clone(), GlidePace::ReturningToMosaic));
+    }
+
+    pub fn glide_window_in_from_another_monitor(
+        &mut self,
+        window: &Window,
+        starting_location: Point<i32, Logical>,
+    ) {
+        self.starting_positions
+            .push((window.clone(), starting_location));
+        self.window_paces
+            .push((window.clone(), GlidePace::AcrossMonitors));
+    }
+
+    pub fn cross_monitor_start(&self, window: &Window) -> Option<Point<i32, Logical>> {
+        if self.is_finished() || self.pace_for(window) != GlidePace::AcrossMonitors {
+            return None;
+        }
+        self.starting_positions
+            .iter()
+            .find(|(candidate, _)| candidate == window)
+            .map(|(_, start)| *start)
+    }
+
+    pub fn cross_monitor_position(
+        &self,
+        window: &Window,
+        destination: Point<i32, Logical>,
+    ) -> Option<Point<i32, Logical>> {
+        self.cross_monitor_start(window)
+            .map(|_| self.position(window, destination))
     }
 
     fn duration(&self) -> Duration {
-        if self.springing_window.is_none() {
-            return self.pace.duration();
-        }
-        self.pace
-            .duration()
-            .max(GlidePace::ReturningToMosaic.duration())
+        self.window_paces
+            .iter()
+            .map(|(_, pace)| pace.duration())
+            .fold(self.pace.duration(), |longest, pace| longest.max(pace))
     }
 
     fn pace_for(&self, window: &Window) -> GlidePace {
-        match self.springing_window.as_ref() == Some(window) {
-            true => GlidePace::ReturningToMosaic,
-            false => self.pace,
-        }
+        self.window_paces
+            .iter()
+            .find(|(paced_window, _)| paced_window == window)
+            .map_or(self.pace, |(_, pace)| *pace)
     }
 
     fn eased_progress(&self, pace: GlidePace) -> f64 {
@@ -119,6 +160,9 @@ impl WindowSwapAnimation {
                 RETURN_TO_MOSAIC_FREQUENCY_PER_SECOND,
                 RETURN_TO_MOSAIC_DAMPING_RATIO,
             ),
+            GlidePace::AcrossMonitors if progress >= 1.0 => 1.0,
+            GlidePace::AcrossMonitors if progress < 0.5 => 4.0 * progress * progress * progress,
+            GlidePace::AcrossMonitors => 1.0 - (-2.0 * progress + 2.0).powi(3) / 2.0,
         }
     }
 
@@ -683,11 +727,38 @@ impl Desktop {
         source_index: usize,
         target_index: usize,
     ) {
+        let starting_location = self.space.element_location(window);
         self.space.unmap_elem(window);
         self.monitors[source_index].forget_window(window);
         set_tiling_mode(window, TilingMode::Mosaic);
+        let shown_before = self.shown_window_positions(source_index, window);
         self.retile_monitor(source_index);
+        self.glide_aside_from_shown_positions(source_index, shown_before, Duration::ZERO);
         self.place_window_on_monitor(window.clone(), target_index);
+        if let Some(starting_location) = starting_location
+            && self.monitors[target_index].workspace_slide.is_none()
+            && self.monitors[target_index]
+                .active_workspace()
+                .holds_window(window)
+        {
+            self.glide_window_in_from_another_monitor(target_index, window, starting_location);
+        }
+    }
+
+    fn glide_window_in_from_another_monitor(
+        &mut self,
+        monitor_index: usize,
+        window: &Window,
+        starting_location: Point<i32, Logical>,
+    ) {
+        let monitor = &mut self.monitors[monitor_index];
+        let mut animation = match monitor.window_swap_animation.take() {
+            Some(running) if !running.is_finished() => running,
+            _ => WindowSwapAnimation::across_monitors(Vec::new()),
+        };
+        animation.glide_window_in_from_another_monitor(window, starting_location);
+        monitor.window_swap_animation = Some(animation);
+        self.redraw_requested = true;
     }
 
     pub fn move_window_to_workspace_on(

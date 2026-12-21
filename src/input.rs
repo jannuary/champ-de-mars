@@ -575,7 +575,7 @@ impl Desktop {
         };
         pointer.relative_motion(self, under, &relative_motion_event);
         pointer.frame(self);
-        self.follow_pointer_motion(location);
+        self.follow_pointer_motion(location, constraint.is_some());
         if location != previous_location {
             self.record_pointer_movement(location);
         }
@@ -601,7 +601,7 @@ impl Desktop {
         self.surface_under(location)
     }
 
-    fn follow_pointer_motion(&mut self, location: Point<f64, Logical>) {
+    fn follow_pointer_motion(&mut self, location: Point<f64, Logical>, pointer_is_captured: bool) {
         self.refresh_pointer_constraint();
         self.apply_window_resize();
         if self.is_selecting_region() {
@@ -611,7 +611,7 @@ impl Desktop {
         match self.capture_picker_open {
             true => self.follow_pointer_in_capture_overlay(location),
             false => {
-                self.check_hot_spots(location);
+                self.check_hot_spots(location, pointer_is_captured);
                 self.follow_pointer_in_overview(location);
                 self.follow_pointer_in_switcher(location);
                 self.update_miniature_hover(location);
@@ -728,7 +728,7 @@ impl Desktop {
         let (motion_focus, _) = self.pointer_motion_focus(location, under);
         pointer.motion(self, motion_focus, &motion_event);
         pointer.frame(self);
-        self.follow_pointer_motion(location);
+        self.follow_pointer_motion(location, constraint.is_some());
         if location != previous_host_location.unwrap_or(location) {
             self.record_pointer_movement(location);
         }

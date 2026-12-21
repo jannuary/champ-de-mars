@@ -133,7 +133,14 @@ impl Desktop {
         elapsed > 0.0 && downwards >= HOT_SLAM_DISTANCE && downwards / elapsed >= HOT_SLAM_SPEED
     }
 
-    pub fn check_hot_spots(&mut self, location: Point<f64, Logical>) {
+    pub fn check_hot_spots(&mut self, location: Point<f64, Logical>, pointer_is_captured: bool) {
+        if pointer_is_captured {
+            // A pointer constraint holds the mouse (a game's mouse-look): in-game
+            // movement must not trigger hot spots, and a corner position reached
+            // under the constraint must not fire when the game releases it.
+            self.hot_spots_are_armed = false;
+            return;
+        }
         let slammed = self.pointer_is_slamming(std::time::Instant::now(), location);
         let Some(monitor_index) = self.monitor_index_at(location) else {
             return;

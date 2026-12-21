@@ -44,7 +44,7 @@ struct ReadSlot;
 impl ReadSlot {
     fn acquire() -> Option<Arc<Self>> {
         PENDING_READS
-            .fetch_update(Relaxed, Relaxed, |count| {
+            .try_update(Relaxed, Relaxed, |count| {
                 (count < MAX_PENDING_READS).then_some(count + 1)
             })
             .ok()?;

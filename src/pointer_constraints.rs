@@ -125,9 +125,17 @@ impl Desktop {
             };
             match (constraint.is_active(), constraint_applies) {
                 (false, true) => {
-                    tracing::info!(
-                        "activating a pointer constraint for the keyboard-focused client"
-                    );
+                    let details = match &*constraint {
+                        PointerConstraint::Locked(locked) => format!(
+                            "locked, region={:?}",
+                            locked.region().map(|region| region.rects.clone())
+                        ),
+                        PointerConstraint::Confined(confined) => format!(
+                            "confined, region={:?}",
+                            confined.region().map(|region| region.rects.clone())
+                        ),
+                    };
+                    tracing::info!("activating a pointer constraint: {details}");
                     constraint.activate();
                 }
                 (true, false) => {
@@ -167,7 +175,20 @@ impl Desktop {
         match kind {
             ConstraintKind::Locked => Some(PointerConstraintEffect::Locked),
             ConstraintKind::Confined(Some(bounds)) => {
-                Some(PointerConstraintEffect::ConfinedTo(bounds.to_f64()))
+                // A region may legally extend past the client's own window (X11
+                // confine rectangles are translated by Xwayland); the pointer
+                // should still never leave the window it belongs to.
+                let surface_bounds =
+                    bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
+                let surface_bounds = match stretch {
+                    Some(stretch) => scale_rectangle(surface_bounds, surface_origin, stretch),
+                    None => surface_bounds,
+                };
+                let bounds = bounds
+                    .to_f64()
+                    .intersection(surface_bounds.to_f64())
+                    .unwrap_or_else(|| bounds.to_f64());
+                Some(PointerConstraintEffect::ConfinedTo(bounds))
             }
             ConstraintKind::Confined(None) => {
                 let surface_bounds =
@@ -214,6 +235,34 @@ impl Desktop {
                 ),
             })
         })
+    }
+
+    /// The surface whose active pointer constraint holds the pointer at `location`,
+    /// with its global origin — used to keep pointer focus on the constrained client
+    /// even when the clamped position sits under some other surface.
+    pub fn constrained_surface_focus(
+        &self,
+        location: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let pointer = self.pointer.clone();
+        let (surface, surface_origin) = self.surface_under(location)?;
+        let is_active_on = |candidate: &WlSurface| {
+            with_pointer_constraint(candidate, &pointer, |constraint| {
+                constraint.is_some_and(|constraint| constraint.is_active())
+            })
+        };
+        if is_active_on(&surface) {
+            return Some((surface, surface_origin));
+        }
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        if root != surface && is_active_on(&root) {
+            let root_origin = self.surface_global_origin(&root)?;
+            return Some((root, root_origin));
+        }
+        None
     }
 
     fn pointer_constraint_applies_to(

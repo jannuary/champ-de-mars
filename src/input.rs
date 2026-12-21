@@ -563,7 +563,25 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: time_milliseconds,
         };
-        let (motion_focus, stretch) = self.pointer_motion_focus(location, under.clone());
+        // A confined pointer belongs to its client: the clamped position may sit
+        // under a layer (the panel) or outside the game's window entirely — hold
+        // the pointer focus on the constrained surface instead of handing it over.
+        let (motion_focus, stretch) = match &constraint {
+            Some(PointerConstraintEffect::ConfinedTo(_)) => {
+                match self.constrained_surface_focus(location) {
+                    Some((surface, origin)) => {
+                        let stretch = self.fullscreen_fill_for_surface(&surface);
+                        (Some((surface, origin)), stretch)
+                    }
+                    None => self.pointer_motion_focus(location, under.clone()),
+                }
+            }
+            _ => self.pointer_motion_focus(location, under.clone()),
+        };
+        let relative_under = match &constraint {
+            Some(PointerConstraintEffect::ConfinedTo(_)) => motion_focus.clone().or(under),
+            _ => under,
+        };
         if !pointer_is_locked {
             pointer.motion(self, motion_focus, &motion_event);
         }
@@ -573,7 +591,7 @@ impl Desktop {
             delta_unaccel: scale_point_by_inverse(delta_unaccelerated, stretch),
             utime: time_microseconds,
         };
-        pointer.relative_motion(self, under, &relative_motion_event);
+        pointer.relative_motion(self, relative_under, &relative_motion_event);
         pointer.frame(self);
         self.follow_pointer_motion(location, constraint.is_some());
         if location != previous_location {
@@ -725,7 +743,15 @@ impl Desktop {
             time: time_milliseconds,
         };
         let under = self.pointer_target_under(location);
-        let (motion_focus, _) = self.pointer_motion_focus(location, under);
+        let (motion_focus, _) = match &constraint {
+            Some(PointerConstraintEffect::ConfinedTo(_)) => {
+                match self.constrained_surface_focus(location) {
+                    Some((surface, origin)) => (Some((surface, origin)), None),
+                    None => self.pointer_motion_focus(location, under),
+                }
+            }
+            _ => self.pointer_motion_focus(location, under),
+        };
         pointer.motion(self, motion_focus, &motion_event);
         pointer.frame(self);
         self.follow_pointer_motion(location, constraint.is_some());

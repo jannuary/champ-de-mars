@@ -112,14 +112,30 @@ impl Desktop {
         let Some(surface) = pointer.current_focus() else {
             return;
         };
-        let constraint_applies = self.pointer_constraint_applies_to(&surface, keyboard_focus);
-        with_pointer_constraint(&surface, &pointer, |constraint| {
+        // Constraints attach to a surface of the client's tree (usually the toplevel);
+        // the pointer may currently sit over a child surface of the same window.
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let constraint_applies = self.pointer_constraint_applies_to(&root, keyboard_focus);
+        with_pointer_constraint(&root, &pointer, |constraint| {
             let Some(constraint) = constraint else {
                 return;
             };
             match (constraint.is_active(), constraint_applies) {
-                (false, true) => constraint.activate(),
-                (true, false) => constraint.deactivate(),
+                (false, true) => {
+                    tracing::info!(
+                        "activating a pointer constraint for the keyboard-focused client"
+                    );
+                    constraint.activate();
+                }
+                (true, false) => {
+                    tracing::info!(
+                        "deactivating a pointer constraint: the keyboard focus left the constrained client"
+                    );
+                    constraint.deactivate();
+                }
                 _ => {}
             }
         });
@@ -131,12 +147,49 @@ impl Desktop {
     ) -> Option<PointerConstraintEffect> {
         let pointer = self.pointer.clone();
         let (surface, surface_origin) = self.surface_under(location)?;
-        enum ConstraintKind {
-            Locked,
-            Confined(Option<Rectangle<i32, Logical>>),
-        }
         let stretch = self.fullscreen_fill_for_surface(&surface);
-        let kind = with_pointer_constraint(&surface, &pointer, |constraint| {
+        let kind = self
+            .constraint_kind_on(&surface, &pointer, location, surface_origin, stretch)
+            .or_else(|| {
+                // The client may hold the constraint on its toplevel while the
+                // pointer sits over a child surface of the same window.
+                let mut root = surface.clone();
+                while let Some(parent) = get_parent(&root) {
+                    root = parent;
+                }
+                if root == surface {
+                    return None;
+                }
+                let root_origin = self.surface_global_origin(&root)?;
+                let root_stretch = self.fullscreen_fill_for_surface(&root);
+                self.constraint_kind_on(&root, &pointer, location, root_origin, root_stretch)
+            })?;
+        match kind {
+            ConstraintKind::Locked => Some(PointerConstraintEffect::Locked),
+            ConstraintKind::Confined(Some(bounds)) => {
+                Some(PointerConstraintEffect::ConfinedTo(bounds.to_f64()))
+            }
+            ConstraintKind::Confined(None) => {
+                let surface_bounds =
+                    bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
+                let surface_bounds = match stretch {
+                    Some(stretch) => scale_rectangle(surface_bounds, surface_origin, stretch),
+                    None => surface_bounds,
+                };
+                Some(PointerConstraintEffect::ConfinedTo(surface_bounds.to_f64()))
+            }
+        }
+    }
+
+    fn constraint_kind_on(
+        &self,
+        surface: &WlSurface,
+        pointer: &PointerHandle<Self>,
+        location: Point<f64, Logical>,
+        surface_origin: Point<f64, Logical>,
+        stretch: Option<Scale<f64>>,
+    ) -> Option<ConstraintKind> {
+        with_pointer_constraint(surface, pointer, |constraint| {
             let constraint = constraint.filter(|constraint| constraint.is_active())?;
             let location_in_surface = match stretch {
                 Some(stretch) => Point::from((
@@ -160,22 +213,7 @@ impl Desktop {
                         .and_then(|region| region_bounds(region, surface_origin, stretch)),
                 ),
             })
-        })?;
-        match kind {
-            ConstraintKind::Locked => Some(PointerConstraintEffect::Locked),
-            ConstraintKind::Confined(Some(bounds)) => {
-                Some(PointerConstraintEffect::ConfinedTo(bounds.to_f64()))
-            }
-            ConstraintKind::Confined(None) => {
-                let surface_bounds =
-                    bbox_from_surface_tree(&surface, surface_origin.to_i32_round());
-                let surface_bounds = match stretch {
-                    Some(stretch) => scale_rectangle(surface_bounds, surface_origin, stretch),
-                    None => surface_bounds,
-                };
-                Some(PointerConstraintEffect::ConfinedTo(surface_bounds.to_f64()))
-            }
-        }
+        })
     }
 
     fn pointer_constraint_applies_to(
@@ -198,6 +236,11 @@ impl Desktop {
             _ => false,
         }
     }
+}
+
+enum ConstraintKind {
+    Locked,
+    Confined(Option<Rectangle<i32, Logical>>),
 }
 
 fn region_bounds(

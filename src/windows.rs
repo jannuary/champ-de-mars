@@ -4,7 +4,10 @@ use smithay::{
     desktop::{Window, WindowSurfaceType},
     input::pointer::MotionEvent,
     output::Output,
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
     utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale, Size},
     wayland::{
         compositor::{get_parent, with_states},
@@ -19,8 +22,8 @@ use crate::{
     state::Desktop,
     tiling::{
         TilingMode, dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
-        remember_preferred_size, rubber_band_is_moving, spawn_animation_is_running,
-        start_spawn_animation, tiling_mode,
+        remember_preferred_size, rubber_band_is_moving, set_tiling_mode,
+        spawn_animation_is_running, start_spawn_animation, tiling_mode,
     },
 };
 
@@ -182,6 +185,22 @@ impl Desktop {
         }
 
         let awaiting = self.windows_awaiting_first_buffer.remove(awaiting_index);
+        // A client may be born fullscreen (Wine sets _NET_WM_STATE_FULLSCREEN before
+        // mapping, which arrives in the initial configure rather than as a
+        // set_fullscreen request): adopt the requested state at placement time.
+        if let Some(toplevel) = awaiting.window.toplevel() {
+            let requested = toplevel.current_state().states;
+            if tiling_mode(&awaiting.window) != TilingMode::Fullscreen
+                && requested.contains(xdg_toplevel::State::Fullscreen)
+            {
+                tracing::info!("a new window was born fullscreen");
+                set_tiling_mode(&awaiting.window, TilingMode::Fullscreen);
+            } else if tiling_mode(&awaiting.window) != TilingMode::Maximized
+                && requested.contains(xdg_toplevel::State::Maximized)
+            {
+                set_tiling_mode(&awaiting.window, TilingMode::Maximized);
+            }
+        }
         let mut monitor_index = awaiting.monitor_index;
         if let Some(toplevel) = awaiting
             .window

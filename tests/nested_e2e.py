@@ -1730,8 +1730,13 @@ def run_scenario(scenario: Scenario, compositor: subprocess.Popen) -> None:
 
     move_pointer(RIGHT_MONITOR_CENTER)
     press_keys(KEY_LEFT_ALT, KEY_RETURN)
+    scenario.wait_for_settled(
+        "a new window opens on the monitor holding the focused window, not the pointer",
+        lambda screen: shows_window(screen, LEFT_MONITOR) and shows_wallpaper(screen, RIGHT_MONITOR),
+    )
+    press_keys(KEY_LEFT_META, KEY_LEFT_SHIFT, KEY_RIGHT)
     both_monitors = scenario.wait_for_settled(
-        "a new window opens on the monitor under the pointer",
+        "moving it to the monitor under the pointer puts it there",
         lambda screen: shows_window(screen, LEFT_MONITOR) and shows_window(screen, RIGHT_MONITOR),
     )
     editor = both_monitors

@@ -75,7 +75,11 @@ impl Desktop {
     }
 
     pub fn add_window(&mut self, toplevel: ToplevelSurface) {
-        let monitor_index = self.monitor_index_under_pointer();
+        let monitor_index = self
+            .focused_window
+            .as_ref()
+            .and_then(|focused| self.monitor_index_holding(focused))
+            .unwrap_or_else(|| self.monitor_index_under_pointer());
         let window = Window::new_wayland_window(toplevel);
         tell_window_its_scale(&window, &self.monitors[monitor_index].output);
         self.windows_awaiting_first_buffer
@@ -202,6 +206,28 @@ impl Desktop {
             }
         }
         let mut monitor_index = awaiting.monitor_index;
+        // A window too big for its monitor (a game whose saved resolution exceeds
+        // the small screen) lands on a monitor that fits it instead of spawning
+        // cropped; dialogs stay with their parent regardless.
+        let requested_size = awaiting.window.geometry().size;
+        let fits = |desktop: &Self, monitor_index: usize| {
+            desktop.monitor_areas(monitor_index).is_some_and(|areas| {
+                requested_size.w <= areas.whole.size.w && requested_size.h <= areas.whole.size.h
+            })
+        };
+        if !awaiting.window.toplevel().is_some_and(toplevel_is_dialog)
+            && !fits(self, monitor_index)
+            && let Some(fitting_index) = (0..self.monitors.len()).find(|index| fits(self, *index))
+        {
+            tracing::info!(
+                "a {}x{} window does not fit monitor {}, spawning it on monitor {} instead",
+                requested_size.w,
+                requested_size.h,
+                monitor_index,
+                fitting_index,
+            );
+            monitor_index = fitting_index;
+        }
         if let Some(toplevel) = awaiting
             .window
             .toplevel()

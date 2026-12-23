@@ -10,8 +10,8 @@ import { DragManager, createDragOverlay } from './dnd.js';
 const APPLICATION_ID = 'app.champdemars.dash';
 const NAMESPACE = 'champ-de-mars-dash';
 const BOTTOM_MARGIN_PIXELS = 12;
-const ICON_SIZE_PIXELS = 64;
-const APP_SPACING_PIXELS = 12;
+const ICON_SIZE_PIXELS = 48;
+const APP_SPACING_PIXELS = 4;
 const DESKTOP_FILE_SUFFIX = '.desktop';
 const SHELL_SCHEMA = 'org.gnome.shell';
 const FAVORITES_KEY = 'favorite-apps';
@@ -122,11 +122,11 @@ function fillDash(box, record) {
     favorites.forEach((desktopFile) => appendItem(desktopFile, runningByDesktopFile.get(desktopFile) ?? null, true));
     const runningOnly = [...runningByDesktopFile].filter(([desktopFile]) => !favorites.includes(desktopFile));
     if (favorites.length > 0 && runningOnly.length > 0) {
-        record.favoriteSeparator = new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, valign: Gtk.Align.CENTER, css_classes: ['dash-separator'] });
+        record.favoriteSeparator = new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['dash-separator'] });
         box.append(record.favoriteSeparator);
     }
     runningOnly.forEach(([desktopFile, applicationId]) => appendItem(desktopFile, applicationId, false));
-    record.trailingSeparator = new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, valign: Gtk.Align.CENTER, css_classes: ['dash-separator'] });
+    record.trailingSeparator = new Gtk.Separator({ orientation: Gtk.Orientation.VERTICAL, css_classes: ['dash-separator'] });
     box.append(record.trailingSeparator);
     const libraryButton = appLibraryButton();
     box.append(libraryButton);
@@ -362,7 +362,7 @@ function showAppsButtonBounds({ dashBox, button }, gdkMonitor) {
 }
 
 function appLibraryButton() {
-    const tile = miniatureTile(firstAppsOfTheGrid());
+    const tile = miniatureTile(firstAppsOfTheGrid(), ICON_SIZE_PIXELS);
     const button = new Gtk.Button({ child: tile, css_classes: ['dash-app'], tooltip_text: APP_LIBRARY_NAME });
     button.connect('clicked', () => {
         if (dashClicksAreSuppressed()) return;

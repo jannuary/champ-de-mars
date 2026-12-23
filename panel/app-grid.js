@@ -409,17 +409,24 @@ export function appGridPages(itemsPerPage) {
     return withUnplacedAppended(overflowingOntoLaterPages(laidOut, itemsPerPage), unplaced, itemsPerPage);
 }
 
-export function miniatureTile(desktopIds, size) {
+export function miniatureTile(desktopIds) {
     const tile = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
     const icons = miniatureIcons(desktopIds);
-    icons.set_size_request(size, size);
     tile.append(icons);
     tile.append(new Gtk.Box({ css_classes: ['dash-running-dot'], opacity: 0, halign: Gtk.Align.CENTER }));
     return tile;
 }
 
 function miniatureIcons(desktopIds) {
-    const grid = new Gtk.Grid({ css_classes: ['app-folder-icon'], halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER, row_homogeneous: true, column_homogeneous: true });
+    const grid = new Gtk.Grid({
+        css_classes: ['app-folder-icon'],
+        halign: Gtk.Align.CENTER,
+        valign: Gtk.Align.CENTER,
+        row_homogeneous: true,
+        column_homogeneous: true,
+        row_spacing: 10,
+        column_spacing: 10,
+    });
     desktopIds.slice(0, MINIATURE_ICON_COUNT).forEach((desktopId, index) => {
         const appInfo = GioUnix.DesktopAppInfo.new(desktopId);
         const image = new Gtk.Image({ gicon: appInfo?.get_icon() ?? null, pixel_size: MINIATURE_ICON_SIZE_PIXELS });

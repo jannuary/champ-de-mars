@@ -58,6 +58,7 @@ pub struct DisplayUse {
     pub location: Point<i32, Logical>,
     pub scale: f64,
     pub transform: Transform,
+    pub is_primary: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -211,7 +212,7 @@ impl Desktop {
         let in_use = display.in_use.as_ref()?;
         Some(MonitorSetting {
             connector: display.name.clone(),
-            is_primary: false,
+            is_primary: in_use.is_primary,
             location: in_use.location,
             scale: in_use.scale,
             transform: in_use.transform,
@@ -279,13 +280,47 @@ impl Desktop {
                 None => arrangement.disabled.push(display.name.clone()),
             }
         }
-        for monitor in &mut arrangement.monitors {
-            if self
-                .display_arrangement
-                .as_ref()
-                .and_then(|current| current.setting_for(&monitor.connector))
-                .is_some_and(|current| current.is_primary)
+        let saved_primary = self.display_arrangement.as_ref().and_then(|current| {
+            current
+                .monitors
+                .iter()
+                .find(|monitor| monitor.is_primary)
+                .map(|monitor| monitor.connector.clone())
+        });
+        let saved_primary = saved_primary.or_else(|| {
+            let names: Vec<String> = self
+                .connected_displays
+                .iter()
+                .map(|display| display.name.clone())
+                .collect();
+            let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            crate::monitor_config::configuration_for(
+                &crate::monitor_config::read_gnome_monitor_configurations(),
+                &name_refs,
+            )
+            .and_then(|configuration| {
+                configuration
+                    .monitors
+                    .iter()
+                    .find(|monitor| monitor.is_primary)
+                    .map(|monitor| monitor.connector.clone())
+            })
+        });
+        if let Some(primary) = saved_primary {
+            if let Some(monitor) = arrangement
+                .monitors
+                .iter_mut()
+                .find(|monitor| monitor.connector == primary)
             {
+                monitor.is_primary = true;
+            }
+        }
+        if !arrangement
+            .monitors
+            .iter()
+            .any(|monitor| monitor.is_primary)
+        {
+            if let Some(monitor) = arrangement.monitors.first_mut() {
                 monitor.is_primary = true;
             }
         }

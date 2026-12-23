@@ -22,7 +22,6 @@ use crate::{
 
 const APPLY_LINE_START: &str = "apply";
 const SAVED_ARRANGEMENT_WORD: &str = "persistent";
-const FIELDS_PER_ARRANGED_DISPLAY: usize = 8;
 const DISPLAY_CONFIG_SERVICE: &str = r#"
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
@@ -99,9 +98,10 @@ function describeMonitor(display) {
 
 function currentState() {
     const displaysInUse = state.displays.filter(display => display.inUse !== null);
-    const logicalMonitors = displaysInUse.map((display, position) => [
-        display.inUse.x, display.inUse.y, display.inUse.scale, display.inUse.transform, position === 0, [specOf(display)], {},
-    ]);
+    const logicalMonitors = displaysInUse.map((display, position) => {
+        const isPrimary = display.inUse.primary === true || (!displaysInUse.some(candidate => candidate.inUse.primary === true) && position === 0);
+        return [display.inUse.x, display.inUse.y, display.inUse.scale, display.inUse.transform, isPrimary, [specOf(display)], {}];
+    });
     return new GLib.Variant('(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})', [
         state.serial, state.displays.map(describeMonitor), logicalMonitors, {
             'layout-mode': new GLib.Variant('u', logicalLayoutMode),
@@ -113,12 +113,12 @@ function currentState() {
 
 function arrangedDisplaysIn(logicalMonitors) {
     const arranged = [];
-    for (const [x, y, scale, transform, , monitors] of logicalMonitors) {
+    for (const [x, y, scale, transform, isPrimary, monitors] of logicalMonitors) {
         for (const [connector, modeId] of monitors) {
             const display = state.displays.find(candidate => candidate.name === connector);
             const mode = display?.modes.find((candidate, modeIndex) => modeIdOf(candidate, modeIndex) === modeId);
             if (mode === undefined) return null;
-            arranged.push([connector, x, y, scale, transform, mode.width, mode.height, refreshHertzOf(mode)].join(','));
+            arranged.push([connector, x, y, scale, transform, mode.width, mode.height, refreshHertzOf(mode), isPrimary ? 1 : 0].join(','));
         }
     }
     return arranged.length > 0 ? arranged : null;
@@ -236,12 +236,13 @@ fn display_as_json(display: &KnownDisplay) -> String {
     let in_use = match &display.in_use {
         None => "null".to_string(),
         Some(in_use) => format!(
-            r#"{{"modeIndex":{},"x":{},"y":{},"scale":{},"transform":{}}}"#,
+            r#"{{"modeIndex":{},"x":{},"y":{},"scale":{},"transform":{},"primary":{}}}"#,
             in_use.mode_index,
             in_use.location.x,
             in_use.location.y,
             in_use.scale,
-            mutter_number_of(in_use.transform)
+            mutter_number_of(in_use.transform),
+            in_use.is_primary
         ),
     };
     format!(
@@ -254,19 +255,54 @@ fn display_as_json(display: &KnownDisplay) -> String {
 
 fn arranged_display_from(fields: &str) -> Option<MonitorSetting> {
     let fields: Vec<&str> = fields.split(',').collect();
-    let [
-        connector,
-        x,
-        y,
-        scale,
-        transform,
-        width,
-        height,
-        refresh_hertz,
-    ]: [&str; FIELDS_PER_ARRANGED_DISPLAY] = fields.try_into().ok()?;
+    let (connector, x, y, scale, transform, width, height, refresh_hertz, is_primary) =
+        match fields.as_slice() {
+            [
+                connector,
+                x,
+                y,
+                scale,
+                transform,
+                width,
+                height,
+                refresh_hertz,
+            ] => (
+                *connector,
+                *x,
+                *y,
+                *scale,
+                *transform,
+                *width,
+                *height,
+                *refresh_hertz,
+                false,
+            ),
+            [
+                connector,
+                x,
+                y,
+                scale,
+                transform,
+                width,
+                height,
+                refresh_hertz,
+                is_primary,
+            ] => (
+                *connector,
+                *x,
+                *y,
+                *scale,
+                *transform,
+                *width,
+                *height,
+                *refresh_hertz,
+                *is_primary == "1",
+            ),
+            _ => return None,
+        };
     Some(MonitorSetting {
         connector: connector.to_string(),
-        is_primary: false,
+        is_primary,
         location: Point::from((x.parse().ok()?, y.parse().ok()?)),
         scale: scale.parse().ok()?,
         transform: transform_of_mutter_number(transform.parse().ok()?)?,
@@ -326,6 +362,56 @@ impl Desktop {
             .map(|display| display.name.clone())
             .filter(|name| arrangement.setting_for(name).is_none())
             .collect();
+        let saved_primary = self.display_arrangement.as_ref().and_then(|current| {
+            current
+                .monitors
+                .iter()
+                .find(|monitor| monitor.is_primary)
+                .map(|monitor| monitor.connector.clone())
+        });
+        let saved_primary = saved_primary.or_else(|| {
+            let names: Vec<String> = self
+                .connected_displays
+                .iter()
+                .map(|display| display.name.clone())
+                .collect();
+            let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            crate::monitor_config::configuration_for(
+                &crate::monitor_config::read_gnome_monitor_configurations(),
+                &name_refs,
+            )
+            .and_then(|configuration| {
+                configuration
+                    .monitors
+                    .iter()
+                    .find(|monitor| monitor.is_primary)
+                    .map(|monitor| monitor.connector.clone())
+            })
+        });
+        if !arrangement
+            .monitors
+            .iter()
+            .any(|monitor| monitor.is_primary)
+        {
+            if let Some(primary) = saved_primary {
+                if let Some(monitor) = arrangement
+                    .monitors
+                    .iter_mut()
+                    .find(|monitor| monitor.connector == primary)
+                {
+                    monitor.is_primary = true;
+                }
+            }
+        }
+        if !arrangement
+            .monitors
+            .iter()
+            .any(|monitor| monitor.is_primary)
+        {
+            if let Some(monitor) = arrangement.monitors.first_mut() {
+                monitor.is_primary = true;
+            }
+        }
         if !arrangement_can_be_shown(&arrangement) {
             return;
         }

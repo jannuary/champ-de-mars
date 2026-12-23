@@ -191,6 +191,7 @@ fn split_window_between_monitors(
                 location: location.into(),
                 scale,
                 transform: Transform::Normal,
+                is_primary: monitor_position == 0,
             }),
         });
     }

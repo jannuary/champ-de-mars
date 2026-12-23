@@ -913,6 +913,7 @@ fn find_connected_displays(
                 location,
                 scale,
                 transform,
+                is_primary: setting.is_some_and(|setting| setting.is_primary),
             });
         }
         displays.push(ConnectedDisplay {

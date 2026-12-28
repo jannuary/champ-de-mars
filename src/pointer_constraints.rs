@@ -27,6 +27,12 @@ pub enum PointerConstraintEffect {
     ConfinedTo(Rectangle<f64, Logical>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActivePointerConstraint {
+    Locked,
+    Confined,
+}
+
 pub fn advertise_pointer_constraint_protocols(display_handle: &DisplayHandle) {
     PointerConstraintsState::new::<Desktop>(display_handle);
     RelativePointerManagerState::new::<Desktop>(display_handle);
@@ -233,6 +239,22 @@ impl Desktop {
                         .region()
                         .and_then(|region| region_bounds(region, surface_origin, stretch)),
                 ),
+            })
+        })
+    }
+
+    pub fn active_pointer_constraint_on_focus(&self) -> Option<ActivePointerConstraint> {
+        let pointer = self.pointer.clone();
+        let surface = pointer.current_focus()?;
+        let mut root = surface;
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        with_pointer_constraint(&root, &pointer, |constraint| {
+            let constraint = constraint.filter(|constraint| constraint.is_active())?;
+            Some(match &*constraint {
+                PointerConstraint::Locked(_) => ActivePointerConstraint::Locked,
+                PointerConstraint::Confined(_) => ActivePointerConstraint::Confined,
             })
         })
     }

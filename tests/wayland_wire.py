@@ -37,6 +37,7 @@ INPUT_METHOD_DONE = 5
 BYTES_PER_PIXEL = 4
 WL_SEAT_GET_POINTER = 0
 WL_POINTER_MOTION = 2
+WL_POINTER_BUTTON = 3
 XDG_WM_BASE_GET_XDG_SURFACE = 2
 XDG_WM_BASE_PONG = 3
 XDG_WM_BASE_PING = 0
@@ -340,6 +341,7 @@ class WireWindowClient:
         self.constraint_id = 0
         self.constraint_is_active = False
         self.pointer_motion_count = 0
+        self.pointer_button_count = 0
         self.last_pointer_position = None
         self.relative_motion = (0.0, 0.0)
         self.close_requested = False
@@ -384,6 +386,8 @@ class WireWindowClient:
                     motion_x / FIXED_POINT_UNITS_PER_PIXEL,
                     motion_y / FIXED_POINT_UNITS_PER_PIXEL,
                 )
+            if object_id == self.pointer_id and opcode == WL_POINTER_BUTTON:
+                self.pointer_button_count += 1
             if object_id == self.relative_pointer_id and opcode == RELATIVE_POINTER_MOTION:
                 delta_x, delta_y = struct.unpack_from("<ii", arguments, 8)
                 self.relative_motion = (

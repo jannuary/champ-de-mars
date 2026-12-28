@@ -1126,6 +1126,17 @@ def check_pointer_lock(scenario: Scenario) -> None:
     if moved_while_locked or abs(relative_distance - POINTER_LOCK_TEST_DISTANCE_PIXELS) > POINTER_LOCK_DISTANCE_TOLERANCE_PIXELS:
         raise RuntimeError(f"a locked pointer should stay put and report {POINTER_LOCK_TEST_DISTANCE_PIXELS} px of relative motion, but moved {moved_while_locked} times and reported {relative_distance}")
     print(f"ok: a locked pointer stays put and reports {relative_distance} px of relative motion", flush=True)
+    window.forget_motion()
+    buttons_before_click = window.pointer_button_count
+    send_pointer_button("PRESSED")
+    send_pointer_button("RELEASED")
+    window.update()
+    if window.pointer_motion_count or window.pointer_button_count != buttons_before_click + 2:
+        raise RuntimeError(
+            f"clicking a locked pointer should deliver buttons without absolute motion, but sent "
+            f"{window.pointer_motion_count} motion events and {window.pointer_button_count - buttons_before_click} buttons"
+        )
+    print("ok: clicking a locked pointer sends buttons without absolute motion", flush=True)
     hint_x, hint_y = POINTER_LOCK_HINT_OFFSET_PIXELS
     window.set_cursor_position_hint(hint_x, hint_y)
     bounds = bounds_of_color(screen, POINTER_LOCK_WINDOW_COLOR)

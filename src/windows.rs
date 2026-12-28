@@ -19,6 +19,7 @@ use smithay::{
 use crate::{
     focus::KeyboardFocusTarget,
     output_scale::tell_window_its_scale,
+    pointer_constraints::ActivePointerConstraint,
     state::Desktop,
     tiling::{
         TilingMode, dialog_parent, is_dialog, make_dialog, mark_recently_used, miniature_region,
@@ -523,6 +524,10 @@ impl Desktop {
     }
 
     pub fn refresh_pointer_focus(&mut self) {
+        let constraint = self.active_pointer_constraint_on_focus();
+        if matches!(constraint, Some(ActivePointerConstraint::Locked)) {
+            return;
+        }
         let pointer = self.pointer.clone();
         let location = pointer.current_location();
         let motion_event = MotionEvent {
@@ -530,7 +535,13 @@ impl Desktop {
             serial: SERIAL_COUNTER.next_serial(),
             time: self.start_time.elapsed().as_millis() as u32,
         };
-        let (focus, _) = self.pointer_motion_focus(location, self.surface_under(location));
+        let under = match constraint {
+            Some(ActivePointerConstraint::Confined) => self
+                .constrained_surface_focus(location)
+                .or_else(|| self.surface_under(location)),
+            _ => self.surface_under(location),
+        };
+        let (focus, _) = self.pointer_motion_focus(location, under);
         pointer.motion(self, focus, &motion_event);
         pointer.frame(self);
     }

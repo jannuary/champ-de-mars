@@ -840,6 +840,7 @@ impl Desktop {
         if button_state == ButtonState::Pressed
             && !pointer.is_grabbed()
             && !self.session_is_locked()
+            && self.active_pointer_constraint_on_focus().is_none()
         {
             if let Some(miniature) = self.miniature_under(pointer.current_location()) {
                 self.swallowed_pointer_button = Some(button);

@@ -153,14 +153,6 @@ impl Desktop {
             .cloned()
     }
 
-    pub fn topmost_placed_window_except(&self, excluded: &Window) -> Option<Window> {
-        self.space
-            .elements()
-            .rev()
-            .find(|window| *window != excluded && self.monitor_index_holding(window).is_some())
-            .cloned()
-    }
-
     pub fn retile_every_monitor(&mut self) {
         for monitor_index in 0..self.monitors.len() {
             self.retile_monitor(monitor_index);

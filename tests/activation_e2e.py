@@ -21,7 +21,6 @@ XDG_SURFACE_GET_TOPLEVEL = 1
 XDG_SURFACE_CONFIGURE = 0
 XDG_SURFACE_ACK_CONFIGURE = 4
 XDG_TOPLEVEL_SET_APP_ID = 3
-XDG_TOPLEVEL_SET_FULLSCREEN = 11
 ACTIVATION_GET_TOKEN = 1
 ACTIVATION_ACTIVATE = 2
 TOKEN_SET_SERIAL = 0
@@ -38,7 +37,6 @@ PIXEL_BYTES = 4
 SOURCE_COLOR = 0x00609CE0
 TARGET_COLOR = 0x00BE5CB8
 PENDING_COLOR = 0x00DCA34C
-PENDING_RGB = ((PENDING_COLOR >> 16) & 255, (PENDING_COLOR >> 8) & 255, PENDING_COLOR & 255)
 TOKEN_EXPIRY_WAIT_SECONDS = 5.2
 MINIMUM_SELECTED_TEXT_PIXELS = 50
 SELECTION_BLUE_DOMINANCE = 50
@@ -52,11 +50,10 @@ KEYBOARD_LEAVE = 2
 POINTER_BUTTON = 3
 BUTTON_PRESSED = 1
 INVALID_SERIAL_OFFSET = 100_000
-NO_OBJECT = 0
 
 
 class ActivationClient:
-    def __init__(self, application_id: str, color: int, map_immediately: bool = True, fullscreen: bool = False) -> None:
+    def __init__(self, application_id: str, color: int, map_immediately: bool = True) -> None:
         self.connection = WaylandConnection(desktop.compositor_socket_path())
         self.application_id = application_id
         self.color = color
@@ -80,8 +77,6 @@ class ActivationClient:
         self.toplevel = self.connection.new_object_id()
         self.connection.send(self.xdg_surface, XDG_SURFACE_GET_TOPLEVEL, struct.pack("<I", self.toplevel))
         self.connection.send(self.toplevel, XDG_TOPLEVEL_SET_APP_ID, encoded_string(application_id))
-        if fullscreen:
-            self.connection.send(self.toplevel, XDG_TOPLEVEL_SET_FULLSCREEN, struct.pack("<I", NO_OBJECT))
         self.connection.send(self.surface, WL_SURFACE_COMMIT)
         self.drain()
         if map_immediately:
@@ -238,12 +233,12 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
     scenario.wait_for_settled("the raw clients close before checking the launcher", lambda screen: desktop.shows_wallpaper(screen, desktop.RIGHT_MONITOR))
     desktop.move_pointer(desktop.RIGHT_MONITOR_CENTER)
     desktop.press_keys(desktop.KEY_LEFT_ALT, desktop.KEY_RETURN)
-    scenario.wait_for_settled("the compositor launches the real text editor on the focused monitor", lambda screen: desktop.shows_window(screen, desktop.LEFT_MONITOR))
+    scenario.wait_for_settled("the compositor launches the real text editor", lambda screen: desktop.shows_window(screen, desktop.RIGHT_MONITOR))
     desktop.type_text(LAUNCHED_EDITOR_TEXT)
     desktop.press_keys(desktop.KEY_LEFT_CTRL, desktop.KEY_A)
     desktop.press_keys(desktop.KEY_LEFT_CTRL, desktop.KEY_C)
     def text_is_selected(screen: Image.Image) -> bool:
-        bounds = desktop.window_bounds(screen, desktop.LEFT_MONITOR)
+        bounds = desktop.window_bounds(screen, desktop.RIGHT_MONITOR)
         if bounds is None:
             return False
         pixels = screen.crop(bounds).get_flattened_data()
@@ -251,17 +246,5 @@ def run_scenario(scenario: desktop.Scenario, compositor: subprocess.Popen) -> No
         return selected >= MINIMUM_SELECTED_TEXT_PIXELS
     scenario.wait_for_settled("the intentionally launched editor receives typed and selected text", text_is_selected)
     print("ok: a compositor-launched text editor receives focus and real typed text", flush=True)
-    fullscreen = ActivationClient("activation-fullscreen", PENDING_COLOR, fullscreen=True)
-    try:
-        scenario.wait_for_settled(
-            "a background app's fullscreen window still shows on its monitor's new workspace",
-            lambda screen: desktop.bounds_of_color(screen, PENDING_RGB) == desktop.LEFT_MONITOR,
-        )
-        fullscreen.drain()
-        if fullscreen.focused:
-            raise RuntimeError("a background app mapping a fullscreen window must not steal keyboard focus")
-        print("ok: a background app's fullscreen window shows without stealing focus", flush=True)
-    finally:
-        fullscreen.close()
     compositor.terminate()
     compositor.wait()

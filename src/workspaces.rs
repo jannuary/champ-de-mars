@@ -544,6 +544,8 @@ impl Desktop {
         if target_index != monitor.active_workspace_index {
             if activate {
                 self.show_workspace(monitor_index, target_index);
+            } else {
+                self.reveal_workspace_without_focusing(monitor_index, target_index, &window);
             }
             return;
         }
@@ -556,8 +558,12 @@ impl Desktop {
             .workspaces
             .iter()
             .position(|workspace| workspace.holds_window(&window));
-        if activate && let Some(overflowed_to) = overflowed_to {
-            self.show_workspace(monitor_index, overflowed_to);
+        if let Some(overflowed_to) = overflowed_to {
+            if activate {
+                self.show_workspace(monitor_index, overflowed_to);
+            } else {
+                self.reveal_workspace_without_focusing(monitor_index, overflowed_to, &window);
+            }
         }
     }
 
@@ -631,9 +637,43 @@ impl Desktop {
     }
 
     pub fn show_workspace(&mut self, monitor_index: usize, target_index: usize) {
+        if !self.switch_workspace_view(monitor_index, target_index) {
+            return;
+        }
+        let top_shown_window = self.monitors[monitor_index]
+            .active_workspace()
+            .windows_bottom_to_top
+            .last();
+        let window_to_focus = top_shown_window
+            .cloned()
+            .or_else(|| self.topmost_placed_window());
+        self.focus_window(window_to_focus.as_ref());
+    }
+
+    fn reveal_workspace_without_focusing(
+        &mut self,
+        monitor_index: usize,
+        target_index: usize,
+        revealed_window: &Window,
+    ) {
+        if !self.switch_workspace_view(monitor_index, target_index) {
+            return;
+        }
+        let focused_window_is_visible = self
+            .focused_window
+            .as_ref()
+            .is_some_and(|focused| self.space.element_location(focused).is_some());
+        if focused_window_is_visible {
+            return;
+        }
+        let window_to_focus = self.topmost_placed_window_except(revealed_window);
+        self.focus_window(window_to_focus.as_ref());
+    }
+
+    fn switch_workspace_view(&mut self, monitor_index: usize, target_index: usize) -> bool {
         let monitor = &mut self.monitors[monitor_index];
         if target_index == monitor.active_workspace_index {
-            return;
+            return false;
         }
         monitor.window_swap_animation = None;
         monitor.drag_preview = None;
@@ -667,15 +707,7 @@ impl Desktop {
         monitor.keep_workspaces_dynamic();
 
         self.retile_monitor(monitor_index);
-
-        let top_shown_window = self.monitors[monitor_index]
-            .active_workspace()
-            .windows_bottom_to_top
-            .last();
-        let window_to_focus = top_shown_window
-            .cloned()
-            .or_else(|| self.topmost_placed_window());
-        self.focus_window(window_to_focus.as_ref());
+        true
     }
 
     pub fn move_focused_window_to_workspace(&mut self, target: WorkspaceTarget) {
